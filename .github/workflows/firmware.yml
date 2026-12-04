@@ -1,0 +1,20 @@
+name: firmware-build
+on:
+  push:
+    paths: ["firmware/**", ".github/workflows/firmware.yml"]
+  pull_request:
+    paths: ["firmware/**", ".github/workflows/firmware.yml"]
+jobs:
+  esp32:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: arduino/setup-arduino-cli@v2
+      # Cache only the downloaded archives (~1.2 GB); the unpacked toolchain is ~4 GB.
+      # The key changes when build.sh (which holds the pins) changes.
+      - uses: actions/cache@v4
+        with:
+          path: firmware/.arduino/staging
+          key: arduino-${{ runner.os }}-${{ hashFiles('firmware/tools/build.sh') }}
+      - name: Compile for ESP32-S3 (JC3248W535)
+        run: firmware/tools/build.sh
