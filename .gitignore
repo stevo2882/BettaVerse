@@ -15,3 +15,5 @@ firmware/aquarium_hq_screen/config.h
 firmware/.arduino/
 # Arduino "Export compiled binary" output
 firmware/aquarium_hq_screen/build/
+# Simulator build output (includes the fetched LVGL checkout)
+firmware/simulator/build/
