@@ -1,32 +1,16 @@
 #!/usr/bin/env bash
-# Compile aquarium_hq_screen for the ESP32-S3 (Guition JC3248W535) with arduino-cli.
-# Installs a pinned core + libraries into firmware/.arduino/ so it never touches
-# your Arduino IDE setup, and is the same build CI runs.
+# Compile the firmware sketches for the ESP32-S3 (Guition JC3248W535) with arduino-cli.
+# Installs the pinned core + libraries from env.sh into firmware/.arduino/ (never your
+# Arduino IDE setup). This is the same build CI runs.
 #
-#   firmware/tools/build.sh            # setup (first run) + compile
-#   firmware/tools/build.sh --clean    # wipe firmware/.arduino and start over
+#   firmware/tools/build.sh                     # setup (first run) + compile all sketches
+#   firmware/tools/build.sh bringup_test        # compile just one sketch
+#   firmware/tools/build.sh --clean [sketch]    # wipe firmware/.arduino first
 set -euo pipefail
+source "$(dirname "$0")/env.sh"
 
-# ---- pinned versions (bump deliberately, then rebuild) ----
-ESP32_CORE="esp32:esp32@3.3.13"
-LIBS=("lvgl@9.2.2" "GFX Library for Arduino@1.7.0" "ArduinoJson@7.4.3")
-DRIVER_REPO="https://github.com/me-processware/JC3248W535-Driver"
-DRIVER_COMMIT="c82abdaa173cf68e45fc9a5ae30bb20001ea798b"
-# Board: ESP32S3 Dev Module, OPI PSRAM, 16MB flash, USB CDC on boot, 3MB app partition.
-FQBN="esp32:esp32:esp32s3:PSRAM=opi,FlashSize=16M,PartitionScheme=app3M_fat9M_16MB,CDCOnBoot=cdc,FlashMode=dio,CPUFreq=240"
-
-FW_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-SKETCH="$FW_DIR/aquarium_hq_screen"
-WORK="$FW_DIR/.arduino"
-
-if [[ "${1:-}" == "--clean" ]]; then rm -rf "$WORK"; fi
-
-export ARDUINO_DIRECTORIES_DATA="$WORK/data"
-export ARDUINO_DIRECTORIES_USER="$WORK/user"
-export ARDUINO_DIRECTORIES_DOWNLOADS="$WORK/staging"
-export ARDUINO_BOARD_MANAGER_ADDITIONAL_URLS="https://espressif.github.io/arduino-esp32/package_esp32_index.json"
-export ARDUINO_LIBRARY_ENABLE_UNSAFE_INSTALL=true   # needed for --git-url
-LIBDIR="$ARDUINO_DIRECTORIES_USER/libraries"
+if [[ "${1:-}" == "--clean" ]]; then rm -rf "$WORK"; shift; fi
+if [[ $# -gt 0 ]]; then SKETCHES=("$@"); else SKETCHES=("${ALL_SKETCHES[@]}"); fi
 
 stamp="$WORK/.setup-$(echo "$ESP32_CORE ${LIBS[*]} $DRIVER_COMMIT" | shasum | cut -c1-12)"
 if [[ ! -f "$stamp" ]]; then
@@ -45,13 +29,19 @@ fi
 # The board's LVGL config sits next to lvgl/ in libraries/, as on a normal Arduino setup.
 cp "$FW_DIR/lv_conf.board.h" "$LIBDIR/lv_conf.h"
 
+APP="$FW_DIR/aquarium_hq_screen"
 # config.h is gitignored; compile with the example values when it's missing (CI, fresh clone).
 made_config=0
-if [[ ! -f "$SKETCH/config.h" ]]; then
-  cp "$SKETCH/config.example.h" "$SKETCH/config.h"; made_config=1
+if [[ ! -f "$APP/config.h" ]]; then
+  cp "$APP/config.example.h" "$APP/config.h"; made_config=1
 fi
-trap '[[ $made_config == 1 ]] && rm -f "$SKETCH/config.h"' EXIT
+cleanup() { if [[ $made_config == 1 ]]; then rm -f "$APP/config.h"; fi; }
+trap cleanup EXIT
 
-echo "==> Compiling $FQBN"
-arduino-cli compile --fqbn "$FQBN" --warnings default \
-  --build-path "$WORK/build" --output-dir "$WORK/out" "$SKETCH"
+for name in "${SKETCHES[@]}"; do
+  sketch="$FW_DIR/$name"
+  [[ -f "$sketch/$name.ino" ]] || { echo "No sketch at $sketch/$name.ino" >&2; exit 1; }
+  echo "==> Compiling $name for $FQBN"
+  arduino-cli compile --fqbn "$FQBN" --warnings default \
+    --build-path "$WORK/build/$name" --output-dir "$WORK/out/$name" "$sketch"
+done
