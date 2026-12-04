@@ -1,0 +1,13 @@
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+# Local database (holds real tank history)
+*.db
+*.db-*
+# Firmware secrets (copy config.example.h -> config.h)
+firmware/aquarium_hq_screen/config.h
+# Editors / OS
+.DS_Store
+.vscode/
+.idea/

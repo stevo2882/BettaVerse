@@ -1,0 +1,149 @@
+import sqlite3
+from datetime import datetime
+
+from fastapi import Depends, FastAPI, HTTPException, Query
+
+from .db import get_conn, init_db
+from .schemas import (
+    BatchIn, BatchOut, CareEventIn, CareEventOut, ReadingIn, ReadingOut,
+    TankIn, TankOut, utc_iso,
+)
+from .thresholds import SPECS, Metric, evaluate
+
+Conn = sqlite3.Connection
+
+
+def _require_tank(conn: Conn, tank_id: int) -> None:
+    if not conn.execute("SELECT 1 FROM tanks WHERE id=?", (tank_id,)).fetchone():
+        raise HTTPException(404, f"tank {tank_id} not found")
+
+
+def _insert_reading(conn: Conn, r: ReadingIn) -> tuple[int, bool]:
+    """Returns (row id, created). Re-sending the same reading is a no-op."""
+    _require_tank(conn, r.tank_id)
+    recorded = utc_iso(r.recorded_at)
+    cur = conn.execute(
+        """INSERT INTO measurements
+           (tank_id, metric, value, unit, source_type, source_id, status,
+            recorded_at, received_at, notes)
+           VALUES (?,?,?,?,?,?,?,?,?,?)
+           ON CONFLICT (tank_id, metric, source_id, recorded_at) DO NOTHING""",
+        (r.tank_id, r.metric.value, r.value, SPECS[r.metric].unit,
+         r.source_type.value, r.source_id, evaluate(r.metric, r.value).value,
+         recorded, utc_iso(), r.notes),
+    )
+    if cur.rowcount:
+        return cur.lastrowid, True
+    row = conn.execute(
+        "SELECT id FROM measurements WHERE tank_id=? AND metric=? AND source_id=? AND recorded_at=?",
+        (r.tank_id, r.metric.value, r.source_id, recorded),
+    ).fetchone()
+    return row["id"], False
+
+
+def _reading(conn: Conn, rid: int) -> dict:
+    return dict(conn.execute("SELECT * FROM measurements WHERE id=?", (rid,)).fetchone())
+
+
+def create_app() -> FastAPI:
+    init_db()
+    app = FastAPI(title="Aquarium HQ", version="0.1.0")
+
+    @app.get("/health")
+    def health():
+        return {"status": "ok"}
+
+    # ---- tanks ----
+    @app.post("/tanks", response_model=TankOut, status_code=201)
+    def create_tank(body: TankIn, conn: Conn = Depends(get_conn)):
+        try:
+            cur = conn.execute(
+                "INSERT INTO tanks (name, volume_gallons, notes, created_at) VALUES (?,?,?,?)",
+                (body.name, body.volume_gallons, body.notes, utc_iso()),
+            )
+        except sqlite3.IntegrityError:
+            raise HTTPException(409, "a tank with that name already exists")
+        conn.commit()
+        return dict(conn.execute("SELECT * FROM tanks WHERE id=?", (cur.lastrowid,)).fetchone())
+
+    @app.get("/tanks", response_model=list[TankOut])
+    def list_tanks(conn: Conn = Depends(get_conn)):
+        return [dict(r) for r in conn.execute("SELECT * FROM tanks ORDER BY id")]
+
+    # ---- readings ----
+    @app.post("/readings", response_model=ReadingOut, status_code=201)
+    def add_reading(body: ReadingIn, conn: Conn = Depends(get_conn)):
+        rid, _ = _insert_reading(conn, body)
+        conn.commit()
+        return _reading(conn, rid)
+
+    @app.post("/readings/batch", response_model=BatchOut, status_code=201)
+    def add_batch(body: BatchIn, conn: Conn = Depends(get_conn)):
+        stored = dupes = 0
+        try:
+            for r in body.readings:
+                _, created = _insert_reading(conn, r)
+                stored += created
+                dupes += not created
+        except HTTPException:
+            conn.rollback()
+            raise
+        conn.commit()
+        return {"stored": stored, "duplicates": dupes}
+
+    @app.get("/tanks/{tank_id}/readings", response_model=list[ReadingOut])
+    def list_readings(
+        tank_id: int,
+        metric: Metric | None = None,
+        since: datetime | None = None,
+        limit: int = Query(200, ge=1, le=5000),
+        conn: Conn = Depends(get_conn),
+    ):
+        _require_tank(conn, tank_id)
+        sql, args = "SELECT * FROM measurements WHERE tank_id=?", [tank_id]
+        if metric:
+            sql += " AND metric=?"; args.append(metric.value)
+        if since:
+            sql += " AND recorded_at>=?"; args.append(utc_iso(since))
+        sql += " ORDER BY recorded_at DESC, id DESC LIMIT ?"; args.append(limit)
+        return [dict(r) for r in conn.execute(sql, args)]
+
+    @app.get("/tanks/{tank_id}/latest", response_model=list[ReadingOut])
+    def latest(tank_id: int, conn: Conn = Depends(get_conn)):
+        """Most recent reading per metric, whatever its source (what a dashboard shows)."""
+        _require_tank(conn, tank_id)
+        rows = conn.execute(
+            "SELECT * FROM measurements WHERE tank_id=? ORDER BY recorded_at DESC, id DESC",
+            (tank_id,),
+        )
+        seen: dict[str, dict] = {}
+        for r in rows:
+            seen.setdefault(r["metric"], dict(r))
+        return sorted(seen.values(), key=lambda r: r["metric"])
+
+    # ---- care events ----
+    @app.post("/care-events", response_model=CareEventOut, status_code=201)
+    def add_care_event(body: CareEventIn, conn: Conn = Depends(get_conn)):
+        _require_tank(conn, body.tank_id)
+        cur = conn.execute(
+            """INSERT INTO care_events
+               (tank_id, event_type, amount_percent, notes, occurred_at, created_at)
+               VALUES (?,?,?,?,?,?)""",
+            (body.tank_id, body.event_type.value, body.amount_percent, body.notes,
+             utc_iso(body.occurred_at), utc_iso()),
+        )
+        conn.commit()
+        return dict(conn.execute("SELECT * FROM care_events WHERE id=?", (cur.lastrowid,)).fetchone())
+
+    @app.get("/tanks/{tank_id}/care-events", response_model=list[CareEventOut])
+    def list_care_events(tank_id: int, limit: int = Query(100, ge=1, le=1000),
+                         conn: Conn = Depends(get_conn)):
+        _require_tank(conn, tank_id)
+        return [dict(r) for r in conn.execute(
+            "SELECT * FROM care_events WHERE tank_id=? ORDER BY occurred_at DESC, id DESC LIMIT ?",
+            (tank_id, limit))]
+
+    return app
+
+
+app = create_app()
