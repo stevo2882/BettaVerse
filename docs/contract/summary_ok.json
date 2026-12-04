@@ -1,0 +1,14 @@
+{
+  "tank_id": 1,
+  "tank_name": "Betta Tank",
+  "overall_status": "warning",
+  "metrics": {
+    "temperature_f": {"value": 79.2, "unit": "°F", "status": "ok", "source_type": "sensor", "age_seconds": 45},
+    "ph": {"value": 7.8, "unit": "pH", "status": "warning", "source_type": "manual", "age_seconds": 7200},
+    "ammonia_ppm": {"value": 0.0, "unit": "ppm", "status": "ok", "source_type": "manual", "age_seconds": 7200},
+    "nitrite_ppm": {"value": 0.0, "unit": "ppm", "status": "ok", "source_type": "manual", "age_seconds": 7200},
+    "nitrate_ppm": {"value": 10.0, "unit": "ppm", "status": "ok", "source_type": "import", "age_seconds": 93600},
+    "tds_ppm": {"value": 250.0, "unit": "ppm", "status": "ok", "source_type": "sensor", "age_seconds": 60}
+  },
+  "last_water_change_age_seconds": 259200
+}
