@@ -8,8 +8,9 @@ analytics, if ever wanted, would be a separate project.
 | Piece | Where | Notes |
 |---|---|---|
 | Touchscreen UI | `ui.cpp`, LVGL 9, core 1 | Home + Log screens today; Trends/Settings later |
-| Data core | portable C++ (phase 2) | thresholds, readings/care-event log, summary. No Arduino, LVGL or Wi-Fi, so it is unit-tested on the Mac and used by the simulator |
-| Storage | LittleFS on flash (phase 2) | behind a small interface so a microSD backend can be added later |
+| Data core | `metrics.cpp`, `store.cpp` (portable C++) | thresholds, readings/care-event log, summary. No Arduino, LVGL or Wi-Fi, so it is unit-tested on the Mac and used by the simulator |
+| Storage | LittleFS on flash, mounted at `/littlefs` | the store uses plain C file I/O on a base folder; a microSD card mounted at `/sdcard` would work the same way |
+| Data task | `api_local.cpp`, core 0 | takes saves from the UI queue, writes them, keeps Wi-Fi up; the UI reads snapshots under a lock |
 | Clock | NTP over home Wi-Fi (phase 3) | timezone setting; readings saved before the first sync are corrected afterwards |
 | Wi-Fi | home network + "AquariumHQ" setup hotspot (phase 4) | credentials saved on the device (NVS); `config.h` only gives defaults |
 | Phone access | HTTP server on core 0 (phase 4) | `http://aquarium.local`: a small HTML/JS page, a JSON API (formats in `docs/contract/`), CSV export |
@@ -17,15 +18,30 @@ analytics, if ever wanted, would be a separate project.
 Threading rule (unchanged): Wi-Fi and HTTP run on core 0 and never call LVGL. The UI
 reads data through a mutex-protected snapshot and sends writes through a queue.
 
-## Flash layout (phase 2)
-A `partitions.csv` in the sketch folder: two 3 MB app slots (room for updates over
-Wi-Fi later) and about 9.9 MB of LittleFS. Temperature every 15 min (~35,000 entries a
+## Flash layout
+`aquarium_hq_screen/partitions.csv` (the ESP32 core uses it instead of the IDE's
+Partition Scheme): two 3 MB app slots (room for updates over Wi-Fi later) and about
+9.9 MB of LittleFS. LittleFS is formatted on first boot. Temperature every 15 min (~35,000 entries a
 year) plus manual tests is roughly 1 MB a year, so years of history fit.
 
+## Data log
+`<base>/log/00000001.log`, `00000002.log`, ... (256 KB each). Plain text, one record per line:
+```
+#aquarium-hq log v1
+R,<epoch>,<boot>,<up_s>,<metric>,<value>,<source_type>,<source_id>,<client_ref>
+C,<epoch>,<boot>,<up_s>,<event_type>,<amount>,<client_ref>
+```
+- Append-only, flushed and synced per record; a line torn by a power cut is skipped.
+- `epoch` is 0 until the clock is set (phase 3). `boot` (random per boot) and `up_s`
+  give ages within one boot without a clock; older clockless records show
+  "before restart".
+- Unknown record types and segments with another version line are skipped and never
+  appended to, so newer firmware can extend the format without breaking older data.
+- Status is computed from the thresholds when read, not stored.
+
 ## Thresholds
-These were the backend's `thresholds.py` values. Phase 2 makes the firmware the single
-source of truth; until then `ui.cpp` (`LOGM`) and `simulator/sim_api.cpp` (`RANGES`)
-carry copies.
+`aquarium_hq_screen/metrics.cpp` is the single source of truth (values carried over from
+the old backend's `thresholds.py`).
 
 | Metric | Unit | Plausible | OK | Warning (outside = alert) |
 |---|---|---|---|---|
@@ -39,10 +55,10 @@ carry copies.
 Values outside "plausible" are rejected as typos or sensor glitches.
 
 ## Roadmap
-1. **Clean-up** (this change): backend removed; JSON module, contract fixtures and
+1. **Clean-up** (done): backend removed; JSON module, contract fixtures and
    host tests on main.
-2. **Data on the device**: data core, LittleFS storage, partitions, UI reads local data;
-   the simulator persists data. Fully useful with no Wi-Fi.
+2. **Data on the device** (done): data core, LittleFS storage, partitions, UI reads local
+   data; the simulator persists data. Fully useful with no Wi-Fi.
 3. **Clock**: NTP + timezone, on-device ages, fixing pre-sync timestamps.
 4. **Phone access**: Wi-Fi manager (home network + setup hotspot), `aquarium.local`,
    JSON API, phone page, CSV export, `client_ref` so phone retries are safe.

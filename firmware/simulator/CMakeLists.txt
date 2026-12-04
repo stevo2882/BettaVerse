@@ -31,7 +31,8 @@ set(FW_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../aquarium_hq_screen")
 add_executable(aquarium_sim
   main.cpp
   sim_api.cpp
-  ${FW_DIR}/ui.cpp)
-# stubs/ supplies a tiny Arduino.h so api.h compiles on the desktop.
-target_include_directories(aquarium_sim PRIVATE stubs ${FW_DIR})
+  ${FW_DIR}/ui.cpp
+  ${FW_DIR}/metrics.cpp
+  ${FW_DIR}/store.cpp)
+target_include_directories(aquarium_sim PRIVATE ${FW_DIR})
 target_link_libraries(aquarium_sim PRIVATE lvgl PkgConfig::SDL2)
