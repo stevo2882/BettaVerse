@@ -1,10 +1,8 @@
 #include "api_json.h"
+#include "metrics.h"
 #include <ArduinoJson.h>
 #include <stdio.h>
 #include <string.h>
-
-const char* const METRIC_KEYS[M_COUNT] = {
-    "temperature_f", "ph", "ammonia_ppm", "nitrite_ppm", "nitrate_ppm"};
 
 static void copy_str(char* dst, size_t n, const char* src) {
   snprintf(dst, n, "%s", src ? src : "");
@@ -21,7 +19,7 @@ bool api_parse_summary(const char* json, size_t len, Snapshot* out, char* err, s
   if (ms.isNull()) { copy_str(err, err_len, "no metrics object"); return false; }
 
   for (int i = 0; i < M_COUNT; i++) {
-    JsonObject o = ms[METRIC_KEYS[i]].as<JsonObject>();
+    JsonObject o = ms[metric_spec(i).key].as<JsonObject>();
     if (o.isNull()) continue;
     MetricData& m = out->m[i];
     m.valid = true;
@@ -29,10 +27,13 @@ bool api_parse_summary(const char* json, size_t len, Snapshot* out, char* err, s
     copy_str(m.status, sizeof m.status, o["status"] | "unknown");
     copy_str(m.source, sizeof m.source, o["source_type"] | "");
     m.age_s = o["age_seconds"] | 0u;
+    m.age_known = true;
   }
-  if (!doc["last_water_change_age_seconds"].isNull())
+  if (!doc["last_water_change_age_seconds"].isNull()) {
     out->water_change_age_s = doc["last_water_change_age_seconds"].as<int32_t>();
-  out->server_ok = true;
+    out->water_change_age_known = true;
+  }
+  out->storage_ok = true;
   out->have_data = true;
   return true;
 }

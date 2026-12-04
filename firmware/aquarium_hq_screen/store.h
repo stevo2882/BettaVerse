@@ -1,0 +1,78 @@
+#pragma once
+// Aquarium HQ's on-device history: an append-only log of readings and care events.
+//
+// Portable C++ over stdio/dirent, so the same code runs on the board (LittleFS mounted
+// at /littlefs; a microSD card mounted at /sdcard would work the same way), in the
+// host tests and in the simulator. Not thread-safe: the caller holds a lock.
+//
+// Layout: <base>/log/00000001.log, 00000002.log, ... Each segment starts with a version
+// line and holds one record per line (see store.cpp). Segments roll over at
+// SEGMENT_BYTES. A torn last line (power cut mid-write) is skipped on the next start.
+#include "api.h"
+#include <stddef.h>
+#include <stdint.h>
+#include <string>
+#include <vector>
+
+// Time as the device knows it. epoch is valid once NTP (phase 3) has set the clock;
+// boot + up_s always work and let ages be computed within one boot without a clock.
+struct Now {
+  bool     valid;    // epoch is real
+  int64_t  epoch;    // seconds since 1970 (UTC)
+  uint32_t boot;     // random per boot
+  uint32_t up_s;     // seconds since boot
+};
+
+enum class AddStatus { Stored, Duplicate, Invalid, IoError };
+
+class Store {
+ public:
+  static const uint32_t SEGMENT_BYTES = 256 * 1024;
+
+  // Creates <base_dir>/log if needed and loads the latest state from it.
+  bool open(const char* base_dir);
+  bool is_open() const { return open_; }
+
+  // source_id and client_ref: 1-40 chars of [A-Za-z0-9._:-]. client_ref may be null
+  // or empty; when given, a repeat (same source_id + client_ref) stores nothing.
+  AddStatus add_reading(const Now& now, int metric, float value, const char* source_type,
+                        const char* source_id, const char* client_ref);
+  // event_type: water_change, feeding, medication, filter_maintenance, tank_clean,
+  // water_test or note. amount: percent 0-100 for water changes, NaN when not relevant.
+  AddStatus add_care(const Now& now, const char* event_type, float amount, const char* client_ref);
+
+  // Fills metrics, water change, have_data and storage_ok. Leaves wifi_ok / fetched_ms.
+  void snapshot(const Now& now, Snapshot* out) const;
+
+  struct Stats { uint32_t records, segments, bytes, skipped_lines, skipped_segments; };
+  Stats stats() const { return stats_; }
+
+ private:
+  struct Rec {
+    bool     valid = false;
+    int64_t  epoch = 0;      // 0 = clock wasn't set
+    uint32_t boot = 0, up_s = 0;
+    float    value = 0;
+    char     source[10] = "";
+  };
+
+  bool load_segment(const std::string& path);
+  void apply_line(char* line);
+  bool append_line(const std::string& line);
+  void remember_ref(const std::string& key);
+  bool seen_ref(const std::string& key) const;
+  std::string segment_path(uint32_t n) const;
+
+  bool        open_ = false;
+  bool        io_error_ = false;
+  std::string dir_;
+  uint32_t    cur_seg_ = 0;        // 0 = none yet
+  uint32_t    cur_size_ = 0;
+  bool        cur_writable_ = false;
+  bool        needs_newline_ = false;
+  Rec         latest_[M_COUNT];
+  Rec         water_change_;
+  bool        any_ = false;
+  std::vector<std::string> refs_;  // recent client_ref keys, oldest first
+  Stats       stats_ = {};
+};

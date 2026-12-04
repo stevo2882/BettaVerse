@@ -41,8 +41,9 @@ static bool same_json(const char* a, const std::string& b) {
 static void test_summary_ok() {
   Snapshot s;
   CHECK(parse(read_fixture("summary_ok.json"), &s));
-  CHECK(s.server_ok && s.have_data);
+  CHECK(s.storage_ok && s.have_data);
   CHECK(!s.wifi_ok && s.fetched_ms == 0);   // left for the caller
+  CHECK(s.m[M_TEMP].age_known && s.water_change_age_known);
   CHECK(s.m[M_TEMP].valid);
   CHECK_NEAR(s.m[M_TEMP].value, 79.2);
   CHECK(!strcmp(s.m[M_TEMP].status, "ok"));
@@ -62,7 +63,7 @@ static void test_summary_ok() {
 static void test_summary_empty() {
   Snapshot s;
   CHECK(parse(read_fixture("summary_empty.json"), &s));
-  CHECK(s.server_ok && s.have_data);
+  CHECK(s.storage_ok && s.have_data);
   for (int i = 0; i < M_COUNT; i++) CHECK(!s.m[i].valid);
   CHECK(s.water_change_age_s == -1);   // null -> none logged
 }
@@ -95,7 +96,7 @@ static void test_summary_errors() {
   char err[64];
   CHECK(!parse("{not json", &s, err));
   CHECK(strlen(err) > 0);
-  CHECK(!s.server_ok && !s.have_data && s.water_change_age_s == -1);
+  CHECK(!s.storage_ok && !s.have_data && s.water_change_age_s == -1);
   CHECK(!parse(R"({"detail":"tank 9 not found"})", &s, err));   // a 404 body
   CHECK(!strcmp(err, "no metrics object"));
   CHECK(!parse("", &s, err));
