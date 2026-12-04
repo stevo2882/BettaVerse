@@ -11,3 +11,5 @@ firmware/aquarium_hq_screen/config.h
 .DS_Store
 .vscode/
 .idea/
+# Simulator build output (includes the fetched LVGL checkout)
+firmware/simulator/build/

@@ -45,6 +45,10 @@ curl -X POST http://localhost:8000/readings -H 'content-type: application/json' 
   -d '{"tank_id":1,"metric":"temperature_f","value":79.2,"source_type":"sensor","source_id":"test"}'
 ```
 
+## 5. Preview without the board
+`simulator/` builds `ui.cpp` into a desktop SDL window with fake data. See
+[simulator/README.md](simulator/README.md).
+
 ## Known limits / next steps
 - Trends and Settings tabs are drawn but not wired yet.
 - The panel only supports full-frame updates, so the sketch uses LVGL FULL render mode;
