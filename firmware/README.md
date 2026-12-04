@@ -6,23 +6,34 @@ screen (manual readings + water changes). Data comes from the backend's
 Networking runs on core 0 in its own task, so HTTP waits never freeze the UI.
 
 ## 1. Arduino IDE 2 setup
-**Boards Manager:** install "esp32" by Espressif (a current 3.x release).
+Use the versions `tools/build.sh` pins, which are the ones CI compiles against:
 
-**Library Manager:** install
-- `lvgl` (9.x)
-- `GFX Library for Arduino` by moononournation (latest; 1.5.0+ recommended for this panel)
-- `ArduinoJson` (7.x)
+**Boards Manager:** "esp32" by Espressif **3.3.13** (not 4.x yet; untested).
+
+**Library Manager:**
+- `lvgl` **9.2.2**
+- `GFX Library for Arduino` by moononournation **1.7.0**
+- `ArduinoJson` **7.4.3**
 
 **Driver (not in Library Manager):** download the ZIP from
 https://github.com/me-processware/JC3248W535-Driver, then
-Sketch > Include Library > Add .ZIP Library.
+Sketch > Include Library > Add .ZIP Library. CI uses commit `c82abda`.
 
 ## 2. LVGL config (the usual Arduino gotcha)
 LVGL looks for `lv_conf.h` in your Arduino `libraries/` folder, next to the `lvgl/` folder.
-1. Copy `libraries/lvgl/lv_conf_template.h` to `libraries/lv_conf.h`
-2. Change the first `#if 0` to `#if 1`
-3. Confirm `#define LV_COLOR_DEPTH 16`
-4. Set these to 1: `LV_FONT_MONTSERRAT_12`, `_16`, `_24`, `_48`
+Copy this repo's `lv_conf.board.h` there as `libraries/lv_conf.h`
+(on a Mac: `~/Documents/Arduino/libraries/lv_conf.h`). Don't use the simulator's.
+
+## Build from the command line (same as CI)
+```
+brew install arduino-cli
+firmware/tools/build.sh
+```
+The first run installs the pinned core and libraries into `firmware/.arduino/`
+(gitignored, about 5 GB; your Arduino IDE setup is untouched), then compiles.
+If `config.h` is missing it compiles with `config.example.h`. The ESP32 core also
+copies the binaries into `aquarium_hq_screen/build/` (gitignored).
+GitHub Actions runs the same script on every change under `firmware/`.
 
 ## 3. Tools menu (Board: "ESP32S3 Dev Module")
 | Setting | Value |
@@ -56,6 +67,6 @@ curl -X POST http://localhost:8000/readings -H 'content-type: application/json' 
 - Log screen's local range check mirrors `app/thresholds.py`; the backend remains the
   source of truth for stored status.
 - No auth between device and backend yet; keep it on your home network.
-- Verified: ui.cpp, api.cpp and the .ino compile-check against LVGL 9.2.2 and
-  ArduinoJson 7.2 headers on a host machine with stubbed ESP32/driver parts.
-  Not yet run on the actual board.
+- Verified: the sketch compiles for the ESP32-S3 with the pinned core, libraries and
+  driver (`tools/build.sh`, no warnings in the sketch's files; 47% of the 3MB app partition,
+  35% of internal RAM). Not yet run on the actual board.
