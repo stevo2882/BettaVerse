@@ -3,9 +3,13 @@
 **Board just arrived?** Follow [BRINGUP.md](BRINGUP.md).
 
 Home screen (temperature hero + pH / ammonia / nitrite / nitrate tiles) and a Log
-screen (manual readings + water changes). Data comes from the backend's
-`GET /tanks/{id}/summary`; Save posts to `/readings` and `/care-events`.
-Networking runs on core 0 in its own task, so HTTP waits never freeze the UI.
+screen (manual readings + water changes). Aquarium HQ runs entirely on this board;
+see [docs/architecture.md](../docs/architecture.md) for the design and roadmap.
+
+> **Transitional:** the app still fetches its data over HTTP (`api.cpp`) from the old
+> server, which has been removed. Until phase 2 adds on-device storage, the app
+> boots and shows "No server"; use the simulator to work on screens, and
+> `bringup_test` for the hardware.
 
 ## 1. Arduino IDE 2 setup
 Use the versions `tools/env.sh` pins, which are the ones CI compiles against:
@@ -51,17 +55,11 @@ GitHub Actions runs the same script on every change under `firmware/`.
 | CPU Frequency | 240MHz |
 
 ## 4. Configure and run
-1. Copy `aquarium_hq_screen/config.example.h` to `aquarium_hq_screen/config.h` and edit it: Wi-Fi name/password and `API_BASE` (your MacBook's LAN IP). `config.h` is gitignored.
-2. On the MacBook, from `backend/`: `uvicorn app.main:app --host 0.0.0.0` (not just localhost), and
-   create a tank first: `POST /tanks` -> id 1.
-3. Open `aquarium_hq_screen.ino`, upload, open Serial Monitor at 115200
+1. Copy `aquarium_hq_screen/config.example.h` to `aquarium_hq_screen/config.h` and set your
+   Wi-Fi name/password (2.4 GHz). `config.h` is gitignored. (`API_BASE` goes away in phase 2.)
+2. Open `aquarium_hq_screen.ino`, upload, open Serial Monitor at 115200
    (or `firmware/tools/flash.sh aquarium_hq_screen`). The log shows Wi-Fi, HTTP results
    and memory every 60 s; BRINGUP.md explains the lines.
-4. Feed it data from the MacBook before sensors exist:
-```
-curl -X POST http://localhost:8000/readings -H 'content-type: application/json' \
-  -d '{"tank_id":1,"metric":"temperature_f","value":79.2,"source_type":"sensor","source_id":"test"}'
-```
 
 ## 5. Preview without the board
 `simulator/` builds `ui.cpp` into a desktop SDL window with fake data. See
@@ -71,9 +69,12 @@ curl -X POST http://localhost:8000/readings -H 'content-type: application/json' 
 - Trends and Settings tabs are drawn but not wired yet.
 - The panel only supports full-frame updates, so the sketch uses LVGL FULL render mode;
   keep screens static and avoid big animations.
-- Log screen's local range check mirrors `app/thresholds.py`; the backend remains the
-  source of truth for stored status.
-- No auth between device and backend yet; keep it on your home network.
+- The Log screen's range hint (`LOGM` in `ui.cpp`) copies the thresholds in
+  docs/architecture.md; phase 2 gives the firmware one shared copy.
+- Host tests: `cd firmware/tests && cmake -B build && cmake --build build -j && ctest --test-dir build`
+  checks the JSON parsing/building in `api_json.cpp` against `docs/contract/` (CI runs it).
+- Saves are retried up to 3 times on timeouts/5xx with the same `client_ref`. Without
+  Wi-Fi, saves fail at once ("no Wi-Fi"). (Transitional: saves become local in phase 2.)
 - Verified: the sketch compiles for the ESP32-S3 with the pinned core, libraries and
   driver (`tools/build.sh`, no warnings in the sketch's files; 47% of the 3MB app partition,
   35% of internal RAM). Not yet run on the actual board.

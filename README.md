@@ -1,40 +1,32 @@
 # Aquarium HQ
 
-Monitoring for a betta tank: a Python backend that stores water readings and care
-events, and an ESP32-S3 touchscreen (Guition JC3248W535) that shows them and lets
-you log manual tests.
+Monitoring for a betta tank that runs entirely on one ESP32-S3 touchscreen
+(Guition JC3248W535). No Raspberry Pi, no always-on computer: **the Guition is the
+computer.** It shows the tank's status, lets you log water tests and water changes,
+stores the history on its own flash, and (planned) serves a small web page so a phone
+on the same Wi-Fi can see and add readings.
 
 ```
- sensors / manual tests            Wi-Fi (HTTP + JSON)
- ┌───────────────────────┐        ┌──────────────────────────┐
- │ firmware/ (Arduino,   │ ─────► │ backend/ (FastAPI +      │
- │ LVGL touchscreen)     │ ◄───── │ SQLite, runs on a Mac    │
- └───────────────────────┘        │ or Pi on the home LAN)   │
-                                  └──────────────────────────┘
+ touchscreen (LVGL)          phone browser
+        │                         │  Wi-Fi: http://aquarium.local (planned)
+ ┌──────┴─────────────────────────┴──────┐
+ │ Guition JC3248W535 (ESP32-S3)         │
+ │  UI  ·  data store (LittleFS)  ·  HTTP │
+ └────────────────────────────────────────┘
 ```
-
-The backend doesn't care where a reading came from; every measurement is stored with
-its source, timestamp, unit, and status.
 
 | Directory | What | Start here |
 |---|---|---|
-| `backend/` | FastAPI + SQLite + Pydantic, pytest suite | `backend/README.md` |
-| `firmware/` | Arduino IDE 2 sketch (LVGL 9) for the JC3248W535 | `firmware/README.md` |
-| `docs/` | API reference | `docs/api.md` |
+| `firmware/` | Arduino sketch (C++, LVGL 9), simulator, host tests, build/flash scripts | `firmware/README.md` |
+| `docs/` | Architecture and roadmap, JSON formats | `docs/architecture.md` |
 
-## Quick start
-```
-cd backend
-python3 -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-pytest
-uvicorn app.main:app --reload --host 0.0.0.0
-```
-Then follow `firmware/README.md` to build and flash the touchscreen.
+Python is optional: fine for Mac-side tools (data analysis, scripts), never needed to
+run Aquarium HQ.
 
 ## Status
-- Backend: working, 17 tests passing.
-- Firmware: Home and Log screens written and compile-checked on a host against LVGL 9.2.2
-  and ArduinoJson 7.2 with stubbed hardware parts; not yet run on the board.
-  Trends and Settings tabs are not built yet.
-- No authentication yet; keep the server on your home network.
+Moving to the standalone design in phases (see `docs/architecture.md`):
+- Done: Home and Log screens, desktop simulator, ESP32 build in CI, bring-up test
+  sketch, JSON module with host tests.
+- Transitional: the firmware still fetches data over HTTP from a server; phase 2
+  replaces that with on-device storage.
+- Not yet run on the real board (`firmware/BRINGUP.md` is the day-one plan).

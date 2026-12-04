@@ -29,8 +29,8 @@ AQUARIUM_SCENARIO=alert ./build/aquarium_sim
 AQUARIUM_SCREEN=log AQUARIUM_SCREENSHOT=log.bmp ./build/aquarium_sim
 ```
 Saving on the Log screen "succeeds" after about 0.8 s and updates the Home tile
-(status uses a copy of `backend/app/thresholds.py`). In `noserver` saves fail, and in
-`nowifi` they stay queued, like on the device.
+(status uses a copy of the thresholds in `docs/architecture.md`). In `noserver` and `nowifi` saves
+fail with the matching message, like on the device.
 
 ## Files
 - `lv_conf.h`: simulator-only config (32-bit colour, SDL). Never copy it to the board's

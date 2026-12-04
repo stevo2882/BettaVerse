@@ -17,7 +17,7 @@ port="${2:-}"
 
 # Never flash the app with the placeholder Wi-Fi settings.
 if [[ "$name" == "aquarium_hq_screen" && ! -f "$FW_DIR/aquarium_hq_screen/config.h" ]]; then
-  echo "Missing aquarium_hq_screen/config.h: copy config.example.h and fill in Wi-Fi + API_BASE." >&2
+  echo "Missing aquarium_hq_screen/config.h: copy config.example.h and fill in your Wi-Fi." >&2
   exit 1
 fi
 

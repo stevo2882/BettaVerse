@@ -260,7 +260,7 @@ static void refresh_home(const Snapshot& s) {
 struct LogMetric {
   const char* chip;  const char* name;  const char* api;  const char* unit;
   float step, vmin, vmax, vdef;  int decimals;
-  float ok_min, ok_max, warn_min, warn_max;   // mirrors the backend thresholds
+  float ok_min, ok_max, warn_min, warn_max;   // copy of docs/architecture.md thresholds
 };
 static const LogMetric LOGM[4] = {
   {"pH",  "pH",      "ph",          "",     0.1f, 4.0f, 10.0f,  7.0f, 1, 6.5f, 7.5f, 6.0f, 8.0f},
@@ -406,7 +406,9 @@ static void tick_cb(lv_timer_t*) {
   if (seq != seen) {
     seen = seq;
     bool ok = api_result_ok();
-    lv_label_set_text(g_result, ok ? LV_SYMBOL_OK " Saved" : LV_SYMBOL_WARNING " Couldn't save - check server");
+    lv_label_set_text(g_result, ok ? LV_SYMBOL_OK " Saved"
+                              : !s.wifi_ok ? LV_SYMBOL_WARNING " Not saved - no Wi-Fi"
+                              : LV_SYMBOL_WARNING " Couldn't save - check server");
     lv_obj_set_style_text_color(g_result, ok ? C_OK : C_ALERT, 0);
   }
 }

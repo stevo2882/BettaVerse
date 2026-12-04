@@ -5,7 +5,8 @@
 //
 // Posts behave like the device's queue: they are accepted at once and "finish"
 // about 0.8 s later (result_seq bumps). A saved reading or water change updates
-// the snapshot, with status computed from a copy of backend/app/thresholds.py.
+// the snapshot, with status computed from a copy of the thresholds in docs/architecture.md.
+// Without Wi-Fi they fail straight away, as on the device.
 #include "api.h"
 #include <lvgl.h>
 #include <stdio.h>
@@ -15,7 +16,7 @@
 static const char* METRIC_KEYS[M_COUNT] = {
     "temperature_f", "ph", "ammonia_ppm", "nitrite_ppm", "nitrate_ppm"};
 
-// ok_min, ok_max, warn_min, warn_max  (mirror of thresholds.py SPECS)
+// ok_min, ok_max, warn_min, warn_max  (copy of docs/architecture.md thresholds)
 static const float RANGES[M_COUNT][4] = {
     {76, 82, 72, 86},     // temperature_f
     {6.5f, 7.5f, 6.0f, 8.0f},
@@ -112,7 +113,7 @@ void api_begin() {
 static void finish_pending() {
   if (!g_pending || lv_tick_elaps(g_pending_since) < 800) return;
   g_pending = false;
-  g_ok = g_snap.server_ok;
+  g_ok = g_snap.wifi_ok && g_snap.server_ok;
   if (g_ok) {
     // Re-base ages to "now", as a fresh poll would.
     uint32_t extra = lv_tick_elaps(g_snap.fetched_ms) / 1000;
@@ -136,11 +137,6 @@ bool api_get_snapshot(Snapshot* out) {
 
 static bool enqueue(bool care, const char* name, float v) {
   if (g_pending) return false;   // one at a time keeps "Busy, try again" reachable
-  if (!g_snap.wifi_ok) {
-    // Device queues it and waits for Wi-Fi; in the sim it simply never finishes.
-    printf("[sim] queued %s=%g (no Wi-Fi, will not send)\n", name, v);
-    return true;
-  }
   g_pending = true;
   g_pending_since = lv_tick_get();
   g_pending_care = care;
@@ -149,7 +145,8 @@ static bool enqueue(bool care, const char* name, float v) {
   if (!care)
     for (int i = 0; i < M_COUNT; i++)
       if (!strcmp(METRIC_KEYS[i], name)) g_pending_metric = i;
-  printf("[sim] POST %s %s=%g\n", care ? "/care-events" : "/readings", name, v);
+  printf("[sim] POST %s %s=%g%s\n", care ? "/care-events" : "/readings", name, v,
+         g_snap.wifi_ok ? "" : " (no Wi-Fi: will fail)");
   return true;
 }
 
