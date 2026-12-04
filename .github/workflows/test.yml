@@ -1,9 +1,9 @@
 name: backend-tests
 on:
   push:
-    paths: ["backend/**", ".github/workflows/test.yml"]
+    paths: ["backend/**", "docs/contract/**", ".github/workflows/test.yml"]
   pull_request:
-    paths: ["backend/**", ".github/workflows/test.yml"]
+    paths: ["backend/**", "docs/contract/**", ".github/workflows/test.yml"]
 jobs:
   pytest:
     runs-on: ubuntu-latest
