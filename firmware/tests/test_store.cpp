@@ -312,12 +312,82 @@ static void test_open_failure() {
   CHECK(!snap.storage_ok && !snap.have_data);
 }
 
+static void test_clock_correction() {
+  std::string d = temp_dir();
+  std::string seg = d + "/log/00000001.log";
+  {
+    Store s;
+    s.open(d.c_str());
+    // boot 7 starts without a clock
+    s.add_reading(no_clock(7, 100), M_NH3, 0, "manual", "screen", nullptr);
+    s.add_care(no_clock(7, 120), "water_change", 25, nullptr);
+    CHECK(s.note_clock(no_clock(7, 150)) == AddStatus::Invalid);
+    Snapshot snap = {};
+    s.snapshot(no_clock(7, 160), &snap);
+    CHECK(!snap.clock_ok && snap.now_epoch == 0);
+    CHECK(snap.m[M_NH3].age_known && snap.m[M_NH3].age_s == 60);
+
+    // NTP sets the clock 200 s into the boot: the boot began at 1733300000 - 200
+    CHECK(s.note_clock(clock_now(1733300000, 7, 200)) == AddStatus::Stored);
+    CHECK(s.note_clock(clock_now(1733300500, 7, 700)) == AddStatus::Duplicate);
+    CHECK(s.stats().records == 2);
+    std::string f = read_file(seg);
+    CHECK(f.find("T,1733300000,7,200\n") != std::string::npos);
+    CHECK(f.find("T,1733300500") == std::string::npos);
+    // the log itself is never rewritten: the old lines keep epoch 0
+    CHECK(f.find("R,0,7,100,ammonia_ppm,0,manual,screen,\n") != std::string::npos);
+
+    s.snapshot(clock_now(1733300060, 7, 260), &snap);
+    CHECK(snap.clock_ok && snap.now_epoch == 1733300060);
+    CHECK(snap.m[M_NH3].age_known && snap.m[M_NH3].age_s == 160);
+    CHECK(snap.water_change_age_known && snap.water_change_age_s == 140);
+
+    // boot 9: saved without a clock, and the clock never got set in that boot
+    s.add_reading(no_clock(9, 50), M_PH, 7.2f, "manual", "screen", nullptr);
+  }
+  // after a restart the boot 7 records are still dated; boot 9's stay unknown
+  Store s;
+  CHECK(s.open(d.c_str()));
+  CHECK(s.stats().records == 3 && s.stats().skipped_lines == 0);
+  Snapshot snap = {};
+  s.snapshot(clock_now(1733400000, 10, 10), &snap);
+  CHECK(snap.m[M_NH3].age_known && snap.m[M_NH3].age_s == 1733400000 - (1733299800 + 100));
+  CHECK(snap.water_change_age_known && snap.water_change_age_s == 1733400000 - (1733299800 + 120));
+  CHECK(snap.m[M_PH].valid && !snap.m[M_PH].age_known);
+  rm_rf(d);
+
+  // a clock line before the records it dates also works; malformed ones are skipped
+  d = temp_dir();
+  Store tmp;
+  tmp.open(d.c_str());
+  write_file(d + "/log/00000001.log",
+             "#aquarium-hq log v1\n"
+             "T,5000,3,100\n"
+             "R,0,3,150,ph,7,manual,screen,\n"
+             "T,0,4,5\n"                       // no real time
+             "T,6000,4\n"                      // too few fields
+             "R,0,4,20,nitrate_ppm,10,manual,screen,\n");
+  Store s2;
+  CHECK(s2.open(d.c_str()));
+  CHECK(s2.stats().records == 2 && s2.stats().skipped_lines == 2);
+  s2.snapshot(clock_now(5060, 11, 1), &snap);
+  CHECK(snap.m[M_PH].age_known && snap.m[M_PH].age_s == 10);
+  CHECK(snap.m[M_NO3].valid && !snap.m[M_NO3].age_known);
+  // records saved later in a boot that has a clock record are dated in memory too
+  CHECK(s2.note_clock(clock_now(9000, 11, 100)) == AddStatus::Stored);
+  s2.add_reading(no_clock(11, 50), M_NO2, 0, "manual", "screen", nullptr);
+  s2.snapshot(clock_now(9100, 12, 1), &snap);
+  CHECK(snap.m[M_NO2].age_known && snap.m[M_NO2].age_s == 150);
+  rm_rf(d);
+}
+
 int main() {
   test_metrics();
   test_empty_store();
   test_add_and_snapshot();
   test_survives_restart();
   test_ages_without_clock();
+  test_clock_correction();
   test_file_format();
   test_client_ref();
   test_validation();

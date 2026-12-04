@@ -14,11 +14,16 @@
 // First line of every segment:   #aquarium-hq log v1
 // Reading:  R,<epoch>,<boot>,<up_s>,<metric>,<value>,<source_type>,<source_id>,<client_ref>
 // Care:     C,<epoch>,<boot>,<up_s>,<event_type>,<amount>,<client_ref>
-// epoch is 0 when the clock wasn't set; amount and client_ref may be empty.
-// Unknown record types are skipped, so later versions can add lines older code ignores.
+// Clock:    T,<epoch>,<boot>,<up_s>   (the clock read <epoch> at <up_s> into <boot>; added
+//           in phase 3, once per boot when the clock is first set)
+// epoch is 0 when the clock wasn't set; amount and client_ref may be empty. A record
+// with epoch 0 is dated from its boot's clock record if there is one: start + up_s.
+// Unknown record types are skipped, so later versions can add lines older code ignores
+// (phase 2 firmware skips T lines).
 static const char* HEADER = "#aquarium-hq log v1";
 static const size_t MAX_LINE = 256;
 static const size_t MAX_REFS = 128;
+static const size_t MAX_CLOCKS = 32;   // boots remembered for dating clockless records
 
 static const char* CARE_TYPES[] = {"water_change", "feeding", "medication", "filter_maintenance",
                                    "tank_clean", "water_test", "note"};
@@ -134,31 +139,51 @@ bool Store::load_segment(const std::string& path) {
 void Store::apply_line(char* line) {
   char* f[10];
   int n = split(line, f, 10);
-  if (n >= 4 && (f[0][0] == 'R' || f[0][0] == 'C') && f[0][1] == 0) {
-    Rec r;
-    r.valid = true;
-    r.epoch = strtoll(f[1], nullptr, 10);
-    r.boot = (uint32_t)strtoul(f[2], nullptr, 10);
-    r.up_s = (uint32_t)strtoul(f[3], nullptr, 10);
-    if (f[0][0] == 'R' && n == 9) {
-      int m = metric_from_key(f[4]);
-      if (m < 0) { stats_.skipped_lines++; return; }
-      r.value = strtof(f[5], nullptr);
-      snprintf(r.source, sizeof r.source, "%s", f[6]);
-      latest_[m] = r;   // append order: the last line for a metric is the latest
-      if (*f[8]) remember_ref(std::string(f[7]) + "|" + f[8]);
-    } else if (f[0][0] == 'C' && n == 7) {
-      if (!strcmp(f[4], "water_change")) water_change_ = r;
-      if (*f[6]) remember_ref(std::string("C|") + f[6]);
-    } else {
-      stats_.skipped_lines++;
-      return;
-    }
-    any_ = true;
-    stats_.records++;
+  if (n < 4 || !f[0][0] || f[0][1] || !strchr("RCT", f[0][0])) {
+    stats_.skipped_lines++;   // unknown type: written by a newer version
     return;
   }
-  stats_.skipped_lines++;   // unknown type: written by a newer version
+  Rec r;
+  r.valid = true;
+  r.epoch = strtoll(f[1], nullptr, 10);
+  r.boot = (uint32_t)strtoul(f[2], nullptr, 10);
+  r.up_s = (uint32_t)strtoul(f[3], nullptr, 10);
+  if (f[0][0] == 'T' && n == 4 && r.epoch > 0) {
+    remember_clock(r.boot, r.epoch - r.up_s);
+    return;
+  }
+  date_record(r);
+  if (f[0][0] == 'R' && n == 9) {
+    int m = metric_from_key(f[4]);
+    if (m < 0) { stats_.skipped_lines++; return; }
+    r.value = strtof(f[5], nullptr);
+    snprintf(r.source, sizeof r.source, "%s", f[6]);
+    latest_[m] = r;   // append order: the last line for a metric is the latest
+    if (*f[8]) remember_ref(std::string(f[7]) + "|" + f[8]);
+  } else if (f[0][0] == 'C' && n == 7) {
+    if (!strcmp(f[4], "water_change")) water_change_ = r;
+    if (*f[6]) remember_ref(std::string("C|") + f[6]);
+  } else {
+    stats_.skipped_lines++;
+    return;
+  }
+  any_ = true;
+  stats_.records++;
+}
+
+// A boot's start time became known: date the clockless records from that boot.
+void Store::remember_clock(uint32_t boot, int64_t start) {
+  for (const BootClock& c : clocks_) if (c.boot == boot) return;   // first one wins
+  clocks_.push_back({boot, start});
+  if (clocks_.size() > MAX_CLOCKS) clocks_.erase(clocks_.begin());
+  for (Rec& r : latest_) date_record(r);
+  date_record(water_change_);
+}
+
+void Store::date_record(Rec& r) const {
+  if (!r.valid || r.epoch > 0) return;
+  for (const BootClock& c : clocks_)
+    if (c.boot == r.boot) { r.epoch = c.start + r.up_s; return; }
 }
 
 void Store::remember_ref(const std::string& key) {
@@ -223,6 +248,7 @@ AddStatus Store::add_reading(const Now& now, int metric, float value, const char
   r.up_s = now.up_s;
   r.value = strtof(val, nullptr);   // same rounding as what was written
   snprintf(r.source, sizeof r.source, "%s", source_type);
+  date_record(r);
   latest_[metric] = r;
   any_ = true;
   if (!key.empty()) remember_ref(key);
@@ -253,9 +279,23 @@ AddStatus Store::add_care(const Now& now, const char* event_type, float amount, 
     water_change_.epoch = epoch;
     water_change_.boot = now.boot;
     water_change_.up_s = now.up_s;
+    date_record(water_change_);
   }
   any_ = true;
   if (!key.empty()) remember_ref(key);
+  return AddStatus::Stored;
+}
+
+AddStatus Store::note_clock(const Now& now) {
+  if (!open_) return AddStatus::IoError;
+  if (!now.valid || now.epoch <= 0 || (int64_t)now.up_s >= now.epoch) return AddStatus::Invalid;
+  for (const BootClock& c : clocks_) if (c.boot == now.boot) return AddStatus::Duplicate;
+  char line[MAX_LINE];
+  snprintf(line, sizeof line, "T,%lld,%lu,%lu\n", (long long)now.epoch, (unsigned long)now.boot,
+           (unsigned long)now.up_s);
+  if (!append_line(line)) return AddStatus::IoError;
+  stats_.records--;   // append_line counts every line; clock records aren't readings
+  remember_clock(now.boot, now.epoch - now.up_s);
   return AddStatus::Stored;
 }
 
@@ -296,4 +336,6 @@ void Store::snapshot(const Now& now, Snapshot* out) const {
   }
   out->have_data = any_;
   out->storage_ok = open_ && !io_error_;
+  out->clock_ok = now.valid;
+  out->now_epoch = now.valid ? now.epoch : 0;
 }

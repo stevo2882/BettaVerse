@@ -11,7 +11,7 @@ analytics, if ever wanted, would be a separate project.
 | Data core | `metrics.cpp`, `store.cpp` (portable C++) | thresholds, readings/care-event log, summary. No Arduino, LVGL or Wi-Fi, so it is unit-tested on the Mac and used by the simulator |
 | Storage | LittleFS on flash, mounted at `/littlefs` | the store uses plain C file I/O on a base folder; a microSD card mounted at `/sdcard` would work the same way |
 | Data task | `api_local.cpp`, core 0 | takes saves from the UI queue, writes them, keeps Wi-Fi up; the UI reads snapshots under a lock |
-| Clock | NTP over home Wi-Fi (phase 3) | timezone setting; readings saved before the first sync are corrected afterwards |
+| Clock | NTP over home Wi-Fi, started from the data task | `TIMEZONE` (POSIX TZ) only affects how times are shown; times are stored in UTC. Records saved before the first sync are dated once it happens (clock records, below) |
 | Wi-Fi | home network + "AquariumHQ" setup hotspot (phase 4) | credentials saved on the device (NVS); `config.h` only gives defaults |
 | Phone access | HTTP server on core 0 (phase 4) | `http://aquarium.local`: a small HTML/JS page, a JSON API (formats in `docs/contract/`), CSV export |
 
@@ -30,11 +30,16 @@ year) plus manual tests is roughly 1 MB a year, so years of history fit.
 #aquarium-hq log v1
 R,<epoch>,<boot>,<up_s>,<metric>,<value>,<source_type>,<source_id>,<client_ref>
 C,<epoch>,<boot>,<up_s>,<event_type>,<amount>,<client_ref>
+T,<epoch>,<boot>,<up_s>
 ```
 - Append-only, flushed and synced per record; a line torn by a power cut is skipped.
-- `epoch` is 0 until the clock is set (phase 3). `boot` (random per boot) and `up_s`
-  give ages within one boot without a clock; older clockless records show
-  "before restart".
+- `epoch` is 0 until the clock is set. `boot` (random per boot) and `up_s` give ages
+  within one boot without a clock.
+- `T` (clock record, phase 3): written once per boot when NTP first sets the clock; it
+  says that boot began at `epoch - up_s`. A record with epoch 0 from that boot is dated
+  `boot start + up_s` when read; the old line itself is never rewritten. Records from a
+  boot that never got the clock stay undated ("before restart" on screen). Phase 2
+  firmware skips `T` lines as an unknown type.
 - Unknown record types and segments with another version line are skipped and never
   appended to, so newer firmware can extend the format without breaking older data.
 - Status is computed from the thresholds when read, not stored.
@@ -59,7 +64,8 @@ Values outside "plausible" are rejected as typos or sensor glitches.
    host tests on main.
 2. **Data on the device** (done): data core, LittleFS storage, partitions, UI reads local
    data; the simulator persists data. Fully useful with no Wi-Fi.
-3. **Clock**: NTP + timezone, on-device ages, fixing pre-sync timestamps.
+3. **Clock** (done): NTP + timezone, local time on screen, clock records that date
+   entries saved before the first sync.
 4. **Phone access**: Wi-Fi manager (home network + setup hotspot), `aquarium.local`,
    JSON API, phone page, CSV export, `client_ref` so phone retries are safe.
 5. **Bring-up update**: BRINGUP.md checks for storage, clock and the phone page.

@@ -1,6 +1,7 @@
 // The board's data layer behind api.h: readings and care events are stored on the
 // board's own flash (LittleFS) by a background task, and Wi-Fi is kept connected for
-// the clock (phase 3) and phone access (phase 4). Aquarium HQ works without Wi-Fi.
+// the clock (NTP) and phone access (phase 4). Aquarium HQ works without Wi-Fi: until
+// the clock is set, records are stored with epoch 0 and dated once it is.
 //
 // Threading: the store is shared, so every use holds g_lock. The data task runs on
 // core 0 and never touches LVGL; the UI only calls the api_* functions below.
@@ -17,6 +18,14 @@
 
 static const char* DATA_DIR = "/littlefs";   // LittleFS's mount point in the C file system
 
+// Older config.h files (made before the clock existed) don't define these.
+#ifndef TIMEZONE
+#define TIMEZONE "UTC0"
+#endif
+#ifndef NTP_SERVER
+#define NTP_SERVER "pool.ntp.org"
+#endif
+
 struct Job {
   bool  is_care;
   char  name[24];   // metric key or event type
@@ -31,7 +40,8 @@ static volatile bool     g_wifi_ok = false;
 static volatile uint32_t g_result_seq = 0;
 static volatile bool     g_result_ok = false;
 
-// The clock counts as set once something (NTP, phase 3) has moved it past 2024.
+// The clock counts as set once NTP has moved it past 2024. (It also survives a
+// software restart, so after a crash it can be valid straight away.)
 static Now now() {
   Now n;
   time_t t = time(nullptr);
@@ -90,15 +100,45 @@ static void mount_storage() {
   Serial.println();
 }
 
+// Once per boot, when the clock first reads true: tell the store, so this boot's
+// clockless records get real times.
+static void check_clock(bool* noted) {
+  static uint32_t next_try_ms = 0;
+  if (*noted || (int32_t)(millis() - next_try_ms) < 0) return;
+  Now n = now();
+  if (!n.valid) return;
+  xSemaphoreTake(g_lock, portMAX_DELAY);
+  bool open = g_store.is_open();
+  AddStatus st = g_store.note_clock(n);
+  xSemaphoreGive(g_lock);
+  // A failed write is retried a minute later; a store that never opened can't take it.
+  *noted = st != AddStatus::IoError || !open;
+  if (!*noted) next_try_ms = millis() + 60000;
+  time_t t = (time_t)n.epoch;
+  struct tm lt;
+  localtime_r(&t, &lt);
+  char buf[32];
+  strftime(buf, sizeof buf, "%Y-%m-%d %H:%M:%S %Z", &lt);
+  Serial.printf("[clock] set: %s, %u s after boot; clock record %s\n", buf, (unsigned)n.up_s, status_name(st));
+}
+
 static void data_task(void*) {
   uint32_t last_wifi_try = 0;
   bool was_connected = false;
+  bool sntp_started = false;
+  bool clock_noted = false;
   for (;;) {
     // Wi-Fi: optional. Kept up for the clock and phones; saves never wait for it.
     wl_status_t st = WiFi.status();
     bool connected = st == WL_CONNECTED;
     if (connected && !was_connected)
       Serial.printf("[wifi] connected: IP %s, RSSI %d dBm\n", WiFi.localIP().toString().c_str(), (int)WiFi.RSSI());
+    if (connected && !sntp_started) {
+      // SNTP keeps itself going from here (re-syncs about hourly, survives reconnects).
+      configTzTime(TIMEZONE, NTP_SERVER, "time.google.com");
+      sntp_started = true;
+      Serial.printf("[clock] asking %s for the time\n", NTP_SERVER);
+    }
     if (!connected && was_connected) Serial.println("[wifi] disconnected");
     was_connected = connected;
     g_wifi_ok = connected;
@@ -108,6 +148,8 @@ static void data_task(void*) {
       WiFi.disconnect();
       WiFi.begin(WIFI_SSID, WIFI_PASS);
     }
+
+    check_clock(&clock_noted);
 
     Job j;
     if (xQueueReceive(g_queue, &j, pdMS_TO_TICKS(500)) == pdTRUE) {
@@ -121,6 +163,8 @@ void api_begin() {
   g_lock = xSemaphoreCreateMutex();
   g_queue = xQueueCreate(8, sizeof(Job));
   g_boot_id = esp_random();
+  setenv("TZ", TIMEZONE, 1);   // for local times on screen; NTP's configTzTime sets it again
+  tzset();
   mount_storage();
   Serial.printf("[wifi] joining '%s' (optional)\n", WIFI_SSID);
   WiFi.mode(WIFI_STA);

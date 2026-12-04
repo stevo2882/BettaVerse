@@ -50,6 +50,9 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
   never change v1 lines in place; add new record types or a v2, so data on boards survives
   firmware updates. Changing `partitions.csv` offsets or sizes erases boards' data.
 - Records store epoch 0 until the clock is set, plus boot id and uptime; keep that working.
+  A `T` clock record (once per boot, when NTP first sets the clock) dates that boot's
+  clockless records when read; never rewrite old lines to fix their times.
+- Times are stored in UTC; `TIMEZONE` (POSIX TZ, `config.h`) only changes how they're shown.
 - Clients get ages in seconds (`age_seconds`), so the phone page needs no date maths.
 - No authentication yet. Keep Aquarium HQ on the home network; never expose it to the internet.
 

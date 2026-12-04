@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 #define C_BG      lv_color_hex(0x0f1720)
 #define C_CARD    lv_color_hex(0x18222d)
@@ -239,17 +240,28 @@ static void refresh_home(const Snapshot& s) {
   uint32_t extra = s.have_data ? lv_tick_elaps(s.fetched_ms) / 1000 : 0;
   for (int i = 0; i < M_COUNT; i++) apply_metric(i, s.m[i], extra);
 
-  // Storage problems matter most; Wi-Fi is optional (only phones and the clock need it).
+  // Local time (once NTP has set the clock), then the status: storage problems matter
+  // most; Wi-Fi is optional (only phones and the clock need it).
+  char clock[16] = "";
+  if (s.clock_ok) {
+    time_t t = (time_t)(s.now_epoch + extra);
+    struct tm lt;
+    localtime_r(&t, &lt);
+    strftime(clock, sizeof clock, "%I:%M %p   ", &lt);
+  }
+  const char* shown = clock[0] == '0' ? clock + 1 : clock;   // "9:05 PM", not "09:05 PM"
+  char status[48];
   if (!s.storage_ok) {
-    lv_label_set_text(g_wifi, LV_SYMBOL_SD_CARD " Storage error");
+    snprintf(status, sizeof status, "%s" LV_SYMBOL_SD_CARD " Storage error", shown);
     lv_obj_set_style_text_color(g_wifi, C_ALERT, 0);
   } else if (s.wifi_ok) {
-    lv_label_set_text(g_wifi, LV_SYMBOL_WIFI " Wi-Fi");
+    snprintf(status, sizeof status, "%s" LV_SYMBOL_WIFI " Wi-Fi", shown);
     lv_obj_set_style_text_color(g_wifi, C_OK, 0);
   } else {
-    lv_label_set_text(g_wifi, LV_SYMBOL_WIFI " Offline");
+    snprintf(status, sizeof status, "%s" LV_SYMBOL_WIFI " Offline", shown);
     lv_obj_set_style_text_color(g_wifi, C_MUTED, 0);
   }
+  if (strcmp(lv_label_get_text(g_wifi), status)) lv_label_set_text(g_wifi, status);
 
   char buf[48];
   if (s.water_change_age_s >= 0 && s.water_change_age_known) {

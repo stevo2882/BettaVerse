@@ -129,6 +129,8 @@ void api_begin() {
     printf("[sim] could not open data folder %s\n", dir.c_str());
   }
   seed_scenario();
+  // As on the board: once the clock is set, record it for this boot.
+  if (g_clock) g_store.note_clock(now());
 }
 
 // Called from the UI thread each tick, so no locking needed.

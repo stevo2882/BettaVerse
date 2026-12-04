@@ -40,10 +40,16 @@ class Store {
   // event_type: water_change, feeding, medication, filter_maintenance, tank_clean,
   // water_test or note. amount: percent 0-100 for water changes, NaN when not relevant.
   AddStatus add_care(const Now& now, const char* event_type, float amount, const char* client_ref);
+  // Call once the clock is set (now.valid). Writes a clock record for this boot, so
+  // records saved earlier in the boot without a clock get real times, now and after
+  // restarts. Once per boot: a repeat returns Duplicate and writes nothing.
+  AddStatus note_clock(const Now& now);
 
-  // Fills metrics, water change, have_data and storage_ok. Leaves wifi_ok / fetched_ms.
+  // Fills metrics, water change, have_data, storage_ok and the clock fields.
+  // Leaves wifi_ok / fetched_ms.
   void snapshot(const Now& now, Snapshot* out) const;
 
+  // records: readings and care events (clock records are not counted).
   struct Stats { uint32_t records, segments, bytes, skipped_lines, skipped_segments; };
   Stats stats() const { return stats_; }
 
@@ -56,9 +62,13 @@ class Store {
     char     source[10] = "";
   };
 
+  struct BootClock { uint32_t boot; int64_t start; };   // epoch when that boot began
+
   bool load_segment(const std::string& path);
   void apply_line(char* line);
   bool append_line(const std::string& line);
+  void remember_clock(uint32_t boot, int64_t start);
+  void date_record(Rec& r) const;
   void remember_ref(const std::string& key);
   bool seen_ref(const std::string& key) const;
   std::string segment_path(uint32_t n) const;
@@ -74,5 +84,6 @@ class Store {
   Rec         water_change_;
   bool        any_ = false;
   std::vector<std::string> refs_;  // recent client_ref keys, oldest first
+  std::vector<BootClock> clocks_;  // recent boots whose start time is known, oldest first
   Stats       stats_ = {};
 };

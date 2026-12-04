@@ -47,7 +47,7 @@ After uploading, tap **RST** once if the serial monitor stays blank.
 - [ ] Free-draw: lines follow your finger with no gaps or ghost touches.
 
 ## 3. The app
-> Phases 3-4 (clock, phone access) will add checks here; phase 5 brings this up to date.
+> Phase 4 (phone access) will add checks here; phase 5 brings this up to date.
 
 ```
 firmware/tools/flash.sh aquarium_hq_screen
@@ -60,6 +60,8 @@ firmware/tools/flash.sh aquarium_hq_screen
 [store] loaded 0 records from 0 segments (0 KB)
 [wifi] joining '<ssid>' (optional)
 [wifi] connected: IP 192.168.x.x, RSSI -55 dBm
+[clock] asking pool.ntp.org for the time
+[clock] set: 2026-12-04 14:32:10 EST, 9 s after boot; clock record stored
 ```
 | Symptom | Likely cause |
 |---|---|
@@ -67,9 +69,12 @@ firmware/tools/flash.sh aquarium_hq_screen
 | `[store] ... skipped N lines` | A power cut tore the last line (fine), or data from a newer firmware |
 | `[wifi] SSID not found ...` | 5 GHz-only network, typo, or out of range (Wi-Fi is optional) |
 | `[wifi] connect failed ...` | Wrong password |
+| No `[clock] set` a minute after Wi-Fi connects | NTP blocked by the router/network (UDP port 123), or no internet |
+| Time on screen off by whole hours | `TIMEZONE` in `config.h` (POSIX format, e.g. `EST5EDT,M3.2.0,M11.1.0`) |
 
 **Screens**: compare against the simulator (`firmware/simulator`)
 - [ ] Home starts empty ("No data"); header says **Wi-Fi** (or **Offline** without it).
+- [ ] Once `[clock] set` appears, the header shows the right local time (12-hour).
 - [ ] Nav: Log opens, back arrow returns. (Trends/Settings do nothing yet; expected.)
 - [ ] Log: pick NO3, +/- step and hold-to-repeat, hint colour changes at 20/40 ppm.
 - [ ] Save reading: `Saving...` then `Saved`; serial shows `[store] reading nitrate_ppm=20: stored`.
@@ -77,7 +82,11 @@ firmware/tools/flash.sh aquarium_hq_screen
 - [ ] Water change 25%: `Saved`; Home shows `Last water change: 0 s ago`.
 - [ ] Turn Wi-Fi off (or unplug the router): header **Offline**, saving still works.
 - [ ] **Restart** (RST or unplug): the boot log says `loaded N records`, and Home shows the
-      same values with `before restart` (expected until the clock arrives in phase 3).
+      same values with real ages (if the clock was set before the restart).
+- [ ] **Clock correction**: turn the router off, unplug and replug the board (a crash
+      restart can keep the time; a power cut doesn't), so there's no `[clock] set`. Save a
+      reading: it ages from uptime. Turn the router on and wait for `[clock] set ...
+      clock record stored`, then restart: the reading keeps a real age, not `before restart`.
 
 **Soak**: leave it running an hour or more.
 - [ ] `[sys] status:` lines every 60 s: heap and LVGL numbers stay flat (a steady

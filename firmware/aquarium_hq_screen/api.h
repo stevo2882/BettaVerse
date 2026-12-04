@@ -21,6 +21,8 @@ struct Snapshot {
   bool       have_data;              // anything stored at all
   bool       wifi_ok;
   bool       storage_ok;             // false: flash couldn't be mounted or the last write failed
+  bool       clock_ok;               // the clock has been set (NTP)
+  int64_t    now_epoch;              // device time when taken (UTC), 0 if not set
   uint32_t   fetched_ms;             // tick when taken, for live-ageing in the UI
 };
 
