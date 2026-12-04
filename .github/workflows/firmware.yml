@@ -11,10 +11,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: arduino/setup-arduino-cli@v2
       # Cache only the downloaded archives (~1.2 GB); the unpacked toolchain is ~4 GB.
-      # The key changes when build.sh (which holds the pins) changes.
+      # The key changes when the pins (env.sh) or the install steps (build.sh) change.
       - uses: actions/cache@v4
         with:
           path: firmware/.arduino/staging
-          key: arduino-${{ runner.os }}-${{ hashFiles('firmware/tools/build.sh') }}
-      - name: Compile for ESP32-S3 (JC3248W535)
+          key: arduino-${{ runner.os }}-${{ hashFiles('firmware/tools/env.sh', 'firmware/tools/build.sh') }}
+      - name: Compile app + bring-up test for ESP32-S3 (JC3248W535)
         run: firmware/tools/build.sh

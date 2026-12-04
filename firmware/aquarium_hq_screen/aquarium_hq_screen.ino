@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <lvgl.h>
 #include <JC3248W535.h>
+#include <esp_system.h>
 #include "api.h"
 #include "ui.h"
 
@@ -12,6 +13,30 @@ JC3248W535_Touch   touch;
 static uint8_t* draw_buf;
 
 static uint32_t tick_ms() { return millis(); }
+
+static const char* reset_reason() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON:  return "power-on";
+    case ESP_RST_SW:       return "software";
+    case ESP_RST_PANIC:    return "panic (crash)";
+    case ESP_RST_INT_WDT:
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_WDT:      return "watchdog";
+    case ESP_RST_BROWNOUT: return "brownout";
+    default:               return "other";
+  }
+}
+
+// One line of memory stats; printed at boot and every 60 s so leaks show up as a trend.
+static void log_status(const char* when) {
+  lv_mem_monitor_t m;
+  lv_mem_monitor(&m);
+  Serial.printf("[sys] %s: heap %u KB free (min %u), PSRAM %u KB free, LVGL %u/%u KB (peak %u, frag %u%%)\n",
+                when, (unsigned)(ESP.getFreeHeap() >> 10), (unsigned)(ESP.getMinFreeHeap() >> 10),
+                (unsigned)(ESP.getFreePsram() >> 10),
+                (unsigned)((m.total_size - m.free_size) >> 10), (unsigned)(m.total_size >> 10),
+                (unsigned)(m.max_used >> 10), (unsigned)m.frag_pct);
+}
 
 // The AXS15231B panel needs full-frame updates, so LVGL runs in FULL render mode
 // and we copy each finished frame into the driver's canvas, then flush once.
@@ -36,6 +61,8 @@ static void touch_cb(lv_indev_t*, lv_indev_data_t* data) {
 
 void setup() {
   Serial.begin(115200);
+  delay(1000);   // let USB CDC enumerate so the boot log isn't lost
+  Serial.printf("\n[sys] Aquarium HQ starting (reset: %s, built " __DATE__ " " __TIME__ ")\n", reset_reason());
   if (!psramFound()) Serial.println("PSRAM not found: set Tools > PSRAM to OPI PSRAM");
 
   if (!display.begin()) { Serial.println("Display init failed"); while (1) delay(1000); }
@@ -60,10 +87,16 @@ void setup() {
   lv_indev_set_read_cb(indev, touch_cb);
 
   ui_init();
+  log_status("UI built");
   api_begin();
 }
 
 void loop() {
+  static uint32_t last_status = 0;
+  if (millis() - last_status > 60000) {
+    last_status = millis();
+    log_status("status");
+  }
   lv_timer_handler();
   delay(5);
 }

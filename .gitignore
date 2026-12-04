@@ -13,7 +13,8 @@ firmware/aquarium_hq_screen/config.h
 .idea/
 # arduino-cli sandbox (tools/build.sh)
 firmware/.arduino/
-# Arduino "Export compiled binary" output
+# Arduino "Export compiled binary" output (the ESP32 core writes it on every compile)
 firmware/aquarium_hq_screen/build/
+firmware/bringup_test/build/
 # Simulator build output (includes the fetched LVGL checkout)
 firmware/simulator/build/
