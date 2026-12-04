@@ -6,12 +6,12 @@ from pydantic import BaseModel, Field, model_validator
 from .thresholds import SPECS, Metric, Status
 
 
-def utc_iso(dt: datetime | None = None) -> str:
+def utc_iso(dt: datetime | None = None, timespec: str = "seconds") -> str:
     """Normalize to UTC ISO-8601 (naive datetimes are assumed UTC)."""
     dt = dt or datetime.now(timezone.utc)
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc).isoformat(timespec="seconds")
+    return dt.astimezone(timezone.utc).isoformat(timespec=timespec)
 
 
 class SourceType(str, Enum):
@@ -49,6 +49,9 @@ class ReadingIn(BaseModel):
     source_id: str = Field(min_length=1, max_length=64)
     recorded_at: datetime | None = None  # device may omit; server stamps "now"
     notes: str | None = Field(default=None, max_length=500)
+    # Device-chosen id for this save. Re-sending the same client_ref (same tank, and for
+    # readings the same source_id) is a no-op, so retries are safe without a clock.
+    client_ref: str | None = Field(default=None, min_length=1, max_length=64)
 
     @model_validator(mode="after")
     def check_plausible(self):
@@ -90,6 +93,9 @@ class CareEventIn(BaseModel):
     amount_percent: float | None = Field(default=None, ge=0, le=100)
     notes: str | None = Field(default=None, max_length=1000)
     occurred_at: datetime | None = None
+    # Device-chosen id for this save. Re-sending the same client_ref (same tank, and for
+    # readings the same source_id) is a no-op, so retries are safe without a clock.
+    client_ref: str | None = Field(default=None, min_length=1, max_length=64)
 
 
 class CareEventOut(BaseModel):

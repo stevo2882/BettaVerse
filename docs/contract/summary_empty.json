@@ -1,0 +1,7 @@
+{
+  "tank_id": 1,
+  "tank_name": "Betta Tank",
+  "overall_status": "unknown",
+  "metrics": {},
+  "last_water_change_age_seconds": null
+}

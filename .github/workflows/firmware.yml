@@ -1,10 +1,20 @@
 name: firmware-build
 on:
   push:
-    paths: ["firmware/**", ".github/workflows/firmware.yml"]
+    paths: ["firmware/**", "docs/contract/**", ".github/workflows/firmware.yml"]
   pull_request:
-    paths: ["firmware/**", ".github/workflows/firmware.yml"]
+    paths: ["firmware/**", "docs/contract/**", ".github/workflows/firmware.yml"]
 jobs:
+  host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: JSON contract tests (api_json.cpp vs docs/contract)
+        working-directory: firmware/tests
+        run: |
+          cmake -B build
+          cmake --build build -j
+          ctest --test-dir build --output-on-failure
   esp32:
     runs-on: ubuntu-latest
     steps:

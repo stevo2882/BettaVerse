@@ -406,7 +406,9 @@ static void tick_cb(lv_timer_t*) {
   if (seq != seen) {
     seen = seq;
     bool ok = api_result_ok();
-    lv_label_set_text(g_result, ok ? LV_SYMBOL_OK " Saved" : LV_SYMBOL_WARNING " Couldn't save - check server");
+    lv_label_set_text(g_result, ok ? LV_SYMBOL_OK " Saved"
+                              : !s.wifi_ok ? LV_SYMBOL_WARNING " Not saved - no Wi-Fi"
+                              : LV_SYMBOL_WARNING " Couldn't save - check server");
     lv_obj_set_style_text_color(g_result, ok ? C_OK : C_ALERT, 0);
   }
 }

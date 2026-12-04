@@ -74,6 +74,10 @@ curl -X POST http://localhost:8000/readings -H 'content-type: application/json' 
 - Log screen's local range check mirrors `app/thresholds.py`; the backend remains the
   source of truth for stored status.
 - No auth between device and backend yet; keep it on your home network.
+- Host tests: `cd firmware/tests && cmake -B build && cmake --build build -j && ctest --test-dir build`
+  checks the JSON parsing/building in `api_json.cpp` against `docs/contract/` (CI runs it).
+- Saves are retried up to 3 times on timeouts/5xx with the same `client_ref`, so a lost
+  reply never stores a reading twice. Without Wi-Fi, saves fail at once ("no Wi-Fi").
 - Verified: the sketch compiles for the ESP32-S3 with the pinned core, libraries and
   driver (`tools/build.sh`, no warnings in the sketch's files; 47% of the 3MB app partition,
   35% of internal RAM). Not yet run on the actual board.

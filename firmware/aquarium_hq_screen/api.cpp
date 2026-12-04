@@ -1,17 +1,21 @@
 #include "api.h"
+#include "api_json.h"
 #include "config.h"
 #include <WiFi.h>
 #include <HTTPClient.h>
-#include <ArduinoJson.h>
-
-static const char* METRIC_KEYS[M_COUNT] = {
-  "temperature_f", "ph", "ammonia_ppm", "nitrite_ppm", "nitrate_ppm"};
+#include <esp_random.h>
 
 struct Job {
   bool  is_care;
-  char  name[24];   // metric key or event type
-  float value;      // reading value or water-change percent
+  char  name[24];       // metric key or event type
+  float value;          // reading value or water-change percent
+  char  client_ref[24]; // same for every attempt of this save; server ignores repeats
 };
+
+static const int      POST_ATTEMPTS = 3;
+static const uint32_t RETRY_DELAY_MS[POST_ATTEMPTS - 1] = {1000, 3000};
+static uint32_t       g_boot_id;   // random per boot, so refs never repeat across reboots
+static uint32_t       g_job_counter = 0;
 
 static QueueHandle_t     g_queue;
 static SemaphoreHandle_t g_lock;
@@ -52,32 +56,17 @@ static void poll() {
   last_code = code;
   Snapshot s;
   memset(&s, 0, sizeof(s));
-  s.water_change_age_s = -1;
-  s.wifi_ok = true;
-
   if (code == 200) {
-    JsonDocument doc;
-    DeserializationError err = deserializeJson(doc, http.getString());
-    if (err) Serial.printf("[net] /summary JSON error: %s\n", err.c_str());
-    if (!err) {
-      s.server_ok = true;
-      s.have_data = true;
-      JsonObject ms = doc["metrics"].as<JsonObject>();
-      for (int i = 0; i < M_COUNT; i++) {
-        JsonObject o = ms[METRIC_KEYS[i]].as<JsonObject>();
-        if (o.isNull()) continue;
-        s.m[i].valid = true;
-        s.m[i].value = o["value"] | 0.0f;
-        strlcpy(s.m[i].status, o["status"] | "unknown", sizeof(s.m[i].status));
-        strlcpy(s.m[i].source, o["source_type"] | "", sizeof(s.m[i].source));
-        s.m[i].age_s = o["age_seconds"] | 0;
-      }
-      if (!doc["last_water_change_age_seconds"].isNull())
-        s.water_change_age_s = doc["last_water_change_age_seconds"].as<int32_t>();
+    String body = http.getString();
+    char err[40];
+    if (api_parse_summary(body.c_str(), body.length(), &s, err, sizeof err)) {
       s.fetched_ms = millis();
+    } else {
+      Serial.printf("[net] /summary JSON error: %s\n", err);
     }
   }
   http.end();
+  s.wifi_ok = true;
 
   if (!s.server_ok) {
     // Keep the last good values on screen; just flag the server as unreachable.
@@ -92,33 +81,44 @@ static void poll() {
   xSemaphoreGive(g_lock);
 }
 
-static bool send_job(const Job& j) {
-  JsonDocument doc;
-  doc["tank_id"] = TANK_ID;
-  if (j.is_care) {
-    doc["event_type"] = j.name;
-    doc["amount_percent"] = j.value;
-  } else {
-    doc["metric"] = j.name;
-    doc["value"] = j.value;
-    doc["source_type"] = "manual";
-    doc["source_id"] = SOURCE_ID;
-  }
-  String body;
-  serializeJson(doc, body);
-
+static int post_once(const char* path, const char* body, const char* what) {
   HTTPClient http;
   http.setTimeout(4000);
-  http.begin(url(j.is_care ? "/care-events" : "/readings"));
+  http.begin(url(path));
   http.addHeader("Content-Type", "application/json");
   uint32_t t0 = millis();
-  int code = http.POST(body);
-  char what[64];
-  snprintf(what, sizeof what, "POST %s %s=%g", j.is_care ? "/care-events" : "/readings", j.name, j.value);
+  int code = http.POST((uint8_t*)body, strlen(body));
   log_http(what, code, millis() - t0);
   if (code != 201 && code > 0) Serial.printf("[net]   response: %s\n", http.getString().c_str());
   http.end();
-  return code == 201;
+  return code;
+}
+
+// Retries timeouts, connection errors and 5xx with the same client_ref, so a POST
+// that reached the server but lost its reply is stored once. 4xx are not retried.
+static bool send_job(const Job& j) {
+  char body[192];
+  size_t len = j.is_care
+      ? api_build_care(body, sizeof body, TANK_ID, j.name, j.value, j.client_ref)
+      : api_build_reading(body, sizeof body, TANK_ID, j.name, j.value, SOURCE_ID, j.client_ref);
+  if (!len) { Serial.println("[net] POST body too large, dropped"); return false; }
+
+  const char* path = j.is_care ? "/care-events" : "/readings";
+  for (int attempt = 1; attempt <= POST_ATTEMPTS; attempt++) {
+    char what[112];
+    snprintf(what, sizeof what, "POST %s %s=%g (%s, try %d)", path, j.name, j.value, j.client_ref, attempt);
+    int code = post_once(path, body, what);
+    if (code == 201) return true;
+    bool retryable = code < 0 || code >= 500;
+    if (!retryable || attempt == POST_ATTEMPTS || WiFi.status() != WL_CONNECTED) return false;
+    vTaskDelay(pdMS_TO_TICKS(RETRY_DELAY_MS[attempt - 1]));
+  }
+  return false;
+}
+
+static void finish_job(bool ok) {
+  g_result_ok = ok;
+  g_result_seq = g_result_seq + 1;
 }
 
 static void net_task(void*) {
@@ -137,6 +137,13 @@ static void net_task(void*) {
       xSemaphoreTake(g_lock, portMAX_DELAY);
       g_snap.wifi_ok = false;
       xSemaphoreGive(g_lock);
+      // Fail saves straight away rather than letting them pile up unsent; the UI
+      // says "no Wi-Fi" and the user can save again once it's back.
+      Job dropped;
+      while (xQueueReceive(g_queue, &dropped, 0) == pdTRUE) {
+        Serial.printf("[net] no Wi-Fi, not sent: %s=%g\n", dropped.name, dropped.value);
+        finish_job(false);
+      }
       if (millis() - last_wifi_try > 10000) {
         last_wifi_try = millis();
         Serial.printf("[wifi] not connected (%s), retrying '%s'\n", wifi_status_name(st), WIFI_SSID);
@@ -148,8 +155,7 @@ static void net_task(void*) {
     }
     Job j;
     if (xQueueReceive(g_queue, &j, pdMS_TO_TICKS(500)) == pdTRUE) {
-      g_result_ok = send_job(j);
-      g_result_seq = g_result_seq + 1;
+      finish_job(send_job(j));
       need_poll = true;
     }
     if (need_poll || millis() - last_poll > POLL_INTERVAL_MS) {
@@ -165,6 +171,7 @@ void api_begin() {
   g_queue = xQueueCreate(8, sizeof(Job));
   memset(&g_snap, 0, sizeof(g_snap));
   g_snap.water_change_age_s = -1;
+  g_boot_id = esp_random();
   Serial.printf("[net] Wi-Fi '%s', server %s, tank %d, poll every %u s\n",
                 WIFI_SSID, API_BASE, TANK_ID, (unsigned)(POLL_INTERVAL_MS / 1000));
   WiFi.mode(WIFI_STA);
@@ -186,6 +193,9 @@ static bool enqueue(bool care, const char* name, float v) {
   j.is_care = care;
   strlcpy(j.name, name, sizeof(j.name));
   j.value = v;
+  // Only the UI task enqueues, so the counter needs no lock.
+  snprintf(j.client_ref, sizeof j.client_ref, "%08lx-%lu",
+           (unsigned long)g_boot_id, (unsigned long)++g_job_counter);
   bool ok = xQueueSend(g_queue, &j, 0) == pdTRUE;
   if (!ok) Serial.printf("[net] queue full, dropped %s=%g\n", name, v);
   return ok;

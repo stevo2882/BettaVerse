@@ -19,25 +19,36 @@ def _require_tank(conn: Conn, tank_id: int) -> None:
 
 
 def _insert_reading(conn: Conn, r: ReadingIn) -> tuple[int, bool]:
-    """Returns (row id, created). Re-sending the same reading is a no-op."""
+    """Returns (row id, created). Re-sending the same reading is a no-op: same
+    client_ref (per tank + source_id), or same metric + source_id + recorded_at."""
     _require_tank(conn, r.tank_id)
-    recorded = utc_iso(r.recorded_at)
+    # Server-stamped readings get microseconds so two different saves in the same
+    # second don't collide on the timestamp key (retries are caught by client_ref).
+    # Strings still sort in time order: "...:05+00:00" < "...:05.1234+00:00".
+    recorded = utc_iso(r.recorded_at) if r.recorded_at else utc_iso(timespec="microseconds")
     cur = conn.execute(
         """INSERT INTO measurements
            (tank_id, metric, value, unit, source_type, source_id, status,
-            recorded_at, received_at, notes)
-           VALUES (?,?,?,?,?,?,?,?,?,?)
-           ON CONFLICT (tank_id, metric, source_id, recorded_at) DO NOTHING""",
+            recorded_at, received_at, notes, client_ref)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?)
+           ON CONFLICT DO NOTHING""",
         (r.tank_id, r.metric.value, r.value, SPECS[r.metric].unit,
          r.source_type.value, r.source_id, evaluate(r.metric, r.value).value,
-         recorded, utc_iso(), r.notes),
+         recorded, utc_iso(), r.notes, r.client_ref),
     )
     if cur.rowcount:
         return cur.lastrowid, True
-    row = conn.execute(
-        "SELECT id FROM measurements WHERE tank_id=? AND metric=? AND source_id=? AND recorded_at=?",
-        (r.tank_id, r.metric.value, r.source_id, recorded),
-    ).fetchone()
+    row = None
+    if r.client_ref is not None:
+        row = conn.execute(
+            "SELECT id FROM measurements WHERE tank_id=? AND source_id=? AND client_ref=?",
+            (r.tank_id, r.source_id, r.client_ref),
+        ).fetchone()
+    if row is None:
+        row = conn.execute(
+            "SELECT id FROM measurements WHERE tank_id=? AND metric=? AND source_id=? AND recorded_at=?",
+            (r.tank_id, r.metric.value, r.source_id, recorded),
+        ).fetchone()
     return row["id"], False
 
 
@@ -164,13 +175,19 @@ def create_app() -> FastAPI:
         _require_tank(conn, body.tank_id)
         cur = conn.execute(
             """INSERT INTO care_events
-               (tank_id, event_type, amount_percent, notes, occurred_at, created_at)
-               VALUES (?,?,?,?,?,?)""",
+               (tank_id, event_type, amount_percent, notes, occurred_at, created_at, client_ref)
+               VALUES (?,?,?,?,?,?,?)
+               ON CONFLICT DO NOTHING""",
             (body.tank_id, body.event_type.value, body.amount_percent, body.notes,
-             utc_iso(body.occurred_at), utc_iso()),
+             utc_iso(body.occurred_at), utc_iso(), body.client_ref),
         )
         conn.commit()
-        return dict(conn.execute("SELECT * FROM care_events WHERE id=?", (cur.lastrowid,)).fetchone())
+        if cur.rowcount:
+            eid = cur.lastrowid
+        else:  # same client_ref already stored: a retry, return the original
+            eid = conn.execute("SELECT id FROM care_events WHERE tank_id=? AND client_ref=?",
+                               (body.tank_id, body.client_ref)).fetchone()["id"]
+        return dict(conn.execute("SELECT * FROM care_events WHERE id=?", (eid,)).fetchone())
 
     @app.get("/tanks/{tank_id}/care-events", response_model=list[CareEventOut])
     def list_care_events(tank_id: int, limit: int = Query(100, ge=1, le=1000),

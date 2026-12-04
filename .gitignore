@@ -18,3 +18,5 @@ firmware/aquarium_hq_screen/build/
 firmware/bringup_test/build/
 # Simulator build output (includes the fetched LVGL checkout)
 firmware/simulator/build/
+# Firmware host-test build output
+firmware/tests/build/
