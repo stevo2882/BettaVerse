@@ -6,14 +6,8 @@ which layer it is. Commands run from the repo root on the Mac.
 ## 0. Before the board arrives
 - [ ] `brew install arduino-cli` and run `firmware/tools/build.sh` once (installs the
       pinned toolchain, ~5 GB, and proves both sketches compile).
-- [ ] Copy `firmware/aquarium_hq_screen/config.example.h` to `config.h` and fill in:
-  - `WIFI_SSID` / `WIFI_PASS`: a **2.4 GHz** network (the ESP32-S3 can't see 5 GHz).
-  - `API_BASE`: the Mac's LAN address, e.g. `http://192.168.1.50:8000`
-    (`ipconfig getifaddr en0` shows the IP).
-- [ ] Backend reachable from the network, not just the Mac:
-      `cd backend && uvicorn app.main:app --host 0.0.0.0`, then from a phone on the same
-      Wi-Fi open `http://<mac-ip>:8000/docs`. Allow Python through the macOS firewall if asked.
-- [ ] Tank 1 exists and has a reading (see `firmware/README.md` section 4).
+- [ ] Copy `firmware/aquarium_hq_screen/config.example.h` to `config.h` and set
+      `WIFI_SSID` / `WIFI_PASS`: a **2.4 GHz** network (the ESP32-S3 can't see 5 GHz).
 - [ ] A USB-C cable that carries **data** (many charge-only cables don't).
 
 ## 1. Power and USB
@@ -53,6 +47,10 @@ After uploading, tap **RST** once if the serial monitor stays blank.
 - [ ] Free-draw: lines follow your finger with no gaps or ghost touches.
 
 ## 3. The app
+> **Interim:** until phase 2 (on-device storage) the app still looks for the old server,
+> so the header shows **No server** and saves fail. That is expected. This step checks
+> the screens, touch and Wi-Fi; phase 5 extends it for storage, the clock and the phone page.
+
 ```
 firmware/tools/flash.sh aquarium_hq_screen
 ```
@@ -60,29 +58,20 @@ firmware/tools/flash.sh aquarium_hq_screen
 ```
 [sys] Aquarium HQ starting (reset: ...)
 [sys] UI built: heap ... LVGL ~35/64 KB ...
-[net] Wi-Fi '<ssid>', server http://..., tank 1, poll every 15 s
+[net] Wi-Fi '<ssid>', ...
 [wifi] connected: IP 192.168.x.x, RSSI -55 dBm, channel 6
-[net] GET /summary -> HTTP 200 (... ms)
+[net] GET /summary -> error ...        (expected for now: no server)
 ```
 | Symptom | Likely cause |
 |---|---|
 | `[wifi] not connected (SSID not found ...)` | 5 GHz-only network, typo, or out of range |
 | `[wifi] not connected (connect failed ...)` | Wrong password |
-| `GET /summary -> error -1: connection refused` | Server not on `--host 0.0.0.0`, wrong port, or firewall |
-| `GET /summary -> HTTP 404` | Wrong `TANK_ID`, or tank not created |
-| `/summary JSON error` | Backend/firmware contract mismatch: compare with `docs/api.md` |
 
-**Screens**: compare against the simulator (`firmware/simulator`)
-- [ ] Home matches the simulator's `ok` scenario layout; header says **Online**.
-- [ ] Values match `curl http://localhost:8000/tanks/1/summary`.
-- [ ] Ages count up between polls.
+**Screens**: compare against the simulator (`firmware/simulator`, scenario `noserver`)
+- [ ] Home layout matches the simulator; header says **No server** once Wi-Fi connects.
 - [ ] Nav: Log opens, back arrow returns. (Trends/Settings do nothing yet; expected.)
 - [ ] Log: pick NO3, +/- step and hold-to-repeat, hint colour changes at 20/40 ppm.
-- [ ] Save reading: `Saving...` then `Saved`; serial shows `POST /readings ... -> HTTP 201`;
-      the Home tile updates within a few seconds.
-- [ ] Water change 25%: `Saved`; Home shows `Last water change: 0 s ago`.
-- [ ] Stop uvicorn: header turns **No server** within ~15 s, values stay; saving shows
-      `Couldn't save`. Start it again: back to **Online**.
+- [ ] Save reading: `Saving...` then `Couldn't save - check server` (expected for now).
 - [ ] Turn off Wi-Fi (or the router) briefly: **No Wi-Fi**, then it reconnects by itself.
 
 **Soak**: leave it running an hour or more.

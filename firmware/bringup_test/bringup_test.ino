@@ -1,6 +1,6 @@
 // Aquarium HQ bring-up test - Guition JC3248W535 (ESP32-S3, 320x480 portrait)
 //
-// Checks the hardware without LVGL, Wi-Fi credentials or the backend in the way:
+// Checks the hardware without LVGL or Wi-Fi credentials in the way:
 //   1. Serial report: chip, flash, PSRAM, heap, reset reason
 //   2. Panel: colour bars, edge border and corner labels (orientation, colour order,
 //      offsets), plus full-frame flush time

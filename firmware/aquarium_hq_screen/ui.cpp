@@ -260,7 +260,7 @@ static void refresh_home(const Snapshot& s) {
 struct LogMetric {
   const char* chip;  const char* name;  const char* api;  const char* unit;
   float step, vmin, vmax, vdef;  int decimals;
-  float ok_min, ok_max, warn_min, warn_max;   // mirrors the backend thresholds
+  float ok_min, ok_max, warn_min, warn_max;   // copy of docs/architecture.md thresholds
 };
 static const LogMetric LOGM[4] = {
   {"pH",  "pH",      "ph",          "",     0.1f, 4.0f, 10.0f,  7.0f, 1, 6.5f, 7.5f, 6.0f, 8.0f},

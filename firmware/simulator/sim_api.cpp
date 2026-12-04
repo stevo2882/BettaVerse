@@ -5,7 +5,7 @@
 //
 // Posts behave like the device's queue: they are accepted at once and "finish"
 // about 0.8 s later (result_seq bumps). A saved reading or water change updates
-// the snapshot, with status computed from a copy of backend/app/thresholds.py.
+// the snapshot, with status computed from a copy of the thresholds in docs/architecture.md.
 // Without Wi-Fi they fail straight away, as on the device.
 #include "api.h"
 #include <lvgl.h>
@@ -16,7 +16,7 @@
 static const char* METRIC_KEYS[M_COUNT] = {
     "temperature_f", "ph", "ammonia_ppm", "nitrite_ppm", "nitrate_ppm"};
 
-// ok_min, ok_max, warn_min, warn_max  (mirror of thresholds.py SPECS)
+// ok_min, ok_max, warn_min, warn_max  (copy of docs/architecture.md thresholds)
 static const float RANGES[M_COUNT][4] = {
     {76, 82, 72, 86},     // temperature_f
     {6.5f, 7.5f, 6.0f, 8.0f},
