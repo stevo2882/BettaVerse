@@ -1,8 +1,5 @@
 #pragma once
 // Copy this file to config.h (which is gitignored) and fill in your values.
-#define WIFI_SSID        "your-wifi-name"
-#define WIFI_PASS        "your-wifi-password"
-#define API_BASE         "http://192.168.1.50:8000"   // transitional: old server, removed in phase 2
-#define TANK_ID          1
-#define SOURCE_ID        "guition-jc3248w535-01"
-#define POLL_INTERVAL_MS 15000
+#define WIFI_SSID   "your-wifi-name"       // 2.4 GHz network (the ESP32-S3 can't see 5 GHz)
+#define WIFI_PASS   "your-wifi-password"
+#define SOURCE_ID   "touchscreen"          // source_id stored with readings entered on the screen

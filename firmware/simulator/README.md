@@ -2,7 +2,8 @@
 
 Runs the firmware's real `../aquarium_hq_screen/ui.cpp` in a 320x480 desktop window,
 with LVGL in FULL render mode like the panel. The mouse acts as the touchscreen.
-Networking is replaced by `sim_api.cpp`, which serves canned data and fakes POSTs.
+`sim_api.cpp` runs the firmware's real storage code (`store.cpp`, `metrics.cpp`) on a
+folder on the Mac, so saved readings persist between runs like on the board.
 
 ## Prerequisites (macOS)
 ```
@@ -20,7 +21,8 @@ Rebuild after every edit to `ui.cpp` (`cmake --build build -j`).
 
 | Variable | Values | Effect |
 |---|---|---|
-| `AQUARIUM_SCENARIO` | `ok` (default), `warning`, `alert`, `empty`, `noserver`, `nowifi` | Which data/connection state to show |
+| `AQUARIUM_SCENARIO` | `ok`, `warning`, `alert`, `empty`, `offline`, `storagefail`, `noclock` | Seed a fresh temporary folder with that state (repeatable screenshots) |
+| `AQUARIUM_DATA` | folder (default `build/sim-data`) | Where data persists when no scenario is set |
 | `AQUARIUM_SCREEN` | `home` (default), `log` | Screen to open on |
 | `AQUARIUM_SCREENSHOT` | `path.bmp` | Render, save the frame as a BMP, and exit |
 
@@ -28,15 +30,14 @@ Rebuild after every edit to `ui.cpp` (`cmake --build build -j`).
 AQUARIUM_SCENARIO=alert ./build/aquarium_sim
 AQUARIUM_SCREEN=log AQUARIUM_SCREENSHOT=log.bmp ./build/aquarium_sim
 ```
-Saving on the Log screen "succeeds" after about 0.8 s and updates the Home tile
-(status uses a copy of the thresholds in `docs/architecture.md`). In `noserver` and `nowifi` saves
-fail with the matching message, like on the device.
+Saving on the Log screen writes to the store after about 0.3 s and updates the Home
+tile, with status from `metrics.cpp`. In `storagefail` the store can't open, so the
+header says "Storage error" and saves fail. Delete `build/sim-data` to start empty.
 
 ## Files
 - `lv_conf.h`: simulator-only config (32-bit colour, SDL). Never copy it to the board's
   Arduino `libraries/` folder.
-- `stubs/Arduino.h`: just enough of Arduino for `api.h` to compile.
-- `sim_api.cpp`: fake `api.h`. Adding a metric means adding it here too.
+- `sim_api.cpp`: `api.h` on the real store, plus the scenario seed data.
 
 ## Limits
 This checks layout, fonts, colours and touch flow. It does not exercise the display

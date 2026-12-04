@@ -2,7 +2,7 @@
 // window the size of the panel (320x480 portrait). The mouse is the touchscreen.
 //
 // Environment:
-//   AQUARIUM_SCENARIO   ok | warning | alert | empty | noserver | nowifi  (see sim_api.cpp)
+//   AQUARIUM_SCENARIO   ok | warning | alert | empty | offline | storagefail | noclock  (see sim_api.cpp)
 //   AQUARIUM_SCREEN     home (default) | log   - screen to open on
 //   AQUARIUM_SCREENSHOT path.bmp               - render, save the frame, and exit
 #include <lvgl.h>

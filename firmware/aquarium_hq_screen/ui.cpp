@@ -1,5 +1,6 @@
 #include "ui.h"
 #include "api.h"
+#include "metrics.h"
 #include <lvgl.h>
 #include <math.h>
 #include <stdint.h>
@@ -213,9 +214,13 @@ static void apply_metric(int i, const MetricData& d, uint32_t extra_s) {
   lv_label_set_text(t.value, v);
 
   char age[16], meta[40];
-  fmt_age(age, sizeof age, d.age_s + extra_s);
   const char* src = !strcmp(d.source, "sensor") ? "Sensor" : !strcmp(d.source, "manual") ? "Manual" : "Import";
-  snprintf(meta, sizeof meta, "%s - %s ago", src, age);
+  if (d.age_known) {
+    fmt_age(age, sizeof age, d.age_s + extra_s);
+    snprintf(meta, sizeof meta, "%s - %s ago", src, age);
+  } else {
+    snprintf(meta, sizeof meta, "%s - before restart", src);   // saved before the clock was set
+  }
   lv_label_set_text(t.meta, meta);
 
   lv_obj_set_style_border_color(t.box,
@@ -234,22 +239,25 @@ static void refresh_home(const Snapshot& s) {
   uint32_t extra = s.have_data ? lv_tick_elaps(s.fetched_ms) / 1000 : 0;
   for (int i = 0; i < M_COUNT; i++) apply_metric(i, s.m[i], extra);
 
-  if (s.wifi_ok && s.server_ok) {
-    lv_label_set_text(g_wifi, LV_SYMBOL_WIFI " Online");
-    lv_obj_set_style_text_color(g_wifi, C_OK, 0);
-  } else if (s.wifi_ok) {
-    lv_label_set_text(g_wifi, LV_SYMBOL_WIFI " No server");
-    lv_obj_set_style_text_color(g_wifi, C_WARN, 0);
-  } else {
-    lv_label_set_text(g_wifi, LV_SYMBOL_WIFI " No Wi-Fi");
+  // Storage problems matter most; Wi-Fi is optional (only phones and the clock need it).
+  if (!s.storage_ok) {
+    lv_label_set_text(g_wifi, LV_SYMBOL_SD_CARD " Storage error");
     lv_obj_set_style_text_color(g_wifi, C_ALERT, 0);
+  } else if (s.wifi_ok) {
+    lv_label_set_text(g_wifi, LV_SYMBOL_WIFI " Wi-Fi");
+    lv_obj_set_style_text_color(g_wifi, C_OK, 0);
+  } else {
+    lv_label_set_text(g_wifi, LV_SYMBOL_WIFI " Offline");
+    lv_obj_set_style_text_color(g_wifi, C_MUTED, 0);
   }
 
   char buf[48];
-  if (s.water_change_age_s >= 0) {
+  if (s.water_change_age_s >= 0 && s.water_change_age_known) {
     char age[16];
     fmt_age(age, sizeof age, (uint32_t)s.water_change_age_s + extra);
     snprintf(buf, sizeof buf, "Last water change: %s ago", age);
+  } else if (s.water_change_age_s >= 0) {
+    snprintf(buf, sizeof buf, "Last water change: before restart");
   } else {
     snprintf(buf, sizeof buf, "Last water change: none logged");
   }
@@ -257,26 +265,20 @@ static void refresh_home(const Snapshot& s) {
 }
 
 // ---------- Log ----------
+// Stepper settings for the Log screen. The ok/warning ranges come from metrics.cpp.
 struct LogMetric {
-  const char* chip;  const char* name;  const char* api;  const char* unit;
+  const char* chip;  const char* name;  MetricId id;  const char* unit;
   float step, vmin, vmax, vdef;  int decimals;
-  float ok_min, ok_max, warn_min, warn_max;   // copy of docs/architecture.md thresholds
 };
 static const LogMetric LOGM[4] = {
-  {"pH",  "pH",      "ph",          "",     0.1f, 4.0f, 10.0f,  7.0f, 1, 6.5f, 7.5f, 6.0f, 8.0f},
-  {"NH3", "Ammonia", "ammonia_ppm", " ppm", 0.25f, 0.0f, 8.0f,  0.0f, 2, 0.0f, 0.0f, 0.0f, 0.25f},
-  {"NO2", "Nitrite", "nitrite_ppm", " ppm", 0.25f, 0.0f, 10.0f, 0.0f, 2, 0.0f, 0.0f, 0.0f, 0.25f},
-  {"NO3", "Nitrate", "nitrate_ppm", " ppm", 5.0f,  0.0f, 160.0f, 20.0f, 0, 0.0f, 20.0f, 0.0f, 40.0f},
+  {"pH",  "pH",      M_PH,  "",     0.1f,  4.0f, 10.0f,  7.0f,  1},
+  {"NH3", "Ammonia", M_NH3, " ppm", 0.25f, 0.0f, 8.0f,   0.0f,  2},
+  {"NO2", "Nitrite", M_NO2, " ppm", 0.25f, 0.0f, 10.0f,  0.0f,  2},
+  {"NO3", "Nitrate", M_NO3, " ppm", 5.0f,  0.0f, 160.0f, 20.0f, 0},
 };
 static int   g_sel = 3;
 static float g_val = 20.0f;
 static lv_obj_t *g_chip[4], *g_name, *g_valLabel, *g_level, *g_result;
-
-static int local_status(const LogMetric& m, float v) {
-  if (v >= m.ok_min && v <= m.ok_max) return 0;
-  if (v >= m.warn_min && v <= m.warn_max) return 1;
-  return 2;
-}
 
 static void refresh_log() {
   const LogMetric& m = LOGM[g_sel];
@@ -284,7 +286,7 @@ static void refresh_log() {
   snprintf(buf, sizeof buf, "%.*f%s", m.decimals, g_val, m.unit);
   lv_label_set_text(g_valLabel, buf);
   lv_label_set_text(g_name, m.name);
-  int st = local_status(m, g_val);
+  int st = metric_level(m.id, g_val);   // L_OK = 0, L_WARNING = 1, L_ALERT = 2
   lv_label_set_text(g_level, st == 0 ? LV_SYMBOL_OK " In range" : st == 1 ? LV_SYMBOL_WARNING " Warning" : LV_SYMBOL_WARNING " Alert");
   lv_obj_set_style_text_color(g_level, st == 0 ? C_OK : st == 1 ? C_WARN : C_ALERT, 0);
   for (int i = 0; i < 4; i++) {
@@ -313,7 +315,7 @@ static void step_cb(lv_event_t* e) {
 }
 
 static void save_cb(lv_event_t*) {
-  bool queued = api_post_reading(LOGM[g_sel].api, g_val);
+  bool queued = api_post_reading(metric_spec(LOGM[g_sel].id).key, g_val);
   lv_label_set_text(g_result, queued ? "Saving..." : "Busy, try again");
   lv_obj_set_style_text_color(g_result, C_MUTED, 0);
 }
@@ -407,8 +409,8 @@ static void tick_cb(lv_timer_t*) {
     seen = seq;
     bool ok = api_result_ok();
     lv_label_set_text(g_result, ok ? LV_SYMBOL_OK " Saved"
-                              : !s.wifi_ok ? LV_SYMBOL_WARNING " Not saved - no Wi-Fi"
-                              : LV_SYMBOL_WARNING " Couldn't save - check server");
+                              : !s.storage_ok ? LV_SYMBOL_WARNING " Not saved - storage error"
+                              : LV_SYMBOL_WARNING " Not saved");
     lv_obj_set_style_text_color(g_result, ok ? C_OK : C_ALERT, 0);
   }
 }

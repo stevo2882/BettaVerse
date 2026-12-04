@@ -1,4 +1,4 @@
-# Desktop unit tests for the firmware's JSON contract code (api_json.cpp).
+# Desktop unit tests for the firmware's portable code (no Arduino, LVGL or Wi-Fi).
 #   cmake -B build && cmake --build build -j && ctest --test-dir build --output-on-failure
 cmake_minimum_required(VERSION 3.16)
 project(aquarium_fw_tests CXX)
@@ -13,13 +13,19 @@ FetchContent_Declare(ArduinoJson
 FetchContent_MakeAvailable(ArduinoJson)
 
 set(FW_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../aquarium_hq_screen")
-add_executable(test_api_json test_api_json.cpp ${FW_DIR}/api_json.cpp)
-# The simulator's stub Arduino.h is enough for api.h.
-target_include_directories(test_api_json PRIVATE ../simulator/stubs ${FW_DIR})
+enable_testing()
+
+# JSON formats (api_json.cpp) against docs/contract/
+add_executable(test_api_json test_api_json.cpp ${FW_DIR}/api_json.cpp ${FW_DIR}/metrics.cpp)
+target_include_directories(test_api_json PRIVATE ${FW_DIR})
 target_link_libraries(test_api_json PRIVATE ArduinoJson)
 target_compile_options(test_api_json PRIVATE -Wall -Wextra)
 target_compile_definitions(test_api_json PRIVATE
   CONTRACT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../docs/contract")
-
-enable_testing()
 add_test(NAME api_json COMMAND test_api_json)
+
+# Thresholds (metrics.cpp) and the on-device log (store.cpp)
+add_executable(test_store test_store.cpp ${FW_DIR}/store.cpp ${FW_DIR}/metrics.cpp)
+target_include_directories(test_store PRIVATE ${FW_DIR})
+target_compile_options(test_store PRIVATE -Wall -Wextra)
+add_test(NAME store COMMAND test_store)

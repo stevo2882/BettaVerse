@@ -1,0 +1,299 @@
+#include "store.h"
+#include "metrics.h"
+#include <algorithm>
+#include <dirent.h>
+#include <errno.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+// ---- file format, version 1 ----
+// First line of every segment:   #aquarium-hq log v1
+// Reading:  R,<epoch>,<boot>,<up_s>,<metric>,<value>,<source_type>,<source_id>,<client_ref>
+// Care:     C,<epoch>,<boot>,<up_s>,<event_type>,<amount>,<client_ref>
+// epoch is 0 when the clock wasn't set; amount and client_ref may be empty.
+// Unknown record types are skipped, so later versions can add lines older code ignores.
+static const char* HEADER = "#aquarium-hq log v1";
+static const size_t MAX_LINE = 256;
+static const size_t MAX_REFS = 128;
+
+static const char* CARE_TYPES[] = {"water_change", "feeding", "medication", "filter_maintenance",
+                                   "tank_clean", "water_test", "note"};
+static const char* SOURCE_TYPES[] = {"sensor", "manual", "import"};
+
+template <size_t N>
+static bool one_of(const char* s, const char* (&list)[N]) {
+  for (const char* x : list) if (s && !strcmp(s, x)) return true;
+  return false;
+}
+
+static bool valid_id(const char* s, bool allow_empty) {
+  if (!s || !*s) return allow_empty;
+  size_t n = strlen(s);
+  if (n > 40) return false;
+  for (size_t i = 0; i < n; i++) {
+    char c = s[i];
+    bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+              c == '.' || c == '_' || c == ':' || c == '-';
+    if (!ok) return false;
+  }
+  return true;
+}
+
+static int split(char* line, char** f, int max) {
+  int n = 0;
+  f[n++] = line;
+  for (char* p = line; *p && n < max; p++)
+    if (*p == ',') { *p = 0; f[n++] = p + 1; }
+  return n;
+}
+
+// mkdir that is happy when the folder is already there. Checks first, because on the
+// ESP32 the LittleFS mount point itself ("/littlefs") may not report EEXIST.
+static bool ensure_dir(const char* path) {
+  struct stat st;
+  if (stat(path, &st) == 0) return S_ISDIR(st.st_mode);
+  return mkdir(path, 0775) == 0 || errno == EEXIST;
+}
+
+std::string Store::segment_path(uint32_t n) const {
+  char name[24];
+  snprintf(name, sizeof name, "/%08u.log", (unsigned)n);
+  return dir_ + name;
+}
+
+bool Store::open(const char* base_dir) {
+  *this = Store();
+  dir_ = std::string(base_dir) + "/log";
+  if (!ensure_dir(base_dir) || !ensure_dir(dir_.c_str())) return false;
+
+  DIR* d = opendir(dir_.c_str());
+  if (!d) return false;
+  std::vector<uint32_t> segs;
+  while (dirent* e = readdir(d)) {
+    unsigned n;
+    char tail[8];
+    if (sscanf(e->d_name, "%8u.%7s", &n, tail) == 2 && !strcmp(tail, "log") && n > 0) segs.push_back(n);
+  }
+  closedir(d);
+  std::sort(segs.begin(), segs.end());
+
+  for (uint32_t n : segs) {
+    bool ok = load_segment(segment_path(n));
+    cur_seg_ = n;
+    cur_writable_ = ok;   // never append to a segment we couldn't read (other version)
+  }
+  open_ = true;
+  return true;
+}
+
+bool Store::load_segment(const std::string& path) {
+  FILE* f = fopen(path.c_str(), "r");
+  if (!f) { stats_.skipped_segments++; return false; }
+  char buf[MAX_LINE + 2];
+  bool first = true, header_ok = false;
+  uint32_t size = 0;
+  needs_newline_ = false;
+  while (fgets(buf, sizeof buf, f)) {
+    size_t len = strlen(buf);
+    size += len;
+    bool complete = len && buf[len - 1] == '\n';
+    if (!complete) {
+      if (len == sizeof buf - 1) {       // over-long line: skip the rest of it
+        int c;
+        while ((c = fgetc(f)) != EOF && c != '\n') size++;
+        if (c == '\n') size++;
+        stats_.skipped_lines++;
+        first = false;
+        continue;
+      }
+      needs_newline_ = true;             // torn last line from a power cut
+      stats_.skipped_lines++;
+      break;
+    }
+    buf[len - 1] = 0;
+    if (first) {
+      first = false;
+      header_ok = !strcmp(buf, HEADER);
+      if (!header_ok) break;   // another format version: leave it alone
+      continue;
+    }
+    apply_line(buf);
+  }
+  fclose(f);
+  cur_size_ = size;
+  stats_.bytes += size;
+  if (header_ok) stats_.segments++;
+  else stats_.skipped_segments++;   // empty, torn header, or another version
+  return header_ok;
+}
+
+void Store::apply_line(char* line) {
+  char* f[10];
+  int n = split(line, f, 10);
+  if (n >= 4 && (f[0][0] == 'R' || f[0][0] == 'C') && f[0][1] == 0) {
+    Rec r;
+    r.valid = true;
+    r.epoch = strtoll(f[1], nullptr, 10);
+    r.boot = (uint32_t)strtoul(f[2], nullptr, 10);
+    r.up_s = (uint32_t)strtoul(f[3], nullptr, 10);
+    if (f[0][0] == 'R' && n == 9) {
+      int m = metric_from_key(f[4]);
+      if (m < 0) { stats_.skipped_lines++; return; }
+      r.value = strtof(f[5], nullptr);
+      snprintf(r.source, sizeof r.source, "%s", f[6]);
+      latest_[m] = r;   // append order: the last line for a metric is the latest
+      if (*f[8]) remember_ref(std::string(f[7]) + "|" + f[8]);
+    } else if (f[0][0] == 'C' && n == 7) {
+      if (!strcmp(f[4], "water_change")) water_change_ = r;
+      if (*f[6]) remember_ref(std::string("C|") + f[6]);
+    } else {
+      stats_.skipped_lines++;
+      return;
+    }
+    any_ = true;
+    stats_.records++;
+    return;
+  }
+  stats_.skipped_lines++;   // unknown type: written by a newer version
+}
+
+void Store::remember_ref(const std::string& key) {
+  refs_.push_back(key);
+  if (refs_.size() > MAX_REFS) refs_.erase(refs_.begin());
+}
+
+bool Store::seen_ref(const std::string& key) const {
+  return std::find(refs_.begin(), refs_.end(), key) != refs_.end();
+}
+
+bool Store::append_line(const std::string& line) {
+  bool new_seg = cur_seg_ == 0 || !cur_writable_ || cur_size_ + line.size() > SEGMENT_BYTES;
+  if (new_seg) { cur_seg_++; cur_size_ = 0; needs_newline_ = false; }
+  std::string out;
+  if (new_seg) out = std::string(HEADER) + "\n";
+  if (needs_newline_) out += "\n";   // close off a torn line so this record stands alone
+  out += line;
+
+  std::string path = segment_path(cur_seg_);
+  FILE* f = fopen(path.c_str(), "a");
+  bool ok = f && fwrite(out.data(), 1, out.size(), f) == out.size();
+  if (f) {
+    ok = fflush(f) == 0 && ok;
+    ok = fsync(fileno(f)) == 0 && ok;
+    ok = fclose(f) == 0 && ok;
+  }
+  io_error_ = !ok;
+  if (!ok) return false;
+  if (new_seg) stats_.segments++;
+  cur_writable_ = true;
+  needs_newline_ = false;
+  cur_size_ += out.size();
+  stats_.bytes += out.size();
+  stats_.records++;
+  return true;
+}
+
+AddStatus Store::add_reading(const Now& now, int metric, float value, const char* source_type,
+                             const char* source_id, const char* client_ref) {
+  if (!open_) return AddStatus::IoError;
+  if (metric < 0 || metric >= M_COUNT || !metric_plausible(metric, value) ||
+      !one_of(source_type, SOURCE_TYPES) || !valid_id(source_id, false) ||
+      !valid_id(client_ref, true))
+    return AddStatus::Invalid;
+  std::string key = client_ref && *client_ref ? std::string(source_id) + "|" + client_ref : "";
+  if (!key.empty() && seen_ref(key)) return AddStatus::Duplicate;
+
+  char val[24];
+  snprintf(val, sizeof val, "%.6g", value);
+  char line[MAX_LINE];
+  int64_t epoch = now.valid ? now.epoch : 0;
+  snprintf(line, sizeof line, "R,%lld,%lu,%lu,%s,%s,%s,%s,%s\n", (long long)epoch,
+           (unsigned long)now.boot, (unsigned long)now.up_s, metric_spec(metric).key, val,
+           source_type, source_id, client_ref ? client_ref : "");
+  if (!append_line(line)) return AddStatus::IoError;
+
+  Rec r;
+  r.valid = true;
+  r.epoch = epoch;
+  r.boot = now.boot;
+  r.up_s = now.up_s;
+  r.value = strtof(val, nullptr);   // same rounding as what was written
+  snprintf(r.source, sizeof r.source, "%s", source_type);
+  latest_[metric] = r;
+  any_ = true;
+  if (!key.empty()) remember_ref(key);
+  return AddStatus::Stored;
+}
+
+AddStatus Store::add_care(const Now& now, const char* event_type, float amount, const char* client_ref) {
+  if (!open_) return AddStatus::IoError;
+  bool has_amount = amount == amount;   // not NaN
+  if (!one_of(event_type, CARE_TYPES) || !valid_id(client_ref, true) ||
+      (has_amount && (amount < 0 || amount > 100)))
+    return AddStatus::Invalid;
+  std::string key = client_ref && *client_ref ? std::string("C|") + client_ref : "";
+  if (!key.empty() && seen_ref(key)) return AddStatus::Duplicate;
+
+  char amt[16] = "";
+  if (has_amount) snprintf(amt, sizeof amt, "%.6g", amount);
+  char line[MAX_LINE];
+  int64_t epoch = now.valid ? now.epoch : 0;
+  snprintf(line, sizeof line, "C,%lld,%lu,%lu,%s,%s,%s\n", (long long)epoch,
+           (unsigned long)now.boot, (unsigned long)now.up_s, event_type, amt,
+           client_ref ? client_ref : "");
+  if (!append_line(line)) return AddStatus::IoError;
+
+  if (!strcmp(event_type, "water_change")) {
+    water_change_ = Rec();
+    water_change_.valid = true;
+    water_change_.epoch = epoch;
+    water_change_.boot = now.boot;
+    water_change_.up_s = now.up_s;
+  }
+  any_ = true;
+  if (!key.empty()) remember_ref(key);
+  return AddStatus::Stored;
+}
+
+// Age of a record, if it can be known: from the clock when both times are real, or
+// from uptime when it was saved during this boot.
+static bool age_of(int64_t epoch, uint32_t boot, uint32_t up_s, const Now& now, uint32_t* age) {
+  if (epoch > 0 && now.valid) {
+    int64_t a = now.epoch - epoch;
+    *age = a > 0 ? (uint32_t)a : 0;
+    return true;
+  }
+  if (boot == now.boot && now.up_s >= up_s) {
+    *age = now.up_s - up_s;
+    return true;
+  }
+  *age = 0;
+  return false;
+}
+
+void Store::snapshot(const Now& now, Snapshot* out) const {
+  for (int i = 0; i < M_COUNT; i++) {
+    MetricData& m = out->m[i];
+    const Rec& r = latest_[i];
+    m = MetricData();
+    if (!r.valid) continue;
+    m.valid = true;
+    m.value = r.value;
+    snprintf(m.status, sizeof m.status, "%s", level_name(metric_level(i, r.value)));
+    snprintf(m.source, sizeof m.source, "%s", r.source);
+    m.age_known = age_of(r.epoch, r.boot, r.up_s, now, &m.age_s);
+  }
+  out->water_change_age_s = -1;
+  out->water_change_age_known = false;
+  if (water_change_.valid) {
+    uint32_t a;
+    out->water_change_age_known = age_of(water_change_.epoch, water_change_.boot, water_change_.up_s, now, &a);
+    out->water_change_age_s = (int32_t)(a > 0x7fffffff ? 0x7fffffff : a);
+  }
+  out->have_data = any_;
+  out->storage_ok = open_ && !io_error_;
+}
