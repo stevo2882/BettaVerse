@@ -12,27 +12,32 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
 ## Commands
 - UI simulator (runs the firmware's real `ui.cpp` in an SDL window):
   `cd firmware/simulator && cmake -B build && cmake --build build -j && ./build/aquarium_sim`
-  Try states with `AQUARIUM_SCENARIO=ok|warning|alert|empty|offline|storagefail|noclock`.
+  Try states with `AQUARIUM_SCENARIO=ok|warning|alert|empty|offline|storagefail|noclock|setup`.
   Without a scenario it keeps data in `build/sim-data` (override with `AQUARIUM_DATA`).
+  It also serves the phone page and API at `http://localhost:8080` (`AQUARIUM_HTTP_PORT`).
 - Firmware host tests (portable code, no board needed):
   `cd firmware/tests && cmake -B build && cmake --build build -j && ctest --test-dir build --output-on-failure`
 - ESP32 compile (pinned toolchain in `firmware/.arduino`, same as CI): `firmware/tools/build.sh [sketch]`
 - Flash + serial monitor (needs the board): `firmware/tools/flash.sh <sketch> [port]`
-- Rebuild the simulator after editing `ui.cpp`, run the host tests after editing portable code
-  (`metrics.cpp`, `store.cpp`, `api_json.cpp`), and run `build.sh` before committing firmware.
+- Rebuild the simulator after editing `ui.cpp` or `web_pages.h`, run the host tests after editing
+  portable code (`metrics.cpp`, `store.cpp`, `api_json.cpp`, `web_api.cpp`), and run `build.sh`
+  before committing firmware.
 
 ## Layout
 - `firmware/aquarium_hq_screen/` : `.ino` (display, touch, LVGL setup), `ui.cpp` (screens),
-  `api.h` (what the UI sees), `api_local.cpp` (board data task: LittleFS, save queue, Wi-Fi),
-  `metrics.cpp/.h` (thresholds, single source), `store.cpp/.h` (on-device log, portable),
-  `api_json.cpp/.h` (JSON parse/build for the phone API), `partitions.csv`, `config.example.h`
+  `api.h` (what the UI sees), `api_local.cpp` (board data task: LittleFS, save queue),
+  `net_local.cpp` (board: Wi-Fi, setup hotspot, mDNS, NTP, web server), `local.h` (glue between
+  the two), `metrics.cpp/.h` (thresholds, single source), `store.cpp/.h` (on-device log, portable),
+  `api_json.cpp/.h` (the phone API's JSON), `web_api.cpp/.h` (its routes, portable),
+  `web_pages.h` (phone and setup pages), `partitions.csv`, `config.example.h`
 - `firmware/bringup_test/` : standalone panel/touch/Wi-Fi hardware check (no LVGL)
 - `firmware/tests/` : desktop tests for portable code, against `docs/contract/`
 - `firmware/tools/` : `env.sh` (pinned versions, FQBN), `build.sh`, `flash.sh`
 - `firmware/lv_conf.board.h` : the board's LVGL config; `firmware/BRINGUP.md` : day-one checklist
-- `firmware/simulator/` : desktop harness, own `lv_conf.h`; `sim_api.cpp` runs the real store on a Mac folder
+- `firmware/simulator/` : desktop harness, own `lv_conf.h`; `sim_api.cpp` runs the real store on a Mac folder,
+  `sim_http.cpp` serves the real `web_api.cpp` on localhost
 - `docs/architecture.md` : design, thresholds table, roadmap; `docs/api.md` : the device's
-  planned JSON API; `docs/contract/` : example JSON the host tests check
+  JSON API; `docs/contract/` : example JSON/CSV the host tests check
 
 ## Data rules
 - Thresholds (units, plausible limits, ok/warning/alert ranges) live only in `metrics.cpp`.
@@ -40,11 +45,12 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
 - The device assigns units and computes status itself; never trust them from a client
   (phone page or script). Reject values outside the plausible range.
 - Saves must be safe to retry: POSTs from phones carry `client_ref`; a repeat stores nothing.
-- Changing a JSON format means updating `docs/contract/`, `api_json.cpp`, `firmware/tests/` and
-  `docs/api.md` in the same commit.
-- Adding a metric touches: `api.h` (`MetricId`), `metrics.cpp` (`SPECS`), `ui.cpp`
-  (`TILE_NAMES`, `LOGM` stepper settings, value formatting in `apply_metric`), the simulator's
-  seed data in `sim_api.cpp`, `docs/contract/summary_ok.json`, and the host tests.
+- Changing a JSON format or route means updating `docs/contract/`, `api_json.cpp` / `web_api.cpp`,
+  `firmware/tests/` and `docs/api.md` in the same commit (and `web_pages.h` if the pages use it).
+- Adding a metric touches: `api.h` (`MetricId`), `metrics.cpp` (`SPECS`, incl. its label), `ui.cpp`
+  (`LOGM` stepper settings, value formatting in `apply_metric`), the simulator's seed data in
+  `sim_api.cpp`, `docs/contract/summary_ok.json`, and the host tests. The phone page reads
+  metrics from `/api/metrics`.
 - Storage: `store.cpp` writes plain-C files under a base folder (`/littlefs` on the board;
   microSD later would be `/sdcard`). The log format is versioned (`docs/architecture.md`):
   never change v1 lines in place; add new record types or a v2, so data on boards survives
@@ -54,7 +60,10 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
   clockless records when read; never rewrite old lines to fix their times.
 - Times are stored in UTC; `TIMEZONE` (POSIX TZ, `config.h`) only changes how they're shown.
 - Clients get ages in seconds (`age_seconds`), so the phone page needs no date maths.
-- No authentication yet. Keep Aquarium HQ on the home network; never expose it to the internet.
+- No authentication yet (not even for Wi-Fi setup). Keep Aquarium HQ on the home network;
+  never expose it to the internet.
+- The web pages work offline (the hotspot has no internet): no CDNs or external files, and
+  plain HTTP, so no `crypto.randomUUID` or other secure-context-only browser APIs.
 
 ## Firmware constraints (do not break these)
 - Panel is 320x480 portrait, native orientation. It has no hardware rotation and only supports
@@ -72,7 +81,8 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
 - Keep code portable where it can be (no Arduino/LVGL/Wi-Fi in the data core) so it runs in
   host tests and the simulator; keep Arduino-specific parts thin.
 - `firmware/aquarium_hq_screen/config.h` holds Wi-Fi credentials and is gitignored. Only edit
-  `config.example.h`. Never commit secrets.
+  `config.example.h`, and give every new setting an `#ifndef` default in the code so older
+  `config.h` files still build. Never commit secrets.
 
 ## Verification limits
 Claude Code can run the firmware host tests, compile both sketches for the ESP32

@@ -3,12 +3,12 @@
 
 // Betta-friendly ranges (carried over from the old backend's thresholds.py).
 static const MetricSpec SPECS[M_COUNT] = {
-  // key             unit    plausible     ok            warning
-  {"temperature_f", "°F",  32, 120,      76, 82,       72, 86},
-  {"ph",            "pH",  0,  14,       6.5f, 7.5f,   6.0f, 8.0f},
-  {"ammonia_ppm",   "ppm", 0,  8,        0, 0,         0, 0.25f},
-  {"nitrite_ppm",   "ppm", 0,  10,       0, 0,         0, 0.25f},
-  {"nitrate_ppm",   "ppm", 0,  500,      0, 20,        0, 40},
+  // key             label          unit    plausible   ok            warning
+  {"temperature_f", "Temperature", "°F",  32, 120,    76, 82,       72, 86},
+  {"ph",            "pH",          "pH",  0,  14,     6.5f, 7.5f,   6.0f, 8.0f},
+  {"ammonia_ppm",   "Ammonia",     "ppm", 0,  8,      0, 0,         0, 0.25f},
+  {"nitrite_ppm",   "Nitrite",     "ppm", 0,  10,     0, 0,         0, 0.25f},
+  {"nitrate_ppm",   "Nitrate",     "ppm", 0,  500,    0, 20,        0, 40},
 };
 
 const MetricSpec& metric_spec(int id) { return SPECS[id]; }

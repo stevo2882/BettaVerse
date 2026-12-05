@@ -2,7 +2,8 @@
 // window the size of the panel (320x480 portrait). The mouse is the touchscreen.
 //
 // Environment:
-//   AQUARIUM_SCENARIO   ok | warning | alert | empty | offline | storagefail | noclock  (see sim_api.cpp)
+//   AQUARIUM_SCENARIO   ok | warning | alert | empty | offline | storagefail | noclock | setup  (see sim_api.cpp)
+//   AQUARIUM_HTTP_PORT  phone page / API port (default 8080, 0 = off)
 //   AQUARIUM_SCREEN     home (default) | log   - screen to open on
 //   AQUARIUM_SCREENSHOT path.bmp               - render, save the frame, and exit
 #include <lvgl.h>
@@ -12,6 +13,7 @@
 #include <string.h>
 #include "api.h"
 #include "ui.h"
+#include "sim_http.h"
 
 static const int W = 320, H = 480;
 
@@ -65,6 +67,7 @@ int main(int, char**) {
 
   for (;;) {
     uint32_t idle = lv_timer_handler();
+    sim_api_poll();   // phone page / API requests
     if (shot && SDL_GetTicks() - start > 1500) {   // past the first 1 s refresh tick
       bool ok = save_bmp(shot);
       fprintf(ok ? stdout : stderr, ok ? "Saved %s\n" : "Failed to save %s\n", shot);

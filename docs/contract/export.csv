@@ -1,0 +1,5 @@
+time_utc,epoch,type,metric_or_event,value,unit,status,source_type,source_id,client_ref,boot,uptime_s
+2024-12-04T08:13:20Z,1733300000,reading,ph,7.2,pH,ok,manual,phone,m3k9x2-7f,3,120
+,,reading,ammonia_ppm,0.25,ppm,warning,manual,touchscreen,,7,45
+2024-12-04T08:13:20Z,1733300000,care,water_change,25,%,,,,,3,120
+,,care,feeding,,,,,,,7,50

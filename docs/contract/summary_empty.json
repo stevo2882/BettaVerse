@@ -1,7 +1,10 @@
 {
   "tank_id": 1,
-  "tank_name": "Betta Tank",
+  "tank_name": "Betta tank",
   "overall_status": "unknown",
   "metrics": {},
-  "last_water_change_age_seconds": null
+  "last_water_change_logged": false,
+  "last_water_change_age_seconds": null,
+  "storage_ok": true,
+  "clock_set": false
 }

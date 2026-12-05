@@ -25,12 +25,13 @@ static const size_t MAX_LINE = 256;
 static const size_t MAX_REFS = 128;
 static const size_t MAX_CLOCKS = 32;   // boots remembered for dating clockless records
 
-static const char* CARE_TYPES[] = {"water_change", "feeding", "medication", "filter_maintenance",
-                                   "tank_clean", "water_test", "note"};
-static const char* SOURCE_TYPES[] = {"sensor", "manual", "import"};
+const char* const STORE_CARE_TYPES[] = {"water_change", "feeding", "medication", "filter_maintenance",
+                                        "tank_clean", "water_test", "note"};
+const int STORE_CARE_TYPE_COUNT = sizeof(STORE_CARE_TYPES) / sizeof(STORE_CARE_TYPES[0]);
+static const char* const SOURCE_TYPES[] = {"sensor", "manual", "import"};
 
 template <size_t N>
-static bool one_of(const char* s, const char* (&list)[N]) {
+static bool one_of(const char* s, const char* const (&list)[N]) {
   for (const char* x : list) if (s && !strcmp(s, x)) return true;
   return false;
 }
@@ -85,6 +86,7 @@ bool Store::open(const char* base_dir) {
   }
   closedir(d);
   std::sort(segs.begin(), segs.end());
+  segs_ = segs;
 
   for (uint32_t n : segs) {
     bool ok = load_segment(segment_path(n));
@@ -136,36 +138,55 @@ bool Store::load_segment(const std::string& path) {
   return header_ok;
 }
 
-void Store::apply_line(char* line) {
+// Parses one complete line (no newline) into e. Returns 'R', 'C', 'T' (clock record:
+// epoch, boot and up_s set) or 0 for anything this version doesn't understand.
+static char parse_line(char* line, Entry* e) {
   char* f[10];
   int n = split(line, f, 10);
-  if (n < 4 || !f[0][0] || f[0][1] || !strchr("RCT", f[0][0])) {
-    stats_.skipped_lines++;   // unknown type: written by a newer version
-    return;
+  if (n < 4 || !f[0][0] || f[0][1] || !strchr("RCT", f[0][0])) return 0;
+  memset(e, 0, sizeof *e);
+  e->type = f[0][0];
+  e->epoch = strtoll(f[1], nullptr, 10);
+  e->boot = (uint32_t)strtoul(f[2], nullptr, 10);
+  e->up_s = (uint32_t)strtoul(f[3], nullptr, 10);
+  if (e->type == 'T') return n == 4 && e->epoch > 0 ? 'T' : 0;
+  if (e->type == 'R' && n == 9) {
+    e->metric = metric_from_key(f[4]);
+    if (e->metric < 0) return 0;
+    e->value = strtof(f[5], nullptr);
+    snprintf(e->source_type, sizeof e->source_type, "%s", f[6]);
+    snprintf(e->source_id, sizeof e->source_id, "%s", f[7]);
+    snprintf(e->client_ref, sizeof e->client_ref, "%s", f[8]);
+    return 'R';
   }
+  if (e->type == 'C' && n == 7) {
+    snprintf(e->event_type, sizeof e->event_type, "%s", f[4]);
+    e->value = *f[5] ? strtof(f[5], nullptr) : NAN;
+    snprintf(e->client_ref, sizeof e->client_ref, "%s", f[6]);
+    return 'C';
+  }
+  return 0;
+}
+
+void Store::apply_line(char* line) {
+  Entry e;
+  char t = parse_line(line, &e);
+  if (!t) { stats_.skipped_lines++; return; }   // unknown type or field count: newer version
+  if (t == 'T') { remember_clock(e.boot, e.epoch - e.up_s); return; }
   Rec r;
   r.valid = true;
-  r.epoch = strtoll(f[1], nullptr, 10);
-  r.boot = (uint32_t)strtoul(f[2], nullptr, 10);
-  r.up_s = (uint32_t)strtoul(f[3], nullptr, 10);
-  if (f[0][0] == 'T' && n == 4 && r.epoch > 0) {
-    remember_clock(r.boot, r.epoch - r.up_s);
-    return;
-  }
+  r.epoch = e.epoch;
+  r.boot = e.boot;
+  r.up_s = e.up_s;
   date_record(r);
-  if (f[0][0] == 'R' && n == 9) {
-    int m = metric_from_key(f[4]);
-    if (m < 0) { stats_.skipped_lines++; return; }
-    r.value = strtof(f[5], nullptr);
-    snprintf(r.source, sizeof r.source, "%s", f[6]);
-    latest_[m] = r;   // append order: the last line for a metric is the latest
-    if (*f[8]) remember_ref(std::string(f[7]) + "|" + f[8]);
-  } else if (f[0][0] == 'C' && n == 7) {
-    if (!strcmp(f[4], "water_change")) water_change_ = r;
-    if (*f[6]) remember_ref(std::string("C|") + f[6]);
+  if (t == 'R') {
+    r.value = e.value;
+    snprintf(r.source, sizeof r.source, "%s", e.source_type);
+    latest_[e.metric] = r;   // append order: the last line for a metric is the latest
+    if (e.client_ref[0]) remember_ref(std::string(e.source_id) + "|" + e.client_ref);
   } else {
-    stats_.skipped_lines++;
-    return;
+    if (!strcmp(e.event_type, "water_change")) water_change_ = r;
+    if (e.client_ref[0]) remember_ref(std::string("C|") + e.client_ref);
   }
   any_ = true;
   stats_.records++;
@@ -213,7 +234,7 @@ bool Store::append_line(const std::string& line) {
   }
   io_error_ = !ok;
   if (!ok) return false;
-  if (new_seg) stats_.segments++;
+  if (new_seg) { stats_.segments++; segs_.push_back(cur_seg_); }
   cur_writable_ = true;
   needs_newline_ = false;
   cur_size_ += out.size();
@@ -258,7 +279,7 @@ AddStatus Store::add_reading(const Now& now, int metric, float value, const char
 AddStatus Store::add_care(const Now& now, const char* event_type, float amount, const char* client_ref) {
   if (!open_) return AddStatus::IoError;
   bool has_amount = amount == amount;   // not NaN
-  if (!one_of(event_type, CARE_TYPES) || !valid_id(client_ref, true) ||
+  if (!one_of(event_type, STORE_CARE_TYPES) || !valid_id(client_ref, true) ||
       (has_amount && (amount < 0 || amount > 100)))
     return AddStatus::Invalid;
   std::string key = client_ref && *client_ref ? std::string("C|") + client_ref : "";
@@ -301,7 +322,7 @@ AddStatus Store::note_clock(const Now& now) {
 
 // Age of a record, if it can be known: from the clock when both times are real, or
 // from uptime when it was saved during this boot.
-static bool age_of(int64_t epoch, uint32_t boot, uint32_t up_s, const Now& now, uint32_t* age) {
+bool Store::age_of(int64_t epoch, uint32_t boot, uint32_t up_s, const Now& now, uint32_t* age) {
   if (epoch > 0 && now.valid) {
     int64_t a = now.epoch - epoch;
     *age = a > 0 ? (uint32_t)a : 0;
@@ -338,4 +359,98 @@ void Store::snapshot(const Now& now, Snapshot* out) const {
   out->storage_ok = open_ && !io_error_;
   out->clock_ok = now.valid;
   out->now_epoch = now.valid ? now.epoch : 0;
+}
+
+// ---- history and export: read back from the log files ----
+
+bool Store::read_segment(uint32_t n, void (*fn)(char* line, void* ctx), void* ctx) const {
+  FILE* f = fopen(segment_path(n).c_str(), "r");
+  if (!f) return false;
+  char buf[MAX_LINE + 2];
+  bool first = true;
+  while (fgets(buf, sizeof buf, f)) {
+    size_t len = strlen(buf);
+    if (!len || buf[len - 1] != '\n') {
+      if (len == sizeof buf - 1) {        // over-long line: skip the rest of it
+        int c;
+        while ((c = fgetc(f)) != EOF && c != '\n') {}
+        first = false;
+        continue;
+      }
+      break;                              // torn last line
+    }
+    buf[len - 1] = 0;
+    if (first) {
+      first = false;
+      if (strcmp(buf, HEADER)) { fclose(f); return false; }   // another version
+      continue;
+    }
+    fn(buf, ctx);
+  }
+  fclose(f);
+  return !first;
+}
+
+namespace {
+struct BootStarts {
+  std::vector<std::pair<uint32_t, int64_t>> v;   // boot -> epoch it began, first one wins
+  void add(uint32_t boot, int64_t start) {
+    for (auto& p : v) if (p.first == boot) return;
+    v.push_back({boot, start});
+  }
+  void date(Entry& e) const {
+    if (e.epoch > 0) return;
+    for (auto& p : v) if (p.first == e.boot) { e.epoch = p.second + e.up_s; return; }
+  }
+};
+}
+
+void Store::recent(char type, int metric, size_t limit, std::vector<Entry>* out) const {
+  out->clear();
+  if (!open_ || !limit) return;
+  // Newest segment first. A clockless record's clock record comes after it in the log,
+  // so it's in the same segment or a newer one, which has been read by then.
+  struct Ctx { char type; int metric; BootStarts clocks; std::vector<Entry> seg; } c;
+  c.type = type;
+  c.metric = metric;
+  for (const BootClock& b : clocks_) c.clocks.add(b.boot, b.start);
+  for (size_t i = segs_.size(); i-- > 0 && out->size() < limit;) {
+    c.seg.clear();
+    read_segment(segs_[i], [](char* line, void* p) {
+      Ctx& c = *(Ctx*)p;
+      Entry e;
+      char t = parse_line(line, &e);
+      if (t == 'T') c.clocks.add(e.boot, e.epoch - e.up_s);
+      else if (t && t == c.type && (c.metric < 0 || e.metric == c.metric)) c.seg.push_back(e);
+    }, &c);
+    for (size_t j = c.seg.size(); j-- > 0 && out->size() < limit;) {
+      c.clocks.date(c.seg[j]);
+      out->push_back(c.seg[j]);
+    }
+  }
+}
+
+bool Store::for_each(bool (*fn)(const Entry& e, void* ctx), void* ctx) const {
+  if (!open_) return false;
+  struct Ctx { BootStarts clocks; bool (*fn)(const Entry&, void*); void* ctx; bool go; } c;
+  c.fn = fn;
+  c.ctx = ctx;
+  c.go = true;
+  for (uint32_t n : segs_)   // pass 1: when each boot began
+    read_segment(n, [](char* line, void* p) {
+      Entry e;
+      if (parse_line(line, &e) == 'T') ((Ctx*)p)->clocks.add(e.boot, e.epoch - e.up_s);
+    }, &c);
+  for (uint32_t n : segs_) {   // pass 2: the records, dated
+    read_segment(n, [](char* line, void* p) {
+      Ctx& c = *(Ctx*)p;
+      Entry e;
+      char t = parse_line(line, &e);
+      if (!c.go || !t || t == 'T') return;
+      c.clocks.date(e);
+      c.go = c.fn(e, c.ctx);
+    }, &c);
+    if (!c.go) break;
+  }
+  return true;
 }
