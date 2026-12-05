@@ -25,6 +25,24 @@ struct Now {
 
 enum class AddStatus { Stored, Duplicate, Invalid, IoError };
 
+// One reading or care event as stored, for history and export. epoch is already dated
+// from the boot's clock record where possible (0 = unknown).
+struct Entry {
+  char     type;            // 'R' reading or 'C' care event
+  int64_t  epoch;
+  uint32_t boot, up_s;
+  int      metric;          // readings: MetricId
+  float    value;           // readings: value; care: amount (NaN = none)
+  char     event_type[24];  // care events
+  char     source_type[10]; // readings
+  char     source_id[41];   // readings
+  char     client_ref[41];
+};
+
+// Care event types the store accepts, for clients that list them.
+extern const char* const STORE_CARE_TYPES[];
+extern const int STORE_CARE_TYPE_COUNT;
+
 class Store {
  public:
   static const uint32_t SEGMENT_BYTES = 256 * 1024;
@@ -50,6 +68,16 @@ class Store {
   void snapshot(const Now& now, Snapshot* out) const;
 
   // records: readings and care events (clock records are not counted).
+  // History, newest first: readings (type 'R', metric -1 = all) or care events ('C').
+  // Reads the log files, so it costs a few ms per segment it has to look at.
+  void recent(char type, int metric, size_t limit, std::vector<Entry>* out) const;
+  // Every reading and care event, oldest first; fn returns false to stop early.
+  // Reads the whole log twice (once for clock records), for CSV export.
+  bool for_each(bool (*fn)(const Entry& e, void* ctx), void* ctx) const;
+
+  // Age of a stored time, if it can be known (from the clock, or uptime in this boot).
+  static bool age_of(int64_t epoch, uint32_t boot, uint32_t up_s, const Now& now, uint32_t* age);
+
   struct Stats { uint32_t records, segments, bytes, skipped_lines, skipped_segments; };
   Stats stats() const { return stats_; }
 
@@ -66,6 +94,8 @@ class Store {
 
   bool load_segment(const std::string& path);
   void apply_line(char* line);
+  // Reads one segment's complete lines; false if it's missing or another version.
+  bool read_segment(uint32_t n, void (*fn)(char* line, void* ctx), void* ctx) const;
   bool append_line(const std::string& line);
   void remember_clock(uint32_t boot, int64_t start);
   void date_record(Rec& r) const;
@@ -76,6 +106,7 @@ class Store {
   bool        open_ = false;
   bool        io_error_ = false;
   std::string dir_;
+  std::vector<uint32_t> segs_;     // segment numbers, oldest first
   uint32_t    cur_seg_ = 0;        // 0 = none yet
   uint32_t    cur_size_ = 0;
   bool        cur_writable_ = false;

@@ -1,0 +1,224 @@
+#include "web_api.h"
+#include "api_json.h"
+#include "metrics.h"
+#include "web_pages.h"
+#include <ArduinoJson.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <vector>
+
+static const size_t MAX_HISTORY = 200;
+
+static int hex(char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return -1;
+}
+
+std::string web_query_value(const std::string& query, const char* key) {
+  size_t klen = strlen(key), pos = 0;
+  while (pos <= query.size()) {
+    size_t end = query.find('&', pos);
+    if (end == std::string::npos) end = query.size();
+    if (end - pos > klen && query.compare(pos, klen, key) == 0 && query[pos + klen] == '=') {
+      std::string out;
+      for (size_t i = pos + klen + 1; i < end; i++) {
+        char c = query[i];
+        if (c == '+') c = ' ';
+        else if (c == '%' && i + 2 < end && hex(query[i + 1]) >= 0 && hex(query[i + 2]) >= 0) {
+          c = (char)(hex(query[i + 1]) * 16 + hex(query[i + 2]));
+          i += 2;
+        }
+        out += c;
+      }
+      return out;
+    }
+    pos = end + 1;
+  }
+  return "";
+}
+
+static void json(WebResponse* res, int status, const std::string& body) {
+  res->status = status;
+  res->type = "application/json";
+  res->body = body;
+}
+
+static void error(WebResponse* res, int status, const char* msg) { json(res, status, api_error_json(msg)); }
+
+static size_t limit_arg(const std::string& query) {
+  std::string v = web_query_value(query, "limit");
+  long n = v.empty() ? 50 : strtol(v.c_str(), nullptr, 10);
+  if (n < 1) n = 1;
+  if (n > (long)MAX_HISTORY) n = MAX_HISTORY;
+  return (size_t)n;
+}
+
+static void save_result(WebResponse* res, AddStatus st, const char* invalid_msg) {
+  switch (st) {
+    case AddStatus::Stored:    json(res, 201, api_saved_json(false)); break;
+    case AddStatus::Duplicate: json(res, 200, api_saved_json(true)); break;
+    case AddStatus::Invalid:   error(res, 400, invalid_msg); break;
+    default:                   error(res, 503, "storage error: not saved"); break;
+  }
+}
+
+static void post_reading(const WebRequest& req, WebEnv& env, WebResponse* res) {
+  ReadingIn in;
+  char err[96];
+  if (!api_parse_reading(req.body.data(), req.body.size(), &in, err, sizeof err)) return error(res, 400, err);
+  const MetricSpec& m = metric_spec(in.metric);
+  if (!metric_plausible(in.metric, in.value)) {
+    snprintf(err, sizeof err, "%s must be between %g and %g", m.key, m.plaus_min, m.plaus_max);
+    return error(res, 400, err);
+  }
+  AddStatus st = env.store->add_reading(env.now, in.metric, in.value, in.source_type, in.source_id,
+                                        in.client_ref);
+  save_result(res, st, "source_type must be sensor, manual or import; ids use letters, digits and . _ : -");
+}
+
+static void post_care(const WebRequest& req, WebEnv& env, WebResponse* res) {
+  CareIn in;
+  char err[96];
+  if (!api_parse_care(req.body.data(), req.body.size(), &in, err, sizeof err)) return error(res, 400, err);
+  AddStatus st = env.store->add_care(env.now, in.event_type, in.amount, in.client_ref);
+  save_result(res, st, "unknown event_type, amount_percent outside 0-100, or a bad client_ref");
+}
+
+static std::string status_json(WebEnv& env) {
+  JsonDocument doc;
+  const NetStatus& n = env.net;
+  JsonObject w = doc["wifi"].to<JsonObject>();
+  w["connected"] = n.connected;
+  w["ssid"] = n.ssid;
+  if (n.connected) { w["ip"] = n.ip; w["rssi"] = n.rssi; }
+  else { w["ip"] = nullptr; w["rssi"] = nullptr; }
+  w["hotspot"] = n.hotspot;
+  w["hotspot_ssid"] = n.hotspot_ssid;
+  w["hotspot_ip"] = n.hotspot_ip;
+  doc["hostname"] = n.hostname;
+  doc["timezone"] = n.timezone;
+  doc["clock_set"] = env.now.valid;
+  if (env.now.valid) doc["time"] = env.now.epoch;
+  else doc["time"] = nullptr;
+  doc["uptime_s"] = env.now.up_s;
+  Store::Stats s = env.store->stats();
+  Snapshot snap = {};
+  env.store->snapshot(env.now, &snap);
+  JsonObject st = doc["storage"].to<JsonObject>();
+  st["ok"] = snap.storage_ok;
+  st["records"] = s.records;
+  st["segments"] = s.segments;
+  st["bytes"] = s.bytes;
+  doc["wifi_setup"] = env.save_wifi != nullptr;
+  std::string out;
+  serializeJson(doc, out);
+  return out;
+}
+
+// A POSIX TZ string such as "EST5EDT,M3.2.0,M11.1.0" or "<+0530>-5:30".
+static bool valid_tz(const char* tz) {
+  size_t n = strlen(tz);
+  if (n < 3 || n > 63) return false;
+  for (size_t i = 0; i < n; i++)
+    if (!strchr("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789,./:+-<>", tz[i])) return false;
+  return true;
+}
+
+static void post_wifi(const WebRequest& req, WebEnv& env, WebResponse* res) {
+  if (!env.save_wifi) return error(res, 404, "Wi-Fi setup isn't available here");
+  JsonDocument doc;
+  if (deserializeJson(doc, req.body) || !doc.is<JsonObject>()) return error(res, 400, "expected a JSON object");
+  const char* ssid = doc["ssid"] | "";
+  const char* pass = doc["password"] | "";
+  const char* tz = doc["timezone"] | "";
+  size_t sl = strlen(ssid), pl = strlen(pass);
+  if (sl < 1 || sl > 32) return error(res, 400, "network name must be 1-32 characters");
+  if (pl != 0 && (pl < 8 || pl > 63)) return error(res, 400, "password must be 8-63 characters (or empty for an open network)");
+  if (*tz && !valid_tz(tz)) return error(res, 400, "timezone must be a POSIX TZ string, e.g. EST5EDT,M3.2.0,M11.1.0");
+  char err[96] = "";
+  if (!env.save_wifi(ssid, pass, tz, err, sizeof err)) return error(res, 500, *err ? err : "could not save");
+  JsonDocument ok;
+  ok["ok"] = true;
+  std::string out;
+  serializeJson(ok, out);
+  json(res, 200, out);
+}
+
+void web_handle(const WebRequest& req, WebEnv& env, WebResponse* res) {
+  *res = WebResponse();
+  const std::string& p = req.path;
+  bool get = req.method == "GET" || req.method == "HEAD", post = req.method == "POST";
+  bool setup_only = env.net.hotspot && !env.net.connected;
+
+  if (p == "/" || p == "/index.html" || p == "/setup") {
+    if (!get) return error(res, 405, "method not allowed");
+    res->type = "text/html; charset=utf-8";
+    res->body = (p == "/setup" || setup_only) ? SETUP_HTML : PHONE_HTML;
+    return;
+  }
+  if (p == "/api/summary" && get) {
+    Snapshot s = {};
+    env.store->snapshot(env.now, &s);
+    return json(res, 200, api_summary_json(s, env.tank_name));
+  }
+  if (p == "/api/metrics" && get) return json(res, 200, api_metrics_json());
+  if (p == "/api/status" && get) return json(res, 200, status_json(env));
+  if (p == "/api/readings" && get) {
+    std::string key = web_query_value(req.query, "metric");
+    int metric = key.empty() ? -1 : metric_from_key(key.c_str());
+    if (!key.empty() && metric < 0) return error(res, 400, "unknown metric");
+    std::vector<Entry> v;
+    env.store->recent('R', metric, limit_arg(req.query), &v);
+    return json(res, 200, api_readings_json(v, env.now));
+  }
+  if (p == "/api/care-events" && get) {
+    std::vector<Entry> v;
+    env.store->recent('C', -1, limit_arg(req.query), &v);
+    return json(res, 200, api_care_json(v, env.now));
+  }
+  if (p == "/api/readings" && post) return post_reading(req, env, res);
+  if (p == "/api/care-events" && post) return post_care(req, env, res);
+  if (p == "/api/export.csv" && get) {
+    res->type = "text/csv; charset=utf-8";
+    res->attachment = "aquarium-hq.csv";
+    res->stream_csv = true;
+    return;
+  }
+  if (p == "/api/wifi/scan" && get) {
+    if (!env.scan_json) return error(res, 404, "Wi-Fi setup isn't available here");
+    return json(res, 200, env.scan_json());
+  }
+  if (p == "/api/wifi" && post) return post_wifi(req, env, res);
+
+  static const char* known[] = {"/api/summary", "/api/metrics", "/api/status", "/api/readings",
+                                "/api/care-events", "/api/export.csv", "/api/wifi/scan", "/api/wifi"};
+  for (const char* k : known)
+    if (p == k) return error(res, 405, "method not allowed");
+  // Captive portal: on the setup hotspot, any other page (phones probe a few) opens setup.
+  if (setup_only && get && p.compare(0, 5, "/api/") != 0) {
+    res->status = 302;
+    res->location = std::string("http://") + env.net.hotspot_ip + "/setup";
+    res->type = "text/plain";
+    res->body = "Aquarium HQ setup";
+    return;
+  }
+  error(res, 404, "not found");
+}
+
+void web_stream_csv(const Store& store, void (*out)(void* ctx, const char* data, size_t n), void* ctx) {
+  const char* h = api_csv_header();
+  out(ctx, h, strlen(h));
+  struct C { void (*out)(void*, const char*, size_t); void* ctx; std::string buf; } c{out, ctx, {}};
+  store.for_each([](const Entry& e, void* p) {
+    C& c = *(C*)p;
+    char row[256];
+    size_t n = api_csv_row(e, row, sizeof row);
+    c.buf.append(row, n);
+    if (c.buf.size() > 1024) { c.out(c.ctx, c.buf.data(), c.buf.size()); c.buf.clear(); }
+    return true;
+  }, &c);
+  if (!c.buf.empty()) out(ctx, c.buf.data(), c.buf.size());
+}

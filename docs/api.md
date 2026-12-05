@@ -1,27 +1,45 @@
-# Aquarium HQ JSON API (on the device, planned for phase 4)
+# Aquarium HQ JSON API (served by the device)
 
-The Guition will serve this itself at `http://aquarium.local` (or its IP) for the phone
-page and any scripts. Paths are not final until phase 4; the **JSON formats** are
-already fixed by the example files in `docs/contract/`, which `firmware/tests` checks
-against `api_json.cpp`.
+The Guition serves this itself at `http://aquarium.local` (or the IP shown on its screen)
+for the phone page and any scripts on the home network. The routes live in
+`firmware/aquarium_hq_screen/web_api.cpp`, the JSON in `api_json.cpp`; the example files in
+`docs/contract/` fix the formats, and `firmware/tests` checks the code against them. The
+simulator serves the same routes at `http://localhost:8080`.
 
-| Method | Path (planned) | Purpose | Example |
+| Method | Path | Purpose | Example |
 |---|---|---|---|
-| GET | `/api/summary` | latest value per metric with status and age, last water change | `contract/summary_ok.json`, `contract/summary_empty.json` |
-| POST | `/api/readings` | add a reading | `contract/reading_post.json` |
-| POST | `/api/care-events` | log a water change, feeding, etc. | `contract/care_post.json` |
-| GET | `/api/readings` | history (by metric, newest first) | phase 4 |
-| GET | `/api/export.csv` | everything, for a spreadsheet or Python on the Mac | phase 4 |
+| GET | `/` | phone page (the setup page while only the hotspot is up) | |
+| GET | `/setup` | Wi-Fi and timezone setup page | |
+| GET | `/api/summary` | latest value per metric with status and age, last water change | `summary_ok.json`, `summary_empty.json` |
+| GET | `/api/readings?metric=ph&limit=50` | readings, newest first (`metric` optional, `limit` 1-200, default 50) | `readings_recent.json` |
+| GET | `/api/care-events?limit=50` | water changes, feedings etc., newest first | `care_recent.json` |
+| POST | `/api/readings` | add a reading | body `reading_post.json`, reply `saved.json` |
+| POST | `/api/care-events` | log a care event | body `care_post.json`, reply `saved.json` |
+| GET | `/api/export.csv` | everything, oldest first, for a spreadsheet or Python on the Mac | `export.csv` |
+| GET | `/api/metrics` | metric keys, labels, units and ranges (from `metrics.cpp`), care event types | |
+| GET | `/api/status` | Wi-Fi, hostname, timezone, clock, uptime, storage use | |
+| GET | `/api/wifi/scan` | nearby networks (takes a few seconds) | |
+| POST | `/api/wifi` | `{"ssid", "password", "timezone"}`: save and join a home network | |
 
-## Conventions (carried over from the old backend)
-- Every reading has `source_type` (`sensor` / `manual` / `import`) and a `source_id`.
+Errors are `{"ok": false, "error": "..."}` (`error.json`) with status 400 (bad input),
+404, 405 or 503 (storage failed; nothing was saved).
+
+## Conventions
+- Every reading has `source_type` (`sensor` / `manual` / `import`, default `manual`) and a
+  `source_id` (default `phone`): 1-40 characters of letters, digits and `. _ : -`.
 - The device assigns the unit from the metric and computes `status`
-  (`ok` / `warning` / `alert`) from the thresholds in `docs/architecture.md`; neither is
-  trusted from the client. Implausible values are rejected.
-- Ages are given in seconds (`age_seconds`), so clients need no date handling.
-- `client_ref` (optional, 1-64 chars) makes a POST safe to retry: sending the same
-  `client_ref` again returns the original entry and stores nothing new.
-- No authentication: keep Aquarium HQ on your home network.
+  (`ok` / `warning` / `alert`) from the thresholds in `metrics.cpp`. A `unit` or `status`
+  sent by a client is ignored. Values outside the plausible range are rejected (400).
+- Ages are given in seconds (`age_seconds`), so clients need no date handling. `time` is
+  the UTC epoch. Both are `null` for an entry saved before a restart while the clock
+  wasn't set (it can't be dated).
+- `client_ref` (optional, 1-40 characters like `source_id`) makes a POST safe to retry:
+  sending the same `client_ref` again (from the same `source_id`, for readings) stores
+  nothing and replies `{"ok": true, "duplicate": true}` (200 instead of 201). The device
+  remembers the last 128 refs, across restarts.
+- The CSV's `unit` column is UTF-8 (`°F`); `status` is computed with today's thresholds.
+- No authentication, on any route (including Wi-Fi setup): keep Aquarium HQ on your home
+  network and never forward a port to it.
 
-Changing a format? Update the example in `docs/contract/`, `api_json.cpp`, the tests in
-`firmware/tests/` and this file in the same commit.
+Changing a format? Update the example in `docs/contract/`, `api_json.cpp` (and
+`web_api.cpp` for routes), the tests in `firmware/tests/` and this file in the same commit.
