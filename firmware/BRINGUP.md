@@ -1,14 +1,22 @@
 # Day-one bring-up checklist (Guition JC3248W535)
 
-Work top to bottom. Each step checks one layer, so when something fails you know
-which layer it is. Commands run from the repo root on the Mac.
+Work top to bottom. Each step checks one layer (hardware, storage, Wi-Fi, clock, phone),
+so when something fails you know which layer it is. Commands run from the repo root on
+the Mac. Fill in the blanks as you go; step 9 says where the results go.
 
 ## 0. Before the board arrives
 - [ ] `brew install arduino-cli` and run `firmware/tools/build.sh` once (installs the
       pinned toolchain, ~5 GB, and proves both sketches compile).
-- [ ] Copy `firmware/aquarium_hq_screen/config.example.h` to `config.h` and set
-      `WIFI_SSID` / `WIFI_PASS`: a **2.4 GHz** network (the ESP32-S3 can't see 5 GHz).
-- [ ] A USB-C cable that carries **data** (many charge-only cables don't).
+- [ ] Dry run in the simulator so you know what "right" looks like (see
+      `firmware/simulator/README.md`): run it, open `http://localhost:8080` on the Mac, log
+      a reading from the page and watch the window update. `AQUARIUM_SCENARIO=setup` shows
+      the hotspot screen and setup page.
+- [ ] `config.h` is optional. Without it the board starts the setup hotspot and you join
+      Wi-Fi from a phone (the normal way, and what step 4 tests). To skip that, copy
+      `firmware/aquarium_hq_screen/config.example.h` to `config.h` and set `WIFI_SSID` /
+      `WIFI_PASS` (a **2.4 GHz** network; the ESP32-S3 can't see 5 GHz) and `TIMEZONE`.
+- [ ] A USB-C cable that carries **data** (many charge-only cables don't), and a phone
+      on the home Wi-Fi.
 
 ## 1. Power and USB
 - [ ] Plug in. The factory demo (if any) shows: backlight, panel and power are alive.
@@ -19,7 +27,8 @@ which layer it is. Commands run from the repo root on the Mac.
 firmware/tools/flash.sh bringup_test
 ```
 If upload can't connect: hold **BOOT**, tap **RST**, release **BOOT**, run it again.
-After uploading, tap **RST** once if the serial monitor stays blank.
+After uploading, tap **RST** once if the serial monitor stays blank. Ctrl-C leaves the
+monitor.
 
 **Serial report**: expect
 | Line | Good | If not |
@@ -35,7 +44,7 @@ After uploading, tap **RST** once if the serial monitor stays blank.
 - [ ] Red + green border visible on **all four** edges (missing edge = offset/size issue).
 - [ ] TL / TR / BL / BR in the matching corners (mirrored = rotation/scan direction).
 - [ ] Grey ramp is smooth (banding is normal for 16-bit colour).
-- [ ] Which edge is the USB port on? (decides how the board gets mounted)
+- [ ] Which edge is the USB port on? ____ (decides how the board gets mounted)
 - [ ] `Full-frame flush:` time: ____ ms. Under ~50 ms is fine for this UI.
 
 **Wi-Fi scan**: your network listed? RSSI: ____ dBm (better than -70 is comfortable).
@@ -46,19 +55,32 @@ After uploading, tap **RST** once if the serial monitor stays blank.
       the serial log has each tap's coordinates to work out the fix.
 - [ ] Free-draw: lines follow your finger with no gaps or ghost touches.
 
-## 3. The app
-> Phase 5 brings this checklist fully up to date.
+Stop here if anything in step 2 failed: the app needs all of it.
 
+## 3. The app: first boot and storage
+Erase the board the first time, so nothing left over from the factory demo or an older
+partition layout gets in the way:
 ```
-firmware/tools/flash.sh aquarium_hq_screen
+firmware/tools/flash.sh --erase aquarium_hq_screen
 ```
+(Later uploads: the same without `--erase`; that keeps readings and the saved Wi-Fi.)
+The first boot formats the data partition, which can take 10-20 s with a dark screen.
+
 **Boot log**: expect, in order
 ```
 [sys] Aquarium HQ starting (reset: ...)
-[sys] UI built: heap ... LVGL ~35/64 KB ...
-[store] LittleFS: 8 KB used of ~10000 KB        (first boot formats it; takes a few seconds)
+[sys] UI built: heap ... KB free (min ...), PSRAM ... KB free, LVGL ~35/64 KB ...
+[store] LittleFS: 8 KB used of ~10000 KB
 [store] loaded 0 records from 0 segments (0 KB)
-[wifi] joining '<ssid>'                        (or: no home network set + setup hotspot on)
+```
+then, without Wi-Fi in `config.h`:
+```
+[wifi] no home network set
+[wifi] setup hotspot 'AquariumHQ' on, page at http://192.168.4.1/setup
+```
+or, with it:
+```
+[wifi] joining '<ssid>'
 [wifi] connected to '<ssid>': IP 192.168.x.x, RSSI -55 dBm
 [wifi] phone page: http://aquarium.local or http://192.168.x.x
 [clock] asking pool.ntp.org for the time
@@ -66,52 +88,99 @@ firmware/tools/flash.sh aquarium_hq_screen
 ```
 | Symptom | Likely cause |
 |---|---|
-| `[store] LittleFS mount FAILED` | Board flashed with another partition layout: check the build used `partitions.csv` |
+| `[store] LittleFS mount FAILED` | Board flashed with another partition layout: check the build used `partitions.csv`, flash with `--erase` |
+| `[store] could not open the log folder` | Filesystem mounted but not writable: note it; `--erase` and try again |
 | `[store] ... skipped N lines` | A power cut tore the last line (fine), or data from a newer firmware |
-| `[wifi] SSID not found ...` | 5 GHz-only network, typo, or out of range (Wi-Fi is optional) |
-| `[wifi] connect failed ...` | Wrong password |
-| No `[clock] set` a minute after Wi-Fi connects | NTP blocked by the router/network (UDP port 123), or no internet |
-| Time on screen off by whole hours | Timezone: pick it on the setup page (`http://aquarium.local/setup`) |
-| `aquarium.local` doesn't open | Some Android phones and routers don't do mDNS: use the IP on the screen |
+| `[wifi] '<ssid>': network not found (2.4 GHz only)` | 5 GHz-only network, typo, or out of range |
+| `[wifi] '<ssid>': wrong password?` | Wrong password (or a router that's slow to answer: try again) |
+| `[wifi] '<ssid>': could not connect (reason N)` | Note N (ESP-IDF `wifi_err_reason_t`) |
+| Resets in a loop, `panic` | Note the backtrace; `[sys] UI built` missing = display/LVGL, missing `[store]` lines = storage |
 
-**Screens**: compare against the simulator (`firmware/simulator`)
-- [ ] Home starts empty ("No data"); header says **Wi-Fi** (or **Offline** without it).
-- [ ] Once `[clock] set` appears, the header shows the right local time (12-hour).
+**Screen** (no Wi-Fi needed): compare against the simulator
+- [ ] Home starts empty ("No data", "Last water change: none logged").
 - [ ] Nav: Log opens, back arrow returns. (Trends/Settings do nothing yet; expected.)
 - [ ] Log: pick NO3, +/- step and hold-to-repeat, hint colour changes at 20/40 ppm.
 - [ ] Save reading: `Saving...` then `Saved`; serial shows `[store] reading nitrate_ppm=20: stored`.
       The Home tile shows it with `Manual - 0 s ago`, counting up.
 - [ ] Water change 25%: `Saved`; Home shows `Last water change: 0 s ago`.
-- [ ] Turn Wi-Fi off (or unplug the router): header **Offline**, saving still works.
-- [ ] **Restart** (RST or unplug): the boot log says `loaded N records`, and Home shows the
-      same values with real ages (if the clock was set before the restart).
+
+## 4. Wi-Fi with the setup hotspot
+Without Wi-Fi in `config.h` the hotspot is already on. With it, turn the router off and
+restart the board: the hotspot comes on after about a minute.
+- [ ] Header says **Setup** (amber); under the tiles: `Join Wi-Fi 'AquariumHQ' (pass:
+      aquariumhq)` and `then open http://192.168.4.1`.
+- [ ] Join `AquariumHQ` from the phone (it may warn "no internet": stay connected). The
+      setup page opens by itself; if not, open `http://192.168.4.1`. Works on: ____
+      (iPhone / Android / both).
+- [ ] **Find networks** lists yours (serial: `[wifi] scan: N networks`).
+- [ ] Wrong password first: within a few seconds the page says `Not connected: wrong
+      password?` (serial: `[wifi] '<ssid>': wrong password?`); the hotspot stays on.
+- [ ] Right password, your timezone, **Save and connect**: the page says `Connected` and
+      shows the phone address; the header turns **Wi-Fi** (green) with the local time.
+- [ ] About 2 minutes later: `[wifi] setup hotspot off`, `AquariumHQ` disappears from the
+      phone's list, the phone rejoins the home Wi-Fi by itself.
+- [ ] Restart the board: it joins the saved network without the hotspot (the network
+      saved here wins over `config.h`).
+
+| Symptom | Likely cause |
+|---|---|
+| Phone can't see `AquariumHQ` | Hotspot not on yet (wait a minute after a failed join); check the serial log |
+| Setup page doesn't pop up | Some phones skip captive portals: open `http://192.168.4.1` |
+| Page saves but never connects | The page and serial show why (not found = 5 GHz-only or out of range) |
+| Phone keeps dropping off the hotspot | Note it: the board pauses home-network retries while a phone is on it |
+
+## 5. Clock
+- [ ] Within a minute of joining: `[clock] set: ...` with the right local time; the
+      header shows it (12-hour).
+- [ ] Time off by whole hours: pick the timezone again on `http://aquarium.local/setup`;
+      the header updates straight away.
+- [ ] No `[clock] set` after a few minutes: NTP (UDP port 123) blocked by the router or
+      no internet. Everything else still works; ages count from uptime.
+
+## 6. Phone (on the home network)
+- [ ] `http://aquarium.local` opens (else the IP under the tiles; note which phones need
+      the IP: ____). It shows the same values as the screen.
+- [ ] Log a reading on the phone: `Saved`; the screen's tile updates within a second;
+      serial shows `[web] POST /api/readings -> 201` (only POSTs and errors are logged).
+- [ ] Log a water change on the phone; the screen's "Last water change" resets.
+- [ ] Log one on the screen; the phone shows it after a refresh (or within 30 s).
+- [ ] Typo check: enter pH 15 on the phone: the page refuses it (`Must be 0-14`), nothing
+      stored.
+- [ ] Recent list on the phone matches what you logged, newest first.
+- [ ] **Download CSV**: opens in a spreadsheet with every entry, times in UTC
+      (serial: `[web] CSV export sent`). The screen kept responding during the download.
+- [ ] From the Mac: `curl http://aquarium.local/api/status` shows the IP, RSSI and storage use.
+
+## 7. Restarts, power cuts and offline
+- [ ] **Offline**: turn the router off. Header **Offline** straight away; saving on the
+      screen still works. After 5 minutes the setup hotspot comes on (header **Setup**).
+      Router back on: **Wi-Fi** again within ~30 s, hotspot off 2 minutes later.
+- [ ] **Restart** (RST): `loaded N records` matches what you logged; Home shows the same
+      values with real ages.
+- [ ] **Power cut while saving**: tap Save and pull the USB within a second, several
+      times. Every boot still loads and saving still works; `skipped N lines` counts the
+      lines torn by those cuts (at most one per cut, and it stays in the count).
 - [ ] **Clock correction**: turn the router off, unplug and replug the board (a crash
       restart can keep the time; a power cut doesn't), so there's no `[clock] set`. Save a
       reading: it ages from uptime. Turn the router on and wait for `[clock] set ...
       clock record stored`, then restart: the reading keeps a real age, not `before restart`.
+- [ ] **No clock, then restart**: router off, unplug/replug, save a reading, restart again
+      with the router still off: that reading shows `before restart` (expected: it can't
+      be dated). It gets a real age only if the clock is set in the boot it was saved in.
 
-**Phone** (on the home network; compare with the simulator's page at `localhost:8080`)
-- [ ] `http://aquarium.local` (or the IP) shows the same values as the screen.
-- [ ] Log a reading on the phone: `Saved`; the screen's tile updates within a second.
-- [ ] Log a water change on the phone; the screen's "Last water change" resets.
-- [ ] Download CSV: opens in a spreadsheet with every entry so far.
-- [ ] While the CSV downloads, the screen keeps responding.
+## 8. Soak
+Leave it running overnight, with the phone page open part of the time.
+- [ ] `[sys] status:` lines every 60 s: heap, `min` and LVGL numbers settle and stay flat
+      (a steady drop = leak). Note them after 1 h ____ and next morning ____.
+- [ ] No unexpected resets (`[sys] Aquarium HQ starting` appears only once).
+- [ ] Wi-Fi stayed connected, or came back by itself after any router restart.
+- [ ] Touch still responsive; screen not flickering; time still right.
 
-**Setup hotspot**
-- [ ] Forget the network: power up with the router off. After about a minute the header
-      says **Setup** and the screen shows `Join Wi-Fi 'AquariumHQ' ...`.
-- [ ] Join `AquariumHQ` from a phone: the setup page opens by itself (or open
-      `http://192.168.4.1`). Find networks lists yours.
-- [ ] Turn the router on, save your network: the page says `Connected`, the screen shows
-      the phone address, and about 2 minutes later the hotspot disappears.
-- [ ] Wrong password: the page says not connected; the hotspot stays on to try again.
+## 9. Record the results
+Note anything that differed (colour order, touch mapping, USB edge, flush time, RSSI,
+which phones open the setup page and `aquarium.local`, memory numbers) in an issue or PR,
+then update `firmware/README.md` "Verified" with what was checked on the real board.
 
-**Soak**: leave it running an hour or more.
-- [ ] `[sys] status:` lines every 60 s: heap and LVGL numbers stay flat (a steady
-      drop = leak). No unexpected resets.
-- [ ] Touch still responsive; screen not flickering.
-
-## 4. Record the results
-Note anything that differed (colour order, touch mapping, USB edge, flush time, RSSI)
-in an issue or PR, then update `firmware/README.md` "Verified" with what was checked
-on the real board.
+**Starting over**: `firmware/tools/flash.sh --erase aquarium_hq_screen` deletes every
+stored reading and the saved Wi-Fi network and timezone. Download the CSV first if you
+want to keep the data.

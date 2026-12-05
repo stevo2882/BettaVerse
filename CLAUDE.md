@@ -18,7 +18,8 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
 - Firmware host tests (portable code, no board needed):
   `cd firmware/tests && cmake -B build && cmake --build build -j && ctest --test-dir build --output-on-failure`
 - ESP32 compile (pinned toolchain in `firmware/.arduino`, same as CI): `firmware/tools/build.sh [sketch]`
-- Flash + serial monitor (needs the board): `firmware/tools/flash.sh <sketch> [port]`
+- Flash + serial monitor (needs the board): `firmware/tools/flash.sh [--erase] <sketch> [port]`
+  (`--erase` wipes stored readings and the saved Wi-Fi first; never run it unasked)
 - Rebuild the simulator after editing `ui.cpp` or `web_pages.h`, run the host tests after editing
   portable code (`metrics.cpp`, `store.cpp`, `api_json.cpp`, `web_api.cpp`), and run `build.sh`
   before committing firmware.
