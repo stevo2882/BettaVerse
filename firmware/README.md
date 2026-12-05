@@ -95,7 +95,10 @@ the phone page at `http://localhost:8080`. See [simulator/README.md](simulator/R
 - Saves, Wi-Fi and web requests run in a background task on core 0 (they never stall the
   screen); the serial log shows `[store] reading ph=7: stored` for each save.
 - `tools/flash.sh --erase aquarium_hq_screen` wipes the board first: stored readings and the
-  saved Wi-Fi network go (BRINGUP.md does this on day one).
+  saved Wi-Fi network go (BRINGUP.md does this on day one). Download the CSV first; the
+  phone page's **Import a CSV** puts it back (entries already there are skipped).
+- The serial log times the slow store work: `[trend] ph 30 d: 16 readings, 12 ms`,
+  `[web] import 9012 bytes -> 200 in 340 ms: {...}`, and any request over 200 ms.
 - Verified: the sketch compiles for the ESP32-S3 with the pinned core, libraries and
   driver (`tools/build.sh`, no warnings in the sketch's files; 50% of the 3MB app partition,
   36% of internal RAM); the UI, storage, routes and pages run in the simulator. **Not yet

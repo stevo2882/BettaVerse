@@ -49,6 +49,10 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
 - The device assigns units and computes status itself; never trust them from a client
   (phone page or script). Reject values outside the plausible range.
 - Saves must be safe to retry: POSTs from phones carry `client_ref`; a repeat stores nothing.
+  CSV imports are deduplicated by type, metric/event, time and value instead (`Store::import_rows`).
+- Imported rows (`source_type` import, `client_ref` `csv:...`) are appended with old times, so log
+  order isn't always time order: `recent()` merges them by time, `trend()` doesn't stop on them, and
+  they only become a metric's latest if newer. Keep that in mind when reading the log.
 - Changing a JSON format or route means updating `docs/contract/`, `api_json.cpp` / `web_api.cpp`,
   `firmware/tests/` and `docs/api.md` in the same commit (and `web_pages.h` if the pages use it).
 - Adding a metric touches: `api.h` (`MetricId`), `metrics.cpp` (`SPECS`, incl. its label), `ui.cpp`

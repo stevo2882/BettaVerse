@@ -75,6 +75,9 @@ Values outside "plausible" are rejected as typos or sensor glitches.
 7. **Trends** (done): a chart per metric over 7 / 30 / 90 days on the screen and the
    phone page, over the ok / warning bands; `Store::trend` averages long histories
    (`GET /api/trend`), computed in the data task.
+8. **CSV import** (done): restore an export from the phone page (`POST /api/import`, in
+   100-line pieces); duplicates skipped, so it's safe to repeat. Imported entries are
+   `source_type` `import` and never replace newer readings as the latest.
 
 Later: microSD storage, sensors (e.g. a waterproof temperature probe), updates over
 Wi-Fi.
