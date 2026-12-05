@@ -58,12 +58,29 @@ static int      g_rssi = 0;
 static uint32_t g_start_ms, g_last_try_ms, g_connected_ms, g_lost_ms;
 static char     g_hint[96] = "";
 
-static const char* wifi_reason(wl_status_t st) {
-  switch (st) {
-    case WL_NO_SSID_AVAIL:   return "SSID not found (2.4 GHz only)";
-    case WL_CONNECT_FAILED:  return "connect failed (password?)";
-    case WL_CONNECTION_LOST: return "connection lost";
-    default:                 return "not connected";
+// Why the last join failed, from the Wi-Fi driver's disconnect event (0 = no problem).
+static volatile uint8_t g_disc_reason = 0;
+static uint8_t g_logged_reason = 0;
+
+static void on_wifi_event(arduino_event_id_t event, arduino_event_info_t info) {
+  if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) g_disc_reason = info.wifi_sta_disconnected.reason;
+  else if (event == ARDUINO_EVENT_WIFI_STA_GOT_IP) g_disc_reason = 0;
+}
+
+static void problem_text(uint8_t r, char* out, size_t n) {
+  switch (r) {
+    case 0: out[0] = 0; break;
+    case WIFI_REASON_NO_AP_FOUND:
+    case WIFI_REASON_NO_AP_FOUND_W_COMPATIBLE_SECURITY:
+    case WIFI_REASON_NO_AP_FOUND_IN_AUTHMODE_THRESHOLD:
+    case WIFI_REASON_NO_AP_FOUND_IN_RSSI_THRESHOLD:
+      strlcpy(out, "network not found (2.4 GHz only)", n); break;
+    case WIFI_REASON_AUTH_FAIL:
+    case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
+    case WIFI_REASON_HANDSHAKE_TIMEOUT:
+      strlcpy(out, "wrong password?", n); break;
+    default:
+      snprintf(out, n, "could not connect (reason %u)", (unsigned)r); break;
   }
 }
 
@@ -92,6 +109,8 @@ static void apply_timezone() {
 static void join_home() {
   if (!g_ssid[0]) return;
   g_last_try_ms = millis();
+  g_disc_reason = 0;   // a fresh attempt: report only its own outcome
+  g_logged_reason = 0;
   Serial.printf("[wifi] joining '%s'\n", g_ssid);
   WiFi.disconnect();
   WiFi.begin(g_ssid, g_pass);
@@ -149,6 +168,14 @@ static std::string scan_json() {
 }
 
 static bool save_wifi(const char* ssid, const char* pass, const char* tz, char* err, size_t err_len) {
+  // An empty password for the network already saved keeps its password (so the page can
+  // change just the timezone); only new credentials make the board rejoin.
+  bool same_net = !strcmp(ssid, g_ssid);
+  if (!*pass && same_net) pass = g_pass;
+  bool rejoin = !same_net || strcmp(pass, g_pass) != 0 || !g_connected;
+  char keep[64];
+  strlcpy(keep, pass, sizeof keep);   // pass may point at g_pass, which is overwritten below
+  pass = keep;
   Preferences p;
   if (!p.begin("aqhq", false)) { strlcpy(err, "could not open settings", err_len); return false; }
   bool ok = p.putString("ssid", ssid) > 0;
@@ -159,8 +186,8 @@ static bool save_wifi(const char* ssid, const char* pass, const char* tz, char* 
   strlcpy(g_ssid, ssid, sizeof g_ssid);
   strlcpy(g_pass, pass, sizeof g_pass);
   if (*tz) { strlcpy(g_tz, tz, sizeof g_tz); apply_timezone(); }
-  g_reconnect = true;   // after this response has been sent
-  Serial.printf("[wifi] saved network '%s', timezone %s\n", g_ssid, g_tz);
+  if (rejoin) g_reconnect = true;   // after this response has been sent
+  Serial.printf("[wifi] saved network '%s', timezone %s%s\n", g_ssid, g_tz, rejoin ? "" : " (still connected)");
   return true;
 }
 
@@ -177,6 +204,7 @@ static void fill_net(NetStatus* n) {
   strlcpy(n->hotspot_ip, WiFi.softAPIP().toString().c_str(), sizeof n->hotspot_ip);
   strlcpy(n->hostname, HOSTNAME, sizeof n->hostname);
   strlcpy(n->timezone, g_tz, sizeof n->timezone);
+  if (!g_connected) problem_text(g_disc_reason, n->problem, sizeof n->problem);
 }
 
 static void send_chunk(void*, const char* data, size_t n) { g_server.sendContent(data, n); }
@@ -232,6 +260,7 @@ void net_begin() {
   load_settings();
   apply_timezone();
   WiFi.persistent(false);   // credentials live in our own settings, not the Wi-Fi driver's
+  WiFi.onEvent(on_wifi_event);
   WiFi.setHostname(HOSTNAME);
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
@@ -294,10 +323,15 @@ void net_loop() {
   }
   // Retry the home network; not while a phone is on the hotspot (joining makes the
   // radio hop channels, which drops the phone mid-setup).
-  if (!c && g_ssid[0] && now - g_last_try_ms > RETRY_MS && (!g_ap || WiFi.softAPgetStationNum() == 0)) {
-    Serial.printf("[wifi] '%s': %s, retrying\n", g_ssid, wifi_reason(WiFi.status()));
-    join_home();
+  uint8_t reason = g_disc_reason;
+  if (!c && reason && reason != g_logged_reason) {   // logged once per attempt
+    char why[48];
+    problem_text(reason, why, sizeof why);
+    Serial.printf("[wifi] '%s': %s\n", g_ssid, why);
+    g_logged_reason = reason;
   }
+  if (!c && g_ssid[0] && now - g_last_try_ms > RETRY_MS && (!g_ap || WiFi.softAPgetStationNum() == 0))
+    join_home();
   if (!g_ap && !c &&
       (!g_ssid[0] || (g_ever_connected ? now - g_lost_ms > LOST_MS : now - g_start_ms > FIRST_TRY_MS)))
     hotspot_on();

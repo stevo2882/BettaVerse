@@ -9,7 +9,8 @@
 //
 // Saves "finish" ~0.3 s after the tap, like the board's background task.
 // The phone page and API are served at http://localhost:8080 (AQUARIUM_HTTP_PORT), by the
-// same web_api.cpp the board uses; Wi-Fi setup is faked (any network "connects").
+// same web_api.cpp the board uses; Wi-Fi setup is faked (any network "connects",
+// except with the password "wrongpass").
 #include "api.h"
 #include "metrics.h"
 #include "store.h"
@@ -124,10 +125,21 @@ static std::string fake_scan() {
          R"({"ssid":"CoffeeShop","rssi":-80,"secure":false}]})";
 }
 
-static bool fake_save(const char* ssid, const char*, const char* tz, char*, size_t) {
+static char g_problem[48] = "";
+static bool g_saved = false;   // a network was saved on the setup page
+
+// Any network "connects" straight away, except with the password "wrongpass" (to try the
+// setup page's error path).
+static char g_pass[64] = "";
+
+static bool fake_save(const char* ssid, const char* pass, const char* tz, char*, size_t) {
+  if (!*pass && !strcmp(ssid, g_ssid)) pass = g_pass;   // like the board: keep the saved one
+  else snprintf(g_pass, sizeof g_pass, "%s", pass);
   snprintf(g_ssid, sizeof g_ssid, "%s", ssid);
+  g_saved = true;
   if (*tz) snprintf(g_tz, sizeof g_tz, "%s", tz);
-  g_wifi = true;   // "connects" straight away
+  g_wifi = strcmp(pass, "wrongpass") != 0;
+  snprintf(g_problem, sizeof g_problem, "%s", g_wifi ? "" : "wrong password?");
   printf("[sim] Wi-Fi saved: '%s', timezone %s\n", g_ssid, g_tz);
   return true;
 }
@@ -139,7 +151,7 @@ static WebEnv make_env() {
   e.tank_name = "Betta tank";
   NetStatus& n = e.net;
   n.connected = g_wifi;
-  snprintf(n.ssid, sizeof n.ssid, "%s", g_hotspot && !g_wifi && !strcmp(g_ssid, "SimNet") ? "" : g_ssid);
+  snprintf(n.ssid, sizeof n.ssid, "%s", g_scn == S_SETUP && !g_saved ? "" : g_ssid);   // setup: none yet
   snprintf(n.ip, sizeof n.ip, "127.0.0.1");
   n.rssi = -48;
   n.hotspot = g_hotspot;
@@ -147,6 +159,7 @@ static WebEnv make_env() {
   snprintf(n.hotspot_ip, sizeof n.hotspot_ip, "192.168.4.1");
   snprintf(n.hostname, sizeof n.hostname, "aquarium");
   snprintf(n.timezone, sizeof n.timezone, "%s", g_tz);
+  snprintf(n.problem, sizeof n.problem, "%s", g_wifi ? "" : g_problem);
   e.scan_json = fake_scan;
   e.save_wifi = fake_save;
   return e;

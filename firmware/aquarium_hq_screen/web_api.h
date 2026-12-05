@@ -34,6 +34,7 @@ struct NetStatus {
   char hotspot_ip[16];
   char hostname[32];    // mDNS name without ".local"
   char timezone[64];    // POSIX TZ in use
+  char problem[48];     // why joining the home network failed ("" = none / connected)
 };
 
 struct WebEnv {
