@@ -472,6 +472,74 @@ static void test_care_types_list() {
   rm_rf(d);
 }
 
+// ---------------- trends ----------------
+static void test_trend() {
+  const int64_t T = 1765000000;   // "now"
+  const uint32_t DAY = 86400;
+  std::string dir = temp_dir();
+  Store s;
+  CHECK(s.open(dir.c_str()));
+  Trend t;
+  s.trend(clock_now(T), M_PH, 30 * DAY, &t);
+  CHECK(t.n == 0 && t.readings == 0 && t.metric == M_PH && t.window_s == 30 * DAY);
+
+  // pH at 40, 20, 10, 2 and 1 days ago; nitrate in between must not show up
+  const int ages[] = {40, 20, 10, 2, 1};
+  const float vals[] = {6.6f, 6.8f, 7.4f, 7.0f, 7.2f};
+  for (int i = 0; i < 5; i++) {
+    CHECK(s.add_reading(clock_now(T - ages[i] * DAY), M_PH, vals[i], "manual", "t", nullptr) == AddStatus::Stored);
+    CHECK(s.add_reading(clock_now(T - ages[i] * DAY + 60), M_NO3, 99, "manual", "t", nullptr) == AddStatus::Stored);
+  }
+  s.trend(clock_now(T), M_PH, 30 * DAY, &t);
+  CHECK(t.readings == 4 && t.n == 4 && !t.averaged && t.undated == 0);
+  CHECK(t.p[0].age_s == 20 * DAY && t.p[3].age_s == 1 * DAY);    // oldest first
+  CHECK_NEAR(t.p[0].value, 6.8f);
+  CHECK_NEAR(t.latest, 7.2f);
+  CHECK(t.latest_age_s == 1 * DAY);
+  CHECK_NEAR(t.min, 6.8f);
+  CHECK_NEAR(t.max, 7.4f);
+  s.trend(clock_now(T), M_PH, 90 * DAY, &t);
+  CHECK(t.readings == 5);
+  CHECK_NEAR(t.min, 6.6f);
+  s.trend(clock_now(T), M_PH, 12 * 3600, &t);   // nothing in the last 12 h
+  CHECK(t.n == 0 && t.readings == 0);
+  s.trend(clock_now(T), -1, 30 * DAY, &t);      // bad metric: empty, no crash
+  CHECK(t.n == 0);
+
+  // Clockless: one from an earlier boot (can't be dated) and one from this boot (aged by
+  // uptime), with no clock now either.
+  CHECK(s.add_reading(no_clock(7, 50), M_PH, 6.9f, "manual", "t", nullptr) == AddStatus::Stored);
+  CHECK(s.add_reading(no_clock(8, 100), M_PH, 7.1f, "manual", "t", nullptr) == AddStatus::Stored);
+  s.trend(no_clock(8, 400), M_PH, 30 * DAY, &t);
+  CHECK(t.undated == 1 + 5);     // without a clock now, the dated ones can't be aged either
+  CHECK(t.readings == 1 && t.latest_age_s == 300);
+  CHECK_NEAR(t.latest, 7.1f);
+  rm_rf(dir);
+
+  // Many readings (across segments): averaged into at most TREND_MAX points
+  dir = temp_dir();
+  Store m;
+  CHECK(m.open(dir.c_str()));
+  const int N = 6000;   // every 5 min for ~21 days
+  for (int i = 0; i < N; i++)
+    m.add_reading(clock_now(T - (int64_t)(N - i) * 300), M_TEMP, 78 + (i % 10) * 0.1f, "sensor", "probe1", nullptr);
+  CHECK(count_segments(dir) >= 2);
+  m.trend(clock_now(T), M_TEMP, 30 * DAY, &t);
+  CHECK(t.readings == (uint32_t)N && t.averaged);
+  CHECK(t.n >= 66 && t.n <= 68);   // ~21 days of a 30-day window: ~67 of the 96 slices
+  CHECK_NEAR(t.min, 78.0f);
+  CHECK_NEAR(t.max, 78.9f);
+  bool ordered = true, inside = true;
+  for (int i = 0; i < t.n; i++) {
+    if (i && t.p[i].age_s >= t.p[i - 1].age_s) ordered = false;
+    if (t.p[i].value < 78.0f - 1e-3f || t.p[i].value > 78.9f + 1e-3f) inside = false;
+  }
+  CHECK(ordered && inside);
+  m.trend(clock_now(T), M_TEMP, 1 * DAY, &t);    // newest segment only
+  CHECK(t.readings == DAY / 300);
+  rm_rf(dir);
+}
+
 int main() {
   test_metrics();
   test_empty_store();
@@ -481,6 +549,7 @@ int main() {
   test_clock_correction();
   test_history_and_export();
   test_care_types_list();
+  test_trend();
   test_file_format();
   test_client_ref();
   test_validation();

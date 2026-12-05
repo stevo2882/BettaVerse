@@ -28,6 +28,24 @@ struct Snapshot {
   uint32_t   fetched_ms;             // tick when taken, for live-ageing in the UI
 };
 
+// One metric's history for the Trends screen (and GET /api/trend): readings from the
+// last window_s seconds, oldest first. More than TREND_MAX readings are averaged into
+// TREND_MAX equal time slices; min / max / latest are always the raw readings.
+enum { TREND_MAX = 96 };
+struct TrendPoint { uint32_t age_s; float value; };
+struct Trend {
+  int        metric;           // MetricId
+  uint32_t   window_s;
+  uint16_t   n;                // points in p[]
+  TrendPoint p[TREND_MAX];
+  uint32_t   readings;         // readings in the window (before averaging)
+  uint32_t   undated;          // saved before a restart without a clock: not shown
+  float      min, max;         // of the readings in the window (n > 0)
+  float      latest;
+  uint32_t   latest_age_s;
+  bool       averaged;         // readings > TREND_MAX
+};
+
 // For the Settings screen. Refreshed by the data task every couple of seconds.
 struct DeviceInfo {
   bool     connected;          // on the home network
@@ -59,3 +77,7 @@ uint32_t api_result_seq();                                    // bumps after eac
 bool     api_result_ok();
 bool     api_get_device_info(DeviceInfo* out);                // thread-safe copy
 void     api_forget_wifi();   // forget the saved home network and start the setup hotspot
+// Trends: ask for a metric's history (computed in the background, it reads the log), then
+// poll api_get_trend() until it returns one for that metric and window.
+void     api_request_trend(int metric, uint32_t window_s);
+bool     api_get_trend(Trend* out);                           // false until the first one is ready

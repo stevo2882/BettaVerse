@@ -71,6 +71,9 @@ class Store {
   // History, newest first: readings (type 'R', metric -1 = all) or care events ('C').
   // Reads the log files, so it costs a few ms per segment it has to look at.
   void recent(char type, int metric, size_t limit, std::vector<Entry>* out) const;
+  // One metric's readings from the last window_s seconds (see Trend in api.h). Reads
+  // segments newest first and stops at the first one older than the window.
+  void trend(const Now& now, int metric, uint32_t window_s, Trend* out) const;
   // Every reading and care event, oldest first; fn returns false to stop early.
   // Reads the whole log twice (once for clock records), for CSV export.
   bool for_each(bool (*fn)(const Entry& e, void* ctx), void* ctx) const;
