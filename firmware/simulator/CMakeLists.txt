@@ -19,6 +19,12 @@ set(LV_CONF_BUILD_DISABLE_DEMOS ON CACHE BOOL "" FORCE)
 set(LV_CONF_BUILD_DISABLE_THORVG_INTERNAL ON CACHE BOOL "" FORCE)
 
 include(FetchContent)
+# Same ArduinoJson version the firmware pins (firmware/tools/env.sh), for web_api.cpp.
+FetchContent_Declare(ArduinoJson
+  GIT_REPOSITORY https://github.com/bblanchon/ArduinoJson.git
+  GIT_TAG        v7.4.3
+  GIT_SHALLOW    TRUE)
+FetchContent_MakeAvailable(ArduinoJson)
 FetchContent_Declare(lvgl
   GIT_REPOSITORY https://github.com/lvgl/lvgl.git
   GIT_TAG        ${LVGL_VERSION}
@@ -31,8 +37,11 @@ set(FW_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../aquarium_hq_screen")
 add_executable(aquarium_sim
   main.cpp
   sim_api.cpp
+  sim_http.cpp
   ${FW_DIR}/ui.cpp
+  ${FW_DIR}/web_api.cpp
+  ${FW_DIR}/api_json.cpp
   ${FW_DIR}/metrics.cpp
   ${FW_DIR}/store.cpp)
 target_include_directories(aquarium_sim PRIVATE ${FW_DIR})
-target_link_libraries(aquarium_sim PRIVATE lvgl PkgConfig::SDL2)
+target_link_libraries(aquarium_sim PRIVATE lvgl PkgConfig::SDL2 ArduinoJson)

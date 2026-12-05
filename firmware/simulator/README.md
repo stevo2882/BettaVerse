@@ -3,13 +3,16 @@
 Runs the firmware's real `../aquarium_hq_screen/ui.cpp` in a 320x480 desktop window,
 with LVGL in FULL render mode like the panel. The mouse acts as the touchscreen.
 `sim_api.cpp` runs the firmware's real storage code (`store.cpp`, `metrics.cpp`) on a
-folder on the Mac, so saved readings persist between runs like on the board.
+folder on the Mac, so saved readings persist between runs like on the board. It also
+serves the phone page and JSON API (the firmware's real `web_api.cpp`) at
+`http://localhost:8080`, so you can try the phone side in a browser.
 
 ## Prerequisites (macOS)
 ```
 brew install cmake sdl2 pkg-config
 ```
-LVGL (v9.2.2, matching the firmware) is fetched by CMake on the first configure.
+LVGL (v9.2.2) and ArduinoJson (7.4.3), matching the firmware, are fetched by CMake on the
+first configure.
 
 ## Build and run
 ```
@@ -21,7 +24,8 @@ Rebuild after every edit to `ui.cpp` (`cmake --build build -j`).
 
 | Variable | Values | Effect |
 |---|---|---|
-| `AQUARIUM_SCENARIO` | `ok`, `warning`, `alert`, `empty`, `offline`, `storagefail`, `noclock` | Seed a fresh temporary folder with that state (repeatable screenshots) |
+| `AQUARIUM_SCENARIO` | `ok`, `warning`, `alert`, `empty`, `offline`, `storagefail`, `noclock`, `setup` | Seed a fresh temporary folder with that state (repeatable screenshots). `setup`: no home network, hotspot on |
+| `AQUARIUM_HTTP_PORT` | port (default `8080`, `0` = off) | Phone page / API server (off when taking a screenshot) |
 | `AQUARIUM_DATA` | folder (default `build/sim-data`) | Where data persists when no scenario is set |
 | `AQUARIUM_SCREEN` | `home` (default), `log` | Screen to open on |
 | `AQUARIUM_SCREENSHOT` | `path.bmp` | Render, save the frame as a BMP, and exit |
@@ -34,11 +38,23 @@ Saving on the Log screen writes to the store after about 0.3 s and updates the H
 tile, with status from `metrics.cpp`. In `storagefail` the store can't open, so the
 header says "Storage error" and saves fail. Delete `build/sim-data` to start empty.
 
+Phone side: open `http://localhost:8080` (Chrome's device toolbar for a phone-sized view).
+Saves from the page show up on the screen within a second, and the other way round. In
+`setup`, `/` is the setup page; Wi-Fi is faked: the scan lists made-up networks and any
+network "connects". Try the API from a terminal:
+```
+curl localhost:8080/api/summary
+curl -X POST localhost:8080/api/readings -d '{"metric":"ph","value":7.2,"client_ref":"t1"}'
+curl -o export.csv localhost:8080/api/export.csv
+```
+
 ## Files
 - `lv_conf.h`: simulator-only config (32-bit colour, SDL). Never copy it to the board's
   Arduino `libraries/` folder.
-- `sim_api.cpp`: `api.h` on the real store, plus the scenario seed data.
+- `sim_api.cpp`: `api.h` on the real store, the scenario seed data and fake Wi-Fi state.
+- `sim_http.cpp`: a minimal single-threaded HTTP server (localhost only) for `web_api.cpp`.
 
 ## Limits
 This checks layout, fonts, colours and touch flow. It does not exercise the display
-driver, touch controller, PSRAM, Wi-Fi or the real HTTP code; those still need the board.
+driver, touch controller, PSRAM, Wi-Fi, the hotspot, mDNS or the Arduino `WebServer`;
+those still need the board. The routes and pages are the same code the board serves.
