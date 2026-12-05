@@ -535,6 +535,18 @@ static void test_trend() {
     if (t.p[i].value < 78.0f - 1e-3f || t.p[i].value > 78.9f + 1e-3f) inside = false;
   }
   CHECK(ordered && inside);
+  // The board's pause hook runs once per segment read (open, history, the import check)
+  static int pauses;
+  pauses = 0;
+  Store::set_pause([] { pauses++; });
+  int segs = count_segments(dir);
+  Store reopened;
+  CHECK(reopened.open(dir.c_str()));
+  CHECK(pauses == segs);
+  pauses = 0;
+  reopened.trend(clock_now(T), M_TEMP, 30 * DAY, &t);
+  CHECK(pauses == segs && t.readings == (uint32_t)N);
+  Store::set_pause(nullptr);
   m.trend(clock_now(T), M_TEMP, 1 * DAY, &t);    // newest segment only
   CHECK(t.readings == DAY / 300);
   // Old rows imported afterwards (into the newest segment) mustn't stop the reading early,

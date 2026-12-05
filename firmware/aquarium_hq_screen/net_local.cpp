@@ -63,7 +63,10 @@ static volatile uint8_t g_disc_reason = 0;
 static uint8_t g_logged_reason = 0;
 
 static void on_wifi_event(arduino_event_id_t event, arduino_event_info_t info) {
-  if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) g_disc_reason = info.wifi_sta_disconnected.reason;
+  // ASSOC_LEAVE is our own WiFi.disconnect() (each join, Forget Wi-Fi): not a reason
+  // joining failed, so it mustn't show as "could not connect (reason 8)".
+  if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED && info.wifi_sta_disconnected.reason != WIFI_REASON_ASSOC_LEAVE)
+    g_disc_reason = info.wifi_sta_disconnected.reason;
   else if (event == ARDUINO_EVENT_WIFI_STA_GOT_IP) g_disc_reason = 0;
 }
 
@@ -318,7 +321,6 @@ void net_loop() {
     g_lost_ms = now;
     Serial.println("[wifi] disconnected");
   }
-  if (c && now - g_connected_ms > 5000) g_rssi = WiFi.RSSI();
   portENTER_CRITICAL(&g_mux);
   g_connected = c;
   portEXIT_CRITICAL(&g_mux);
@@ -345,7 +347,19 @@ void net_loop() {
 
   if (g_ap) g_dns.processNextRequest();
   g_server.handleClient();
-  update_hint();
+  // Signal strength and the screen's hint: once a second, or straight away when the
+  // state changes (this loop runs ~100 times a second; no need to ask the driver as often).
+  static uint32_t last_slow = 0;
+  static bool was_c = false, was_ap = false, had_ssid = false;
+  bool changed = c != was_c || g_ap != was_ap || (g_ssid[0] != 0) != had_ssid;
+  if (changed || now - last_slow >= 1000) {
+    last_slow = now;
+    was_c = c;
+    was_ap = g_ap;
+    had_ssid = g_ssid[0] != 0;
+    if (c) g_rssi = WiFi.RSSI();
+    update_hint();
+  }
 }
 
 void net_info(DeviceInfo* d) {

@@ -90,6 +90,7 @@ bool Store::open(const char* base_dir) {
 
   for (uint32_t n : segs) {
     bool ok = load_segment(segment_path(n));
+    if (pause_) pause_();
     cur_seg_ = n;
     cur_writable_ = ok;   // never append to a segment we couldn't read (other version)
   }
@@ -373,6 +374,8 @@ void Store::snapshot(const Now& now, Snapshot* out) const {
 
 // ---- history and export: read back from the log files ----
 
+void (*Store::pause_)() = nullptr;
+
 bool Store::read_segment(uint32_t n, void (*fn)(char* line, void* ctx), void* ctx) const {
   FILE* f = fopen(segment_path(n).c_str(), "r");
   if (!f) return false;
@@ -398,6 +401,7 @@ bool Store::read_segment(uint32_t n, void (*fn)(char* line, void* ctx), void* ct
     fn(buf, ctx);
   }
   fclose(f);
+  if (pause_) pause_();
   return !first;
 }
 
