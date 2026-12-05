@@ -47,7 +47,7 @@ After uploading, tap **RST** once if the serial monitor stays blank.
 - [ ] Free-draw: lines follow your finger with no gaps or ghost touches.
 
 ## 3. The app
-> Phase 4 (phone access) will add checks here; phase 5 brings this up to date.
+> Phase 5 brings this checklist fully up to date.
 
 ```
 firmware/tools/flash.sh aquarium_hq_screen
@@ -58,8 +58,9 @@ firmware/tools/flash.sh aquarium_hq_screen
 [sys] UI built: heap ... LVGL ~35/64 KB ...
 [store] LittleFS: 8 KB used of ~10000 KB        (first boot formats it; takes a few seconds)
 [store] loaded 0 records from 0 segments (0 KB)
-[wifi] joining '<ssid>' (optional)
-[wifi] connected: IP 192.168.x.x, RSSI -55 dBm
+[wifi] joining '<ssid>'                        (or: no home network set + setup hotspot on)
+[wifi] connected to '<ssid>': IP 192.168.x.x, RSSI -55 dBm
+[wifi] phone page: http://aquarium.local or http://192.168.x.x
 [clock] asking pool.ntp.org for the time
 [clock] set: 2026-12-04 14:32:10 EST, 9 s after boot; clock record stored
 ```
@@ -70,7 +71,8 @@ firmware/tools/flash.sh aquarium_hq_screen
 | `[wifi] SSID not found ...` | 5 GHz-only network, typo, or out of range (Wi-Fi is optional) |
 | `[wifi] connect failed ...` | Wrong password |
 | No `[clock] set` a minute after Wi-Fi connects | NTP blocked by the router/network (UDP port 123), or no internet |
-| Time on screen off by whole hours | `TIMEZONE` in `config.h` (POSIX format, e.g. `EST5EDT,M3.2.0,M11.1.0`) |
+| Time on screen off by whole hours | Timezone: pick it on the setup page (`http://aquarium.local/setup`) |
+| `aquarium.local` doesn't open | Some Android phones and routers don't do mDNS: use the IP on the screen |
 
 **Screens**: compare against the simulator (`firmware/simulator`)
 - [ ] Home starts empty ("No data"); header says **Wi-Fi** (or **Offline** without it).
@@ -87,6 +89,22 @@ firmware/tools/flash.sh aquarium_hq_screen
       restart can keep the time; a power cut doesn't), so there's no `[clock] set`. Save a
       reading: it ages from uptime. Turn the router on and wait for `[clock] set ...
       clock record stored`, then restart: the reading keeps a real age, not `before restart`.
+
+**Phone** (on the home network; compare with the simulator's page at `localhost:8080`)
+- [ ] `http://aquarium.local` (or the IP) shows the same values as the screen.
+- [ ] Log a reading on the phone: `Saved`; the screen's tile updates within a second.
+- [ ] Log a water change on the phone; the screen's "Last water change" resets.
+- [ ] Download CSV: opens in a spreadsheet with every entry so far.
+- [ ] While the CSV downloads, the screen keeps responding.
+
+**Setup hotspot**
+- [ ] Forget the network: power up with the router off. After about a minute the header
+      says **Setup** and the screen shows `Join Wi-Fi 'AquariumHQ' ...`.
+- [ ] Join `AquariumHQ` from a phone: the setup page opens by itself (or open
+      `http://192.168.4.1`). Find networks lists yours.
+- [ ] Turn the router on, save your network: the page says `Connected`, the screen shows
+      the phone address, and about 2 minutes later the hotspot disappears.
+- [ ] Wrong password: the page says not connected; the hotspot stays on to try again.
 
 **Soak**: leave it running an hour or more.
 - [ ] `[sys] status:` lines every 60 s: heap and LVGL numbers stay flat (a steady

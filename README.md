@@ -27,7 +27,9 @@ run Aquarium HQ.
 Moving to the standalone design in phases (see `docs/architecture.md`):
 - Done: Home and Log screens, on-device storage (readings and water changes on the
   board's flash, kept across restarts), clock over NTP (local time on screen; entries saved
-  before the first sync get dated afterwards), desktop simulator on the same storage
-  code, ESP32 build in CI, bring-up test sketch, host tests.
-- Next: phone access over Wi-Fi.
+  before the first sync get dated afterwards), phone access over Wi-Fi (`http://aquarium.local`:
+  summary, logging, history, CSV export; setup hotspot for joining the home network),
+  desktop simulator on the same storage and web code, ESP32 build in CI, bring-up test
+  sketch, host tests.
+- Next: bring-up checklist update; later microSD, sensors, Trends and Settings screens.
 - Not yet run on the real board (`firmware/BRINGUP.md` is the day-one plan).
