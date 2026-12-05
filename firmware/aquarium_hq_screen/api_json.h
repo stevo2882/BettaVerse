@@ -39,6 +39,21 @@ struct CareIn {
 bool api_parse_reading(const char* json, size_t len, ReadingIn* out, char* err, size_t err_len);
 bool api_parse_care(const char* json, size_t len, CareIn* out, char* err, size_t err_len);
 
+// POST /api/import: CSV in the export's format (columns found by name, so a file
+// re-saved by a spreadsheet works: quotes, CRLF, a BOM, "2024-12-04 08:13:20" times).
+// Needs type, metric_or_event, value, and epoch or time_utc; unit is checked if given;
+// status, source_type, client_ref, boot and uptime_s are ignored.
+struct CsvColumns { int type, what, value, unit, epoch, time, source_id; };
+bool api_csv_columns(const char* header, CsvColumns* cols, char* err, size_t err_len);
+// One data line (modified in place). 1: row filled; 0: blank line or no time (can't be
+// placed, skip); -1: bad row, reason in err.
+int  api_csv_import_row(char* line, const CsvColumns& cols, ImportRow* out, char* err, size_t err_len);
+struct ImportSummary {
+  uint32_t stored, duplicates, undated, rejected;
+  std::vector<std::pair<int, std::string>> errors;   // (line, reason), the first few
+};
+std::string api_import_json(const ImportSummary& s);
+
 // GET /api/export.csv: one header line, then one row per entry (oldest first).
 const char* api_csv_header();
 size_t api_csv_row(const Entry& e, char* buf, size_t n);   // 0 if buf is too small

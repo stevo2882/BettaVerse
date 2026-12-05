@@ -17,6 +17,7 @@ simulator serves the same routes at `http://localhost:8080`.
 | POST | `/api/readings` | add a reading | body `reading_post.json`, reply `saved.json` |
 | POST | `/api/care-events` | log a care event | body `care_post.json`, reply `saved.json` |
 | GET | `/api/export.csv` | everything, oldest first, for a spreadsheet or Python on the Mac | `export.csv` |
+| POST | `/api/import?line=2&done=1` | restore from a CSV (`Content-Type: text/csv`): the header line, then at most 500 rows. Columns are found by name (`type`, `metric_or_event`, `value`, and `epoch` or `time_utc`; `unit` is checked if given). Rows already on the device (same type, metric or event, time and value) are counted as `duplicates`, rows without a time as `undated`; bad rows as `rejected`, with the first 5 reasons by file line (`line`: the first row's line in the file). `done=1` on the last piece frees the duplicate index | body `export.csv`, reply `import_result.json` |
 | GET | `/api/metrics` | metric keys, labels, units and ranges (from `metrics.cpp`), care event types | |
 | GET | `/api/status` | Wi-Fi (incl. `problem`: why joining failed, e.g. `wrong password?`), hostname, timezone, clock, uptime, storage use | |
 | GET | `/api/wifi/scan` | nearby networks (takes a few seconds) | |
@@ -39,6 +40,11 @@ Errors are `{"ok": false, "error": "..."}` (`error.json`) with status 400 (bad i
   nothing and replies `{"ok": true, "duplicate": true}` (200 instead of 201). The device
   remembers the last 128 refs, across restarts.
 - The CSV's `unit` column is UTF-8 (`°F`); `status` is computed with today's thresholds.
+- Imported readings get `source_type` `import` (their `source_id` is kept) and a
+  `client_ref` starting `csv:`. An imported entry only becomes a metric's latest value
+  (or the last water change) if it's newer than what the device has; `/api/readings`
+  and `/api/care-events` list by time, so old imports don't hide new entries.
+  Importing the same file twice, or the device's own export, stores nothing.
 - No authentication, on any route (including Wi-Fi setup): keep Aquarium HQ on your home
   network and never forward a port to it.
 

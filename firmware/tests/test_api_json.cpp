@@ -119,6 +119,68 @@ static void test_trend() {
   CHECK(same_json(api_trend_json(e), read_fixture("trend_empty.json")));
 }
 
+static void test_import_csv() {
+  CsvColumns c;
+  char err[128];
+  CHECK(api_csv_columns(api_csv_header(), &c, err, sizeof err));
+  std::string csv = read_fixture("export.csv");
+  // the export's own rows: two dated ones import, two without a time can't
+  std::vector<std::string> lines;
+  for (size_t p = csv.find('\n') + 1, e; p < csv.size(); p = e + 1) {
+    e = csv.find('\n', p);
+    lines.push_back(csv.substr(p, e - p));
+  }
+  CHECK(lines.size() == 4);
+  ImportRow r;
+  CHECK(api_csv_import_row(&lines[0][0], c, &r, err, sizeof err) == 1);
+  CHECK(r.type == 'R' && r.metric == M_PH && r.epoch == 1733300000 && !strcmp(r.source_id, "phone"));
+  CHECK_NEAR(r.value, 7.2f);
+  CHECK(api_csv_import_row(&lines[1][0], c, &r, err, sizeof err) == 0);
+  CHECK(api_csv_import_row(&lines[2][0], c, &r, err, sizeof err) == 1);
+  CHECK(r.type == 'C' && !strcmp(r.event_type, "water_change") && r.epoch == 1733300000);
+  CHECK_NEAR(r.value, 25);
+  CHECK(api_csv_import_row(&lines[3][0], c, &r, err, sizeof err) == 0);
+
+  // after a spreadsheet: BOM, CRLF, quotes, other column order, a reformatted time,
+  // the epoch in scientific notation (so time_utc is used)
+  CHECK(api_csv_columns("\xEF\xBB\xBF\"type\",\"time_utc\",\"value\",\"metric_or_event\",\"epoch\",\"unit\"\r", &c, err, sizeof err));
+  char l1[] = "\"reading\",\"2024-12-04 08:13:20\",\"7.2\",\"ph\",\"1.7333E+09\",\"pH\"\r";
+  CHECK(api_csv_import_row(l1, c, &r, err, sizeof err) == 1);
+  CHECK(r.epoch == 1733300000 && r.metric == M_PH && r.source_id[0] == 0);
+  char l2[] = "care,2024-12-04T08:13:20Z,\"\",feeding,,";
+  CHECK(api_csv_import_row(l2, c, &r, err, sizeof err) == 1);
+  CHECK(r.type == 'C' && r.value != r.value);   // no amount
+  char l3[] = "\r";
+  CHECK(api_csv_import_row(l3, c, &r, err, sizeof err) == 0);
+  char l4[] = "reading,2024-12-04T08:13:20Z,26,temperature_f,,°C";
+  CHECK(api_csv_import_row(l4, c, &r, err, sizeof err) == -1 && !strcmp(err, "temperature_f must be in °F"));
+  char l5[] = "reading,2024-12-04T08:13:20Z,15,ph,,";
+  CHECK(api_csv_import_row(l5, c, &r, err, sizeof err) == -1 && !strcmp(err, "ph must be between 0 and 14"));
+  char l6[] = "reading,2024-12-04T08:13:20Z,7,tds_ppm,,";
+  CHECK(api_csv_import_row(l6, c, &r, err, sizeof err) == -1 && !strcmp(err, "unknown metric 'tds_ppm'"));
+  char l7[] = "reading,2024-12-04T08:13:20Z,seven,ph,,";
+  CHECK(api_csv_import_row(l7, c, &r, err, sizeof err) == -1);
+  char l8[] = "note,2024-12-04T08:13:20Z,7,ph,,";
+  CHECK(api_csv_import_row(l8, c, &r, err, sizeof err) == -1);
+  char l9[] = "care,2024-12-04T08:13:20Z,,dance,,";
+  CHECK(api_csv_import_row(l9, c, &r, err, sizeof err) == -1 && !strcmp(err, "unknown care event 'dance'"));
+  char l10[] = "care,2024-12-04T08:13:20Z,150,water_change,,%";
+  CHECK(api_csv_import_row(l10, c, &r, err, sizeof err) == -1);
+  char l11[] = "reading,2024-13-04T08:13:20Z,7,ph,,";   // month 13: no time
+  CHECK(api_csv_import_row(l11, c, &r, err, sizeof err) == 0);
+  char l12[] = "reading,2000-02-29 00:00:00,7,ph,,";     // leap day
+  CHECK(api_csv_import_row(l12, c, &r, err, sizeof err) == 1 && r.epoch == 951782400);
+  CHECK(!api_csv_columns("date,reading,ph", &c, err, sizeof err));
+
+  ImportSummary s = {};
+  s.stored = 2;
+  s.duplicates = 1;
+  s.undated = 2;
+  s.rejected = 1;
+  s.errors.push_back({7, "ph must be between 0 and 14"});
+  CHECK(same_json(api_import_json(s), read_fixture("import_result.json")));
+}
+
 static void test_history() {
   Now now = {true, 1733300600, 9, 1000};
   std::vector<Entry> r = {reading(M_PH, 7.2f, "phone", 1733300000, 3, 120, "m3k9x2-7f"),
@@ -234,6 +296,7 @@ int main() {
   test_summary();
   test_history();
   test_trend();
+  test_import_csv();
   test_metrics_list();
   test_responses();
   test_parse_reading();
