@@ -2,6 +2,7 @@
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <netinet/in.h>
+#include <signal.h>
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
@@ -13,6 +14,7 @@
 static int g_listen = -1;
 
 bool sim_http_begin(int port) {
+  signal(SIGPIPE, SIG_IGN);   // Linux has no SO_NOSIGPIPE: a client hanging up mustn't kill the simulator
   g_listen = socket(AF_INET, SOCK_STREAM, 0);
   if (g_listen < 0) return false;
   int one = 1;
