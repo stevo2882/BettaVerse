@@ -17,9 +17,9 @@ simulator serves the same routes at `http://localhost:8080`.
 | POST | `/api/care-events` | log a care event | body `care_post.json`, reply `saved.json` |
 | GET | `/api/export.csv` | everything, oldest first, for a spreadsheet or Python on the Mac | `export.csv` |
 | GET | `/api/metrics` | metric keys, labels, units and ranges (from `metrics.cpp`), care event types | |
-| GET | `/api/status` | Wi-Fi, hostname, timezone, clock, uptime, storage use | |
+| GET | `/api/status` | Wi-Fi (incl. `problem`: why joining failed, e.g. `wrong password?`), hostname, timezone, clock, uptime, storage use | |
 | GET | `/api/wifi/scan` | nearby networks (takes a few seconds) | |
-| POST | `/api/wifi` | `{"ssid", "password", "timezone"}`: save and join a home network | |
+| POST | `/api/wifi` | `{"ssid", "password", "timezone"}`: save and join a home network. An empty password for the saved network keeps its password; a timezone-only change doesn't reconnect | |
 
 Errors are `{"ok": false, "error": "..."}` (`error.json`) with status 400 (bad input),
 404, 405 or 503 (storage failed; nothing was saved).

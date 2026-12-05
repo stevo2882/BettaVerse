@@ -95,6 +95,8 @@ static std::string status_json(WebEnv& env) {
   w["ssid"] = n.ssid;
   if (n.connected) { w["ip"] = n.ip; w["rssi"] = n.rssi; }
   else { w["ip"] = nullptr; w["rssi"] = nullptr; }
+  if (n.problem[0]) w["problem"] = n.problem;
+  else w["problem"] = nullptr;
   w["hotspot"] = n.hotspot;
   w["hotspot_ssid"] = n.hotspot_ssid;
   w["hotspot_ip"] = n.hotspot_ip;

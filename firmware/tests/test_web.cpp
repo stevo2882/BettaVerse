@@ -139,6 +139,11 @@ static void test_status_and_metrics() {
   CHECK(d["clock_set"] == true && d["time"] == 1733300000);
   CHECK(d["storage"]["ok"] == true && d["storage"]["records"] == g_store.stats().records);
   CHECK(d["wifi_setup"] == true);
+  CHECK(d["wifi"]["problem"].isNull());
+  WebEnv e = env();
+  snprintf(e.net.problem, sizeof e.net.problem, "wrong password?");
+  d = parse(call("GET", "/api/status", "", e));
+  CHECK(!strcmp(d["wifi"]["problem"] | "", "wrong password?"));
   d = parse(call("GET", "/api/metrics"));
   CHECK(d["metrics"].size() == M_COUNT && d["care_types"].size() == 7);
 }

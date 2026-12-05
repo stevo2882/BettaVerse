@@ -83,9 +83,12 @@ the phone page at `http://localhost:8080`. See [simulator/README.md](simulator/R
 - The first boot formats the LittleFS partition (empty history). Flashing a different
   `partitions.csv` layout erases it.
 - Host tests: `cd firmware/tests && cmake -B build && cmake --build build -j && ctest --test-dir build`
-  checks the JSON parsing/building in `api_json.cpp` against `docs/contract/` (CI runs it).
-- Saves are written by a background task on core 0 (flash writes never stall the screen);
-  the serial log shows `[store] reading ph=7: stored` for each.
+  checks the store, the JSON against `docs/contract/` and every web route (CI runs it).
+- Saves, Wi-Fi and web requests run in a background task on core 0 (they never stall the
+  screen); the serial log shows `[store] reading ph=7: stored` for each save.
+- `tools/flash.sh --erase aquarium_hq_screen` wipes the board first: stored readings and the
+  saved Wi-Fi network go (BRINGUP.md does this on day one).
 - Verified: the sketch compiles for the ESP32-S3 with the pinned core, libraries and
-  driver (`tools/build.sh`, no warnings in the sketch's files; 47% of the 3MB app partition,
-  35% of internal RAM). Not yet run on the actual board.
+  driver (`tools/build.sh`, no warnings in the sketch's files; 50% of the 3MB app partition,
+  36% of internal RAM); the UI, storage, routes and pages run in the simulator. **Not yet
+  run on the actual board**: BRINGUP.md is the plan, and its step 9 says to update this line.

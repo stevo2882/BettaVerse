@@ -114,7 +114,7 @@ input,select,button{font:inherit;width:100%;padding:10px;border-radius:8px;borde
 button{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600;margin-top:14px}
 button.plain{background:transparent;color:var(--accent);margin-top:8px}
 ul{list-style:none;margin:6px 0 0;padding:0}li{padding:8px;border-bottom:1px solid var(--line);cursor:pointer;display:flex;justify-content:space-between}
-li span{color:var(--muted);font-size:13px}.ok{color:var(--ok)}.alert{color:var(--alert)}.m{color:var(--muted);font-size:13px}
+li span{color:var(--muted);font-size:13px}.m{color:var(--muted);font-size:13px}.ok{color:var(--ok)}.alert{color:var(--alert)}
 a{color:var(--accent)}
 </style></head><body><main>
 <h1>Aquarium HQ Wi-Fi setup</h1>
@@ -122,7 +122,7 @@ a{color:var(--accent)}
 <form class="card" id="f">
 <label for="ssid">Home network (2.4 GHz)</label><input id="ssid" required maxlength="32" autocomplete="off">
 <button type="button" class="plain" id="scan">Find networks</button><ul id="nets"></ul>
-<label for="pass">Password</label><input id="pass" type="password" maxlength="63" autocomplete="off">
+<label for="pass">Password</label><input id="pass" type="password" maxlength="63" autocomplete="off" placeholder="Empty: keep the saved one">
 <label for="tz">Timezone</label><select id="tz"></select>
 <input id="tzc" placeholder="POSIX TZ, e.g. EST5EDT,M3.2.0,M11.1.0" style="display:none;margin-top:8px">
 <button id="save">Save and connect</button><p id="msg" class="m"></p>
@@ -140,7 +140,7 @@ $('tz').onchange=()=>{$('tzc').style.display=ZONES[$('tz').value][1]?'none':''};
 function esc(s){return s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 async function status(){const s=await (await fetch('/api/status',{cache:'no-store'})).json();const w=s.wifi;
  $('now').innerHTML=w.connected?`<span class="ok">Connected to ${esc(w.ssid)}</span><br><span class="m">Open <a href="http://${s.hostname}.local">http://${s.hostname}.local</a> or <a href="http://${w.ip}">http://${w.ip}</a> on your home Wi-Fi.</span>`
-  :(w.ssid?`<span class="alert">Not connected to ${esc(w.ssid)}</span>`:'<span class="m">No home network set yet.</span>')+(w.hotspot?`<br><span class="m">You're on the setup hotspot "${esc(w.hotspot_ssid)}".</span>`:'');
+  :(w.ssid?`<span class="alert">Not connected to ${esc(w.ssid)}${w.problem?': '+esc(w.problem):''}</span>`:'<span class="m">No home network set yet.</span>')+(w.hotspot?`<br><span class="m">You're on the setup hotspot "${esc(w.hotspot_ssid)}".</span>`:'');
  return s}
 (async()=>{try{const s=await status();if(!$('ssid').value)$('ssid').value=s.wifi.ssid||'';
  const i=ZONES.findIndex(z=>z[1]==s.timezone);if(i>=0)$('tz').value=i;else{$('tz').value=ZONES.length-1;$('tzc').value=s.timezone;$('tzc').style.display=''}
@@ -155,7 +155,8 @@ $('f').onsubmit=async ev=>{ev.preventDefault();const tz=ZONES[$('tz').value][1]|
   const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);
   m.textContent='Saved. Connecting to '+$('ssid').value+'...';
   for(let i=0;i<20;i++){await new Promise(r=>setTimeout(r,2000));try{const s=await status();
-   if(s.wifi.connected&&s.wifi.ssid==$('ssid').value){m.className='m ok';m.textContent='Connected. The setup hotspot turns off in about 2 minutes: rejoin your home Wi-Fi and use the address above.';$('save').disabled=false;return}}catch(e){}}
+   if(s.wifi.connected&&s.wifi.ssid==$('ssid').value){m.className='m ok';m.textContent='Connected. The setup hotspot turns off in about 2 minutes: rejoin your home Wi-Fi and use the address above.';$('save').disabled=false;return}
+   if(!s.wifi.connected&&s.wifi.problem&&i>=1){m.className='m alert';m.textContent='Not connected: '+s.wifi.problem+' Check it and save again.';$('save').disabled=false;return}}catch(e){}}
   m.className='m alert';m.textContent='Not connected yet. Check the password and that the network is 2.4 GHz; the screen shows the status too.'}
  catch(e){m.className='m alert';m.textContent='Not saved: '+e.message}$('save').disabled=false};
 </script></body></html>)HTML";

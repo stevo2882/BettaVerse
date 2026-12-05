@@ -68,7 +68,8 @@ Values outside "plausible" are rejected as typos or sensor glitches.
    entries saved before the first sync.
 4. **Phone access** (done): Wi-Fi manager (home network + setup hotspot), `aquarium.local`,
    JSON API, phone page, CSV export, `client_ref` so phone retries are safe.
-5. **Bring-up update**: BRINGUP.md checks for storage, clock and the phone page.
+5. **Bring-up update** (done): BRINGUP.md walks through storage, the setup hotspot, the
+   clock, the phone page, power cuts and a soak; `flash.sh --erase` for a clean start.
 
 Later: microSD storage, sensors (e.g. a waterproof temperature probe), Trends and
 Settings screens, updates over Wi-Fi.
