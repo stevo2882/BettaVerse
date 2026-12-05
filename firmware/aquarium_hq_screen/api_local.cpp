@@ -32,6 +32,9 @@ static Store             g_store;
 static uint32_t          g_boot_id;
 static volatile uint32_t g_result_seq = 0;
 static volatile bool     g_result_ok = false;
+static volatile bool     g_forget_wifi = false;   // set by the UI, done by the data task
+static DeviceInfo        g_info;                  // Settings screen data, refreshed every 2 s
+static portMUX_TYPE      g_info_mux = portMUX_INITIALIZER_UNLOCKED;
 
 // The clock counts as set once NTP has moved it past 2024. (It also survives a
 // software restart, so after a crash it can be valid straight away.)
@@ -111,11 +114,56 @@ static void check_clock(bool* noted) {
   Serial.printf("[clock] set: %s, %u s after boot; clock record %s\n", buf, (unsigned)n.up_s, status_name(st));
 }
 
+// Gathers everything the Settings screen shows. Only here, on core 0: Wi-Fi and the
+// filesystem are never touched from the UI core.
+static void refresh_info() {
+  DeviceInfo d = {};
+  net_info(&d);
+  Now n = now();
+  d.clock_ok = n.valid;
+  d.now_epoch = n.epoch;
+  d.uptime_s = n.up_s;
+  local_lock();
+  Store::Stats s = g_store.stats();
+  Snapshot snap = {};
+  g_store.snapshot(n, &snap);
+  local_unlock();
+  d.storage_ok = snap.storage_ok;
+  d.records = s.records;
+  d.log_kb = (s.bytes + 1023) / 1024;
+  static uint32_t fs_used = 0, fs_total = 0, fs_at = 0;   // walks the filesystem: every 30 s
+  static bool fs_read = false;
+  if (!fs_read || millis() - fs_at > 30000) {
+    fs_used = (uint32_t)(LittleFS.usedBytes() >> 10);
+    fs_total = (uint32_t)(LittleFS.totalBytes() >> 10);
+    fs_at = millis();
+    fs_read = true;
+  }
+  d.fs_used_kb = fs_used;
+  d.fs_total_kb = fs_total;
+  strlcpy(d.build, __DATE__ " " __TIME__, sizeof d.build);
+  portENTER_CRITICAL(&g_info_mux);
+  g_info = d;
+  portEXIT_CRITICAL(&g_info_mux);
+}
+
 static void data_task(void*) {
   bool clock_noted = false;
+  uint32_t last_info = 0;
+  bool info_due = true;
   for (;;) {
     net_loop();   // Wi-Fi, hotspot, mDNS, NTP, web requests from phones
     check_clock(&clock_noted);
+    if (g_forget_wifi) {
+      g_forget_wifi = false;
+      net_forget();
+      info_due = true;   // show it straight away
+    }
+    if (info_due || millis() - last_info > 2000) {
+      refresh_info();
+      last_info = millis();
+      info_due = false;
+    }
     Job j;
     if (xQueueReceive(g_queue, &j, pdMS_TO_TICKS(10)) == pdTRUE) {
       g_result_ok = save(j);
@@ -170,3 +218,12 @@ bool api_post_reading(const char* metric, float value) { return enqueue(false, m
 bool api_post_care(const char* type, float pct)        { return enqueue(true, type, pct); }
 uint32_t api_result_seq() { return g_result_seq; }
 bool api_result_ok()      { return g_result_ok; }
+
+bool api_get_device_info(DeviceInfo* out) {
+  portENTER_CRITICAL(&g_info_mux);
+  *out = g_info;
+  portEXIT_CRITICAL(&g_info_mux);
+  return out->build[0] != 0;   // false until the data task has filled it once
+}
+
+void api_forget_wifi() { g_forget_wifi = true; }

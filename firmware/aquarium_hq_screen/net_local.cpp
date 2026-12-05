@@ -89,11 +89,12 @@ static bool is_placeholder(const char* s) { return !*s || !strcmp(s, "your-wifi-
 static void load_settings() {
   Preferences p;
   p.begin("aqhq", true);
+  bool saved = p.isKey("ssid");   // also true after "Forget Wi-Fi" (saved as empty)
   if (!p.getString("ssid", g_ssid, sizeof g_ssid)) g_ssid[0] = 0;
   if (!p.getString("pass", g_pass, sizeof g_pass)) g_pass[0] = 0;
   if (!p.getString("tz", g_tz, sizeof g_tz)) g_tz[0] = 0;
   p.end();
-  if (!g_ssid[0] && !is_placeholder(WIFI_SSID)) {   // nothing saved yet: config.h's network
+  if (!saved && !is_placeholder(WIFI_SSID)) {   // never set on the board: config.h's network
     strlcpy(g_ssid, WIFI_SSID, sizeof g_ssid);
     strlcpy(g_pass, WIFI_PASS, sizeof g_pass);
   }
@@ -340,6 +341,37 @@ void net_loop() {
   if (g_ap) g_dns.processNextRequest();
   g_server.handleClient();
   update_hint();
+}
+
+void net_info(DeviceInfo* d) {
+  d->connected = g_connected;
+  strlcpy(d->ssid, g_ssid, sizeof d->ssid);
+  strlcpy(d->ip, g_ip, sizeof d->ip);
+  d->rssi = g_rssi;
+  if (!g_connected) problem_text(g_disc_reason, d->problem, sizeof d->problem);
+  d->hotspot = g_ap;
+  strlcpy(d->hotspot_ssid, AP_SSID, sizeof d->hotspot_ssid);
+  strlcpy(d->hotspot_pass, AP_PASS, sizeof d->hotspot_pass);
+  strlcpy(d->hotspot_ip, WiFi.softAPIP().toString().c_str(), sizeof d->hotspot_ip);
+  strlcpy(d->hostname, HOSTNAME, sizeof d->hostname);
+  strlcpy(d->timezone, g_tz, sizeof d->timezone);
+}
+
+// From the Settings screen: the saved network is cleared (stored as empty, so config.h's
+// network isn't used either) and the hotspot comes on for setting up a new one.
+void net_forget() {
+  Preferences p;
+  if (p.begin("aqhq", false)) {
+    p.putString("ssid", "");
+    p.putString("pass", "");
+    p.end();
+  }
+  Serial.printf("[wifi] forgot '%s'\n", g_ssid);
+  g_ssid[0] = 0;
+  g_pass[0] = 0;
+  g_disc_reason = 0;
+  WiFi.disconnect();
+  if (!g_ap) hotspot_on();
 }
 
 void net_fill(Snapshot* s) {

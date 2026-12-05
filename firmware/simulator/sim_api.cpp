@@ -252,3 +252,43 @@ bool api_post_reading(const char* metric, float value) { return enqueue(false, m
 bool api_post_care(const char* type, float pct)        { return enqueue(true, type, pct); }
 uint32_t api_result_seq() { finish_pending(); return g_seq; }
 bool api_result_ok()      { return g_ok; }
+
+bool api_get_device_info(DeviceInfo* d) {
+  memset(d, 0, sizeof *d);
+  d->connected = g_wifi;
+  snprintf(d->ssid, sizeof d->ssid, "%s", g_scn == S_SETUP && !g_saved ? "" : g_ssid);
+  snprintf(d->ip, sizeof d->ip, "%s", g_http_port ? "127.0.0.1" : "192.168.1.50");
+  d->rssi = -48;
+  if (!g_wifi) snprintf(d->problem, sizeof d->problem, "%s", g_problem);
+  d->hotspot = g_hotspot && !g_wifi;
+  snprintf(d->hotspot_ssid, sizeof d->hotspot_ssid, "AquariumHQ");
+  snprintf(d->hotspot_pass, sizeof d->hotspot_pass, "aquariumhq");
+  snprintf(d->hotspot_ip, sizeof d->hotspot_ip, "192.168.4.1");
+  snprintf(d->hostname, sizeof d->hostname, "aquarium");
+  snprintf(d->timezone, sizeof d->timezone, "%s", g_tz);
+  Now n = now();
+  d->clock_ok = n.valid;
+  d->now_epoch = n.epoch;
+  d->uptime_s = n.up_s;
+  Store::Stats s = g_store.stats();
+  Snapshot snap = {};
+  g_store.snapshot(n, &snap);
+  d->storage_ok = snap.storage_ok;
+  d->records = s.records;
+  d->log_kb = (s.bytes + 1023) / 1024;
+  d->fs_used_kb = d->storage_ok ? 8 + d->log_kb : 0;   // like a fresh LittleFS on the board
+  d->fs_total_kb = d->storage_ok ? 10048 : 0;
+  snprintf(d->build, sizeof d->build, "%s", __DATE__ " " __TIME__);
+  return true;
+}
+
+// Like the board: the saved network goes and the setup hotspot comes on.
+void api_forget_wifi() {
+  printf("[sim] forgot '%s', setup hotspot on\n", g_ssid);
+  g_ssid[0] = 0;
+  g_pass[0] = 0;
+  g_problem[0] = 0;
+  g_saved = false;
+  g_wifi = false;
+  g_hotspot = true;
+}
