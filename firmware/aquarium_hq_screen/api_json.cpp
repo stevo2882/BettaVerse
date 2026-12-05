@@ -70,6 +70,36 @@ std::string api_readings_json(const std::vector<Entry>& v, const Now& now) {
   return to_string(doc);
 }
 
+std::string api_trend_json(const Trend& t) {
+  JsonDocument doc;
+  const MetricSpec& m = metric_spec(t.metric);
+  doc["metric"] = m.key;
+  doc["unit"] = m.unit;
+  doc["days"] = t.window_s / 86400;
+  doc["readings"] = t.readings;
+  doc["undated"] = t.undated;
+  doc["averaged"] = t.averaged;
+  if (t.n) {
+    doc["min"] = t.min;
+    doc["max"] = t.max;
+    JsonObject l = doc["latest"].to<JsonObject>();
+    l["value"] = t.latest;
+    l["status"] = level_name(metric_level(t.metric, t.latest));
+    l["age_seconds"] = t.latest_age_s;
+  } else {
+    doc["min"] = nullptr;
+    doc["max"] = nullptr;
+    doc["latest"] = nullptr;
+  }
+  JsonArray a = doc["points"].to<JsonArray>();
+  for (int i = 0; i < t.n; i++) {
+    JsonObject o = a.add<JsonObject>();
+    o["age_seconds"] = t.p[i].age_s;
+    o["value"] = t.p[i].value;
+  }
+  return to_string(doc);
+}
+
 std::string api_care_json(const std::vector<Entry>& v, const Now& now) {
   JsonDocument doc;
   JsonArray a = doc["care_events"].to<JsonArray>();

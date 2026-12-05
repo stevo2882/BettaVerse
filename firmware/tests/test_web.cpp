@@ -114,6 +114,19 @@ static void test_save_and_read() {
   CHECK(call("POST", "/api/care-events", R"({"event_type":"feeding"})").status == 201);
   d = parse(call("GET", "/api/care-events?limit=5"));
   CHECK(d["care_events"].size() == 2 && !strcmp(d["care_events"][0]["event_type"] | "", "feeding"));
+  d = parse(call("GET", "/api/trend?metric=ph&days=7", "", env(1733300060)));
+  CHECK(d["readings"] == 2 && d["points"].size() == 2 && d["days"] == 7);
+  CHECK(d["points"][0]["value"] == 7.9f && d["points"][1]["age_seconds"] == 60);
+  CHECK(!strcmp(d["latest"]["status"] | "", "ok"));
+  d = parse(call("GET", "/api/trend?metric=nitrate_ppm"));   // days defaults to 30
+  CHECK(d["days"] == 30 && d["readings"] == 1);
+  CHECK(parse(call("GET", "/api/trend?metric=ammonia_ppm"))["latest"].isNull());
+  CHECK(call("GET", "/api/trend").status == 400);
+  CHECK(call("GET", "/api/trend?metric=tds_ppm").status == 400);
+  CHECK(call("GET", "/api/trend?metric=ph&days=0").status == 400);
+  CHECK(call("GET", "/api/trend?metric=ph&days=400").status == 400);
+  CHECK(call("POST", "/api/trend").status == 405);
+
   d = parse(call("GET", "/api/summary"));
   CHECK(d["last_water_change_logged"] == true && d["last_water_change_age_seconds"] == 0);
 }

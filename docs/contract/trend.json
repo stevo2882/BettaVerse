@@ -1,0 +1,16 @@
+{
+  "metric": "ph",
+  "unit": "pH",
+  "days": 30,
+  "readings": 3,
+  "undated": 1,
+  "averaged": false,
+  "min": 6.8,
+  "max": 7.6,
+  "latest": {"value": 7.6, "status": "warning", "age_seconds": 7200},
+  "points": [
+    {"age_seconds": 1728000, "value": 6.8},
+    {"age_seconds": 864000, "value": 7.2},
+    {"age_seconds": 7200, "value": 7.6}
+  ]
+}

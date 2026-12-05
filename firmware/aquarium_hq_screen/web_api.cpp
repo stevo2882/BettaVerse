@@ -176,6 +176,16 @@ void web_handle(const WebRequest& req, WebEnv& env, WebResponse* res) {
     env.store->recent('R', metric, limit_arg(req.query), &v);
     return json(res, 200, api_readings_json(v, env.now));
   }
+  if (p == "/api/trend" && get) {
+    int metric = metric_from_key(web_query_value(req.query, "metric").c_str());
+    if (metric < 0) return error(res, 400, "unknown metric");
+    std::string d = web_query_value(req.query, "days");
+    long days = d.empty() ? 30 : strtol(d.c_str(), nullptr, 10);
+    if (days < 1 || days > 365) return error(res, 400, "days must be 1-365");
+    static Trend t;   // ~0.8 KB: not on the web task's stack
+    env.store->trend(env.now, metric, (uint32_t)days * 86400, &t);
+    return json(res, 200, api_trend_json(t));
+  }
   if (p == "/api/care-events" && get) {
     std::vector<Entry> v;
     env.store->recent('C', -1, limit_arg(req.query), &v);
@@ -195,7 +205,7 @@ void web_handle(const WebRequest& req, WebEnv& env, WebResponse* res) {
   }
   if (p == "/api/wifi" && post) return post_wifi(req, env, res);
 
-  static const char* known[] = {"/api/summary", "/api/metrics", "/api/status", "/api/readings",
+  static const char* known[] = {"/api/summary", "/api/metrics", "/api/status", "/api/readings", "/api/trend",
                                 "/api/care-events", "/api/export.csv", "/api/wifi/scan", "/api/wifi"};
   for (const char* k : known)
     if (p == k) return error(res, 405, "method not allowed");

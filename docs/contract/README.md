@@ -9,6 +9,7 @@ format fails a test.
 | `summary_ok.json` | `GET /api/summary` with data | `api_summary_json()` builds the same JSON |
 | `summary_empty.json` | `GET /api/summary`, nothing logged | same |
 | `readings_recent.json` | `GET /api/readings` | `api_readings_json()` builds the same JSON |
+| `trend.json` / `trend_empty.json` | `GET /api/trend` with readings / none | `api_trend_json()` builds the same JSON |
 | `care_recent.json` | `GET /api/care-events` | `api_care_json()` builds the same JSON |
 | `reading_post.json` | `POST /api/readings` body | `api_parse_reading()` reads it |
 | `care_post.json` | `POST /api/care-events` body | `api_parse_care()` reads it |

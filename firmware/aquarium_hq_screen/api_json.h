@@ -14,6 +14,8 @@ std::string api_summary_json(const Snapshot& s, const char* tank_name);
 // GET /api/readings and /api/care-events: entries newest first, with ages from now.
 std::string api_readings_json(const std::vector<Entry>& v, const Now& now);
 std::string api_care_json(const std::vector<Entry>& v, const Now& now);
+// GET /api/trend: one metric's recent history (Store::trend), points oldest first.
+std::string api_trend_json(const Trend& t);
 // GET /api/metrics: what clients need to offer a form (keys, labels, units, ranges,
 // care event types).
 std::string api_metrics_json();
