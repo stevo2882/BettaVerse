@@ -28,9 +28,34 @@ struct Snapshot {
   uint32_t   fetched_ms;             // tick when taken, for live-ageing in the UI
 };
 
+// For the Settings screen. Refreshed by the data task every couple of seconds.
+struct DeviceInfo {
+  bool     connected;          // on the home network
+  char     ssid[33];           // home network ("" = none saved)
+  char     ip[16];
+  int      rssi;
+  char     problem[48];        // why joining failed ("" = none)
+  bool     hotspot;            // setup hotspot on
+  char     hotspot_ssid[33];
+  char     hotspot_pass[64];
+  char     hotspot_ip[16];
+  char     hostname[32];       // mDNS name, without ".local"
+  char     timezone[64];       // POSIX TZ
+  bool     clock_ok;
+  int64_t  now_epoch;          // when filled (0 if no clock)
+  uint32_t uptime_s;
+  bool     storage_ok;
+  uint32_t records;            // readings + care events stored
+  uint32_t log_kb;             // size of the log files
+  uint32_t fs_used_kb, fs_total_kb;
+  char     build[24];          // firmware build date
+};
+
 void     api_begin();                                         // storage + background task
 bool     api_get_snapshot(Snapshot* out);                     // thread-safe copy
 bool     api_post_reading(const char* metric, float value);   // queued, non-blocking
 bool     api_post_care(const char* event_type, float percent);
 uint32_t api_result_seq();                                    // bumps after each queued save finishes
 bool     api_result_ok();
+bool     api_get_device_info(DeviceInfo* out);                // thread-safe copy
+void     api_forget_wifi();   // forget the saved home network and start the setup hotspot

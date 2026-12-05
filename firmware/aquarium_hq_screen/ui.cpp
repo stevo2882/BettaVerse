@@ -21,7 +21,7 @@
 #define C_WARN_BORDER  lv_color_hex(0x6b4e16)
 #define C_ALERT_BORDER lv_color_hex(0x7a2e2e)
 
-static lv_obj_t *g_home, *g_log;
+static lv_obj_t *g_home, *g_log, *g_settings;
 
 // ---------- small helpers ----------
 static lv_obj_t* make_label(lv_obj_t* parent, const char* txt, const lv_font_t* font, lv_color_t color) {
@@ -100,11 +100,14 @@ static Tile g_tile[M_COUNT];
 static lv_obj_t *g_temp_bar, *g_wifi, *g_change, *g_net;
 
 
+static void refresh_settings();
+
 static void nav_cb(lv_event_t* e) {
   int idx = (int)(intptr_t)lv_event_get_user_data(e);
   if (idx == 0) lv_screen_load(g_home);
   else if (idx == 2) lv_screen_load(g_log);
-  // 1 (Trends) and 3 (Settings) are not built yet.
+  else if (idx == 3) { refresh_settings(); lv_screen_load(g_settings); }
+  // 1 (Trends) is not built yet.
 }
 
 static void make_nav(lv_obj_t* parent, int active) {
@@ -416,11 +419,156 @@ static void build_log() {
   refresh_log();
 }
 
+// ---------- Settings ----------
+// Device status (Wi-Fi, clock, storage) and "Forget Wi-Fi", which starts the setup
+// hotspot. The data comes from api_get_device_info(), refreshed by the data task.
+static lv_obj_t *g_set_wifi, *g_set_wifi2, *g_set_clock, *g_set_store, *g_set_dev;
+static lv_obj_t *g_forget, *g_forget_lbl;
+static bool     g_forget_armed = false;   // first tap done, waiting for the second
+static uint32_t g_forget_armed_at;        // tick of the first tap
+
+static lv_obj_t* make_info_card(lv_obj_t* parent, const char* title) {
+  lv_obj_t* c = make_card(parent, LV_PCT(100), LV_SIZE_CONTENT, 8);
+  lv_obj_set_style_pad_row(c, 2, 0);
+  make_label(c, title, &lv_font_montserrat_12, C_MUTED);
+  return c;
+}
+
+static lv_obj_t* make_info_line(lv_obj_t* card, const lv_font_t* font, lv_color_t col) {
+  lv_obj_t* l = make_label(card, "", font, col);
+  lv_obj_set_width(l, LV_PCT(100));
+  lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
+  return l;
+}
+
+static void set_text(lv_obj_t* l, const char* txt) {
+  if (strcmp(lv_label_get_text(l), txt)) lv_label_set_text(l, txt);
+}
+
+static void fmt_uptime(char* out, size_t n, uint32_t s) {
+  if (s < 3600)       snprintf(out, n, "%u min", (unsigned)(s / 60));
+  else if (s < 86400) snprintf(out, n, "%u h %u min", (unsigned)(s / 3600), (unsigned)(s % 3600 / 60));
+  else                snprintf(out, n, "%u d %u h", (unsigned)(s / 86400), (unsigned)(s % 86400 / 3600));
+}
+
+static void forget_look(const char* txt, lv_color_t bg, lv_color_t fg) {
+  set_text(g_forget_lbl, txt);
+  lv_obj_set_style_bg_color(g_forget, bg, 0);
+  lv_obj_set_style_text_color(g_forget_lbl, fg, 0);
+}
+
+static void refresh_settings() {
+  DeviceInfo d;
+  if (!api_get_device_info(&d)) return;
+  char buf[224];   // longest: problem + hotspot SSID, password and IP (~194)
+
+  if (d.connected) {
+    snprintf(buf, sizeof buf, LV_SYMBOL_WIFI " Connected to %s", d.ssid);
+    lv_obj_set_style_text_color(g_set_wifi, C_OK, 0);
+  } else if (d.hotspot) {
+    snprintf(buf, sizeof buf, LV_SYMBOL_WIFI " Setup hotspot on");
+    lv_obj_set_style_text_color(g_set_wifi, C_WARN, 0);
+  } else if (d.ssid[0]) {
+    snprintf(buf, sizeof buf, LV_SYMBOL_WARNING " Not connected to %s", d.ssid);
+    lv_obj_set_style_text_color(g_set_wifi, C_ALERT, 0);
+  } else {
+    snprintf(buf, sizeof buf, "No home network set");
+    lv_obj_set_style_text_color(g_set_wifi, C_MUTED, 0);
+  }
+  set_text(g_set_wifi, buf);
+  if (d.connected)
+    snprintf(buf, sizeof buf, "IP %s, signal %d dBm\nPhone: http://%s.local", d.ip, d.rssi, d.hostname);
+  else if (d.hotspot)
+    snprintf(buf, sizeof buf, "%s%sJoin '%s' (pass: %s), then open http://%s", d.problem,
+             d.problem[0] ? "\n" : "", d.hotspot_ssid, d.hotspot_pass, d.hotspot_ip);
+  else
+    snprintf(buf, sizeof buf, "%s", d.problem[0] ? d.problem : "Retrying every 30 s");
+  set_text(g_set_wifi2, buf);
+
+  char when[40] = "Not set yet (needs Wi-Fi)";
+  if (d.clock_ok) {
+    time_t t = (time_t)d.now_epoch;
+    struct tm lt;
+    localtime_r(&t, &lt);
+    char day[20], hm[12];
+    strftime(day, sizeof day, "%a %d %b", &lt);
+    strftime(hm, sizeof hm, "%I:%M %p", &lt);
+    snprintf(when, sizeof when, "%s, %s", day, hm[0] == '0' ? hm + 1 : hm);   // "9:05 AM"
+  }
+  snprintf(buf, sizeof buf, "%s\nTimezone %s", when, d.timezone);
+  set_text(g_set_clock, buf);
+
+  if (d.storage_ok) {
+    snprintf(buf, sizeof buf, "%u entries, log %u KB\nFlash: %u KB used of %u KB", (unsigned)d.records,
+             (unsigned)d.log_kb, (unsigned)d.fs_used_kb, (unsigned)d.fs_total_kb);
+    lv_obj_set_style_text_color(g_set_store, C_TEXT, 0);
+  } else {
+    snprintf(buf, sizeof buf, LV_SYMBOL_WARNING " Storage error: saving doesn't work");
+    lv_obj_set_style_text_color(g_set_store, C_ALERT, 0);
+  }
+  set_text(g_set_store, buf);
+
+  char up[24];
+  fmt_uptime(up, sizeof up, d.uptime_s);
+  snprintf(buf, sizeof buf, "Up %s\nBuilt %s", up, d.build);
+  set_text(g_set_dev, buf);
+
+  // Forget button: needs a second tap within 5 s; nothing to forget = disabled.
+  if (g_forget_armed && lv_tick_elaps(g_forget_armed_at) > 5000) g_forget_armed = false;
+  if (!d.ssid[0]) {
+    g_forget_armed = false;
+    forget_look(d.hotspot ? "Setup hotspot is on" : "No network to forget", C_CARD, C_MUTED);
+  } else if (g_forget_armed) {
+    forget_look(LV_SYMBOL_WARNING " Tap again to forget Wi-Fi", C_ALERT_BORDER, C_TEXT);
+  } else {
+    forget_look("Forget Wi-Fi and start setup", C_CHIP, C_ALERT);
+  }
+}
+
+static void forget_cb(lv_event_t*) {
+  DeviceInfo d;
+  if (!api_get_device_info(&d) || !d.ssid[0]) return;
+  if (!g_forget_armed) {
+    g_forget_armed = true;
+    g_forget_armed_at = lv_tick_get();
+  } else {
+    g_forget_armed = false;
+    api_forget_wifi();
+    forget_look("Forgetting...", C_CARD, C_MUTED);
+    return;
+  }
+  refresh_settings();
+}
+
+static void build_settings() {
+  g_settings = make_screen();
+  lv_obj_t* top = make_row(g_settings, 24);
+  make_label(top, LV_SYMBOL_SETTINGS "  Settings", &lv_font_montserrat_16, C_TEXT);
+
+  lv_obj_t* wifi = make_info_card(g_settings, "Wi-Fi");
+  g_set_wifi = make_info_line(wifi, &lv_font_montserrat_14, C_TEXT);
+  g_set_wifi2 = make_info_line(wifi, &lv_font_montserrat_12, C_MUTED);
+  g_set_clock = make_info_line(make_info_card(g_settings, "Clock"), &lv_font_montserrat_14, C_TEXT);
+  g_set_store = make_info_line(make_info_card(g_settings, "Storage"), &lv_font_montserrat_14, C_TEXT);
+  g_set_dev = make_info_line(make_info_card(g_settings, "Device"), &lv_font_montserrat_12, C_MUTED);
+
+  g_forget = make_button(g_settings, "", &lv_font_montserrat_14, C_CHIP, C_ALERT, LV_PCT(100), 44);
+  g_forget_lbl = lv_obj_get_child(g_forget, 0);
+  lv_obj_add_event_cb(g_forget, forget_cb, LV_EVENT_CLICKED, NULL);
+
+  lv_obj_t* sp = lv_obj_create(g_settings);   // pushes the nav bar to the bottom
+  lv_obj_remove_style_all(sp);
+  lv_obj_set_width(sp, 1);
+  lv_obj_set_flex_grow(sp, 1);
+  make_nav(g_settings, 3);
+}
+
 // ---------- refresh timer ----------
 static void tick_cb(lv_timer_t*) {
   Snapshot s;
   api_get_snapshot(&s);
   refresh_home(s);
+  if (lv_screen_active() == g_settings) refresh_settings();
 
   static uint32_t seen = 0;
   uint32_t seq = api_result_seq();
@@ -437,6 +585,7 @@ static void tick_cb(lv_timer_t*) {
 void ui_init() {
   build_home();
   build_log();
+  build_settings();
   lv_screen_load(g_home);
   lv_timer_create(tick_cb, 1000, NULL);
 }

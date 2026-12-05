@@ -98,17 +98,21 @@ or, with it:
 
 **Screen** (no Wi-Fi needed): compare against the simulator
 - [ ] Home starts empty ("No data", "Last water change: none logged").
-- [ ] Nav: Log opens, back arrow returns. (Trends/Settings do nothing yet; expected.)
+- [ ] Nav: Log and Settings open, Home returns. (Trends does nothing yet; expected.)
+- [ ] Settings: Storage shows `0 entries` and flash use close to the `[store] LittleFS`
+      line; Device shows the uptime counting and today's build time.
 - [ ] Log: pick NO3, +/- step and hold-to-repeat, hint colour changes at 20/40 ppm.
 - [ ] Save reading: `Saving...` then `Saved`; serial shows `[store] reading nitrate_ppm=20: stored`.
       The Home tile shows it with `Manual - 0 s ago`, counting up.
 - [ ] Water change 25%: `Saved`; Home shows `Last water change: 0 s ago`.
 
 ## 4. Wi-Fi with the setup hotspot
-Without Wi-Fi in `config.h` the hotspot is already on. With it, turn the router off and
-restart the board: the hotspot comes on after about a minute.
+Without Wi-Fi in `config.h` the hotspot is already on. With it: Settings, **Forget
+Wi-Fi**, tap again (serial: `[wifi] forgot '<ssid>'`); the hotspot comes on straight away,
+and `config.h`'s network isn't used again (until an `--erase`).
 - [ ] Header says **Setup** (amber); under the tiles: `Join Wi-Fi 'AquariumHQ' (pass:
-      aquariumhq)` and `then open http://192.168.4.1`.
+      aquariumhq)` and `then open http://192.168.4.1`. Settings says `Setup hotspot on`
+      with the same instructions, and its button is greyed out.
 - [ ] Join `AquariumHQ` from the phone (it may warn "no internet": stay connected). The
       setup page opens by itself; if not, open `http://192.168.4.1`. Works on: ____
       (iPhone / Android / both).
@@ -117,10 +121,14 @@ restart the board: the hotspot comes on after about a minute.
       password?` (serial: `[wifi] '<ssid>': wrong password?`); the hotspot stays on.
 - [ ] Right password, your timezone, **Save and connect**: the page says `Connected` and
       shows the phone address; the header turns **Wi-Fi** (green) with the local time.
+      Settings: `Connected to <ssid>`, the IP and signal (compare with step 2's RSSI).
 - [ ] About 2 minutes later: `[wifi] setup hotspot off`, `AquariumHQ` disappears from the
       phone's list, the phone rejoins the home Wi-Fi by itself.
 - [ ] Restart the board: it joins the saved network without the hotspot (the network
       saved here wins over `config.h`).
+- [ ] Forget Wi-Fi: one tap turns the button red (`Tap again to forget Wi-Fi`) and it goes
+      back by itself after 5 s; two taps bring the hotspot back within a couple of
+      seconds, and a restart stays in setup. Join the network again from the phone.
 
 | Symptom | Likely cause |
 |---|---|

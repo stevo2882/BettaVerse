@@ -37,3 +37,12 @@ target_include_directories(test_web PRIVATE ${FW_DIR})
 target_link_libraries(test_web PRIVATE ArduinoJson)
 target_compile_options(test_web PRIVATE -Wall -Wextra)
 add_test(NAME web COMMAND test_web)
+
+# The web pages' JavaScript (web_pages.h): parses, and every id it looks up exists.
+# Needs node; skipped (with a note) where it isn't installed.
+find_program(NODE_EXE node)
+if(NODE_EXE)
+  add_test(NAME pages COMMAND ${NODE_EXE} ${CMAKE_CURRENT_SOURCE_DIR}/check_pages.js ${FW_DIR}/web_pages.h)
+else()
+  message(STATUS "node not found: skipping the web page check (tests/check_pages.js)")
+endif()

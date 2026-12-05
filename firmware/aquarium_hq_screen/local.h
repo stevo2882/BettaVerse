@@ -15,3 +15,5 @@ Now    local_now();
 void net_begin();                  // once, before the data task starts
 void net_loop();                   // every data-task pass (~10 ms)
 void net_fill(Snapshot* s);        // wifi_ok, ap_active, net_hint (safe from the UI core)
+void net_info(DeviceInfo* d);      // the network fields (data task only)
+void net_forget();                 // forget the saved network, hotspot on (data task only)

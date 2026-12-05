@@ -27,13 +27,21 @@ Rebuild after every edit to `ui.cpp` (`cmake --build build -j`).
 | `AQUARIUM_SCENARIO` | `ok`, `warning`, `alert`, `empty`, `offline`, `storagefail`, `noclock`, `setup` | Seed a fresh temporary folder with that state (repeatable screenshots). `setup`: no home network, hotspot on |
 | `AQUARIUM_HTTP_PORT` | port (default `8080`, `0` = off) | Phone page / API server (off when taking a screenshot) |
 | `AQUARIUM_DATA` | folder (default `build/sim-data`) | Where data persists when no scenario is set |
-| `AQUARIUM_SCREEN` | `home` (default), `log` | Screen to open on |
+| `AQUARIUM_SCREEN` | `home` (default), `log`, `settings` | Screen to open on |
 | `AQUARIUM_SCREENSHOT` | `path.bmp` | Render, save the frame as a BMP, and exit |
+| `AQUARIUM_TAPS` | `x,y;x,y` | Tap these points first, 300 ms apart (the screenshot waits for them) |
 
 ```
 AQUARIUM_SCENARIO=alert ./build/aquarium_sim
 AQUARIUM_SCREEN=log AQUARIUM_SCREENSHOT=log.bmp ./build/aquarium_sim
+AQUARIUM_SCREEN=settings AQUARIUM_TAPS="160,375" AQUARIUM_SCREENSHOT=armed.bmp ./build/aquarium_sim
 ```
+Settings: **Forget Wi-Fi** (two taps) clears the fake saved network and turns the setup
+hotspot on, as the board does.
+
+Smoke test (what CI runs, under `xvfb-run`): `./smoke.sh [out_dir]` screenshots every
+scenario plus Log, Settings and the armed Forget button into `build/smoke`, then checks
+the phone server (page, a POST, the summary, a refused pH 15).
 Saving on the Log screen writes to the store after about 0.3 s and updates the Home
 tile, with status from `metrics.cpp`. In `storagefail` the store can't open, so the
 header says "Storage error" and saves fail. Delete `build/sim-data` to start empty.

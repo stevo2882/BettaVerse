@@ -15,11 +15,14 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
   Try states with `AQUARIUM_SCENARIO=ok|warning|alert|empty|offline|storagefail|noclock|setup`.
   Without a scenario it keeps data in `build/sim-data` (override with `AQUARIUM_DATA`).
   It also serves the phone page and API at `http://localhost:8080` (`AQUARIUM_HTTP_PORT`).
+  `AQUARIUM_SCREEN=log|settings`, `AQUARIUM_SCREENSHOT=x.bmp`, `AQUARIUM_TAPS="x,y;x,y"` script it;
+  `firmware/simulator/smoke.sh` screenshots every scenario and checks the phone server (CI runs it).
 - Firmware host tests (portable code, no board needed):
   `cd firmware/tests && cmake -B build && cmake --build build -j && ctest --test-dir build --output-on-failure`
 - ESP32 compile (pinned toolchain in `firmware/.arduino`, same as CI): `firmware/tools/build.sh [sketch]`
 - Flash + serial monitor (needs the board): `firmware/tools/flash.sh [--erase] <sketch> [port]`
   (`--erase` wipes stored readings and the saved Wi-Fi first; never run it unasked)
+- Host tests include `pages` (needs node): `web_pages.h` scripts parse and every `$('id')` exists.
 - Rebuild the simulator after editing `ui.cpp` or `web_pages.h`, run the host tests after editing
   portable code (`metrics.cpp`, `store.cpp`, `api_json.cpp`, `web_api.cpp`), and run `build.sh`
   before committing firmware.
