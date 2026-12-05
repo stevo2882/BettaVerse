@@ -163,9 +163,12 @@ static void serve_trend() {
   portEXIT_CRITICAL(&g_info_mux);
   if (req == g_trend_done) return;
   static Trend t;   // ~0.8 KB, off the task's stack
+  uint32_t t0 = millis();
   local_lock();
   g_store.trend(now(), metric, window, &t);
   local_unlock();
+  Serial.printf("[trend] %s %u d: %u readings, %u ms\n", metric_spec(metric).key, (unsigned)(window / 86400),
+                (unsigned)t.readings, (unsigned)(millis() - t0));
   portENTER_CRITICAL(&g_info_mux);
   g_trend = t;
   g_trend_ready = true;

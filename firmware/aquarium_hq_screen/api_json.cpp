@@ -222,3 +222,153 @@ size_t api_csv_row(const Entry& e, char* buf, size_t n) {
                      (unsigned long)e.boot, (unsigned long)e.up_s);
   return len > 0 && (size_t)len < n ? (size_t)len : 0;
 }
+
+// ---- CSV import ----
+
+// Splits one CSV line in place: commas, "quoted, fields" with "" for a quote. Returns the
+// field count (at most max).
+static int csv_split(char* line, char** f, int max) {
+  int n = 0;
+  char* p = line;
+  while (n < max) {
+    if (*p == '"') {
+      char *w = ++p, *start = p;
+      while (*p) {
+        if (*p == '"' && p[1] == '"') { *w++ = '"'; p += 2; }
+        else if (*p == '"') { p++; break; }
+        else *w++ = *p++;
+      }
+      while (*p && *p != ',') p++;
+      bool more = *p == ',';
+      *w = 0;
+      f[n++] = start;
+      if (!more) break;
+      p++;
+    } else {
+      f[n++] = p;
+      while (*p && *p != ',') p++;
+      if (!*p) break;
+      *p++ = 0;
+    }
+  }
+  return n;
+}
+
+static void trim(char* s) {
+  size_t n = strlen(s);
+  while (n && (s[n - 1] == '\r' || s[n - 1] == ' ')) s[--n] = 0;
+  size_t i = 0;
+  while (s[i] == ' ') i++;
+  if (i) memmove(s, s + i, n - i + 1);
+}
+
+bool api_csv_columns(const char* header, CsvColumns* c, char* err, size_t err_len) {
+  char buf[512];
+  copy_str(buf, sizeof buf, header);
+  char* h = buf;
+  if (!strncmp(h, "\xEF\xBB\xBF", 3)) h += 3;   // spreadsheets' byte-order mark
+  char* f[32];
+  int n = csv_split(h, f, 32);
+  *c = {-1, -1, -1, -1, -1, -1, -1};
+  for (int i = 0; i < n; i++) {
+    trim(f[i]);
+    if (!strcmp(f[i], "type")) c->type = i;
+    else if (!strcmp(f[i], "metric_or_event")) c->what = i;
+    else if (!strcmp(f[i], "value")) c->value = i;
+    else if (!strcmp(f[i], "unit")) c->unit = i;
+    else if (!strcmp(f[i], "epoch")) c->epoch = i;
+    else if (!strcmp(f[i], "time_utc")) c->time = i;
+    else if (!strcmp(f[i], "source_id")) c->source_id = i;
+  }
+  if (c->type < 0 || c->what < 0 || c->value < 0 || (c->epoch < 0 && c->time < 0)) {
+    copy_str(err, err_len, "not an Aquarium HQ CSV: needs columns type, metric_or_event, value and epoch or time_utc");
+    return false;
+  }
+  return true;
+}
+
+// Days since 1970-01-01 for a civil date (proleptic Gregorian), without timegm().
+static int64_t days_from_civil(int y, int m, int d) {
+  y -= m <= 2;
+  int64_t era = (y >= 0 ? y : y - 399) / 400;
+  int64_t yoe = y - era * 400;
+  int64_t doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+  int64_t doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  return era * 146097 + doe - 719468;
+}
+
+// "2024-12-04T08:13:20Z" or "2024-12-04 08:13:20" (UTC). 0 if it isn't one.
+static int64_t parse_utc(const char* s) {
+  int y, mo, d, h, mi, se;
+  char sep;
+  if (sscanf(s, "%4d-%2d-%2d%c%2d:%2d:%2d", &y, &mo, &d, &sep, &h, &mi, &se) != 7) return 0;
+  if ((sep != 'T' && sep != ' ') || mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || se > 60) return 0;
+  return days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + se;
+}
+
+int api_csv_import_row(char* line, const CsvColumns& c, ImportRow* out, char* err, size_t err_len) {
+  memset(out, 0, sizeof *out);
+  trim(line);
+  if (!*line) return 0;
+  char* f[32];
+  int n = csv_split(line, f, 32);
+  for (int i = 0; i < n; i++) trim(f[i]);
+  auto col = [&](int i) -> const char* { return i >= 0 && i < n ? f[i] : ""; };
+
+  const char* type = col(c.type);
+  if (!strcmp(type, "reading")) out->type = 'R';
+  else if (!strcmp(type, "care")) out->type = 'C';
+  else { snprintf(err, err_len, "type must be reading or care, not '%.20s'", type); return -1; }
+
+  // Time: the epoch column if it's a whole number, else time_utc.
+  const char* ep = col(c.epoch);
+  char* end = nullptr;
+  long long e = *ep ? strtoll(ep, &end, 10) : 0;
+  out->epoch = (*ep && end && !*end && e > 0) ? (int64_t)e : parse_utc(col(c.time));
+  if (out->epoch <= 0) return 0;   // saved before the clock was set: can't be placed
+
+  const char* what = col(c.what);
+  const char* val = col(c.value);
+  const char* unit = col(c.unit);
+  if (out->type == 'R') {
+    out->metric = metric_from_key(what);
+    if (out->metric < 0) { snprintf(err, err_len, "unknown metric '%.24s'", what); return -1; }
+    const MetricSpec& m = metric_spec(out->metric);
+    out->value = *val ? strtof(val, &end) : NAN;
+    if (!*val || *end) { copy_str(err, err_len, "value must be a number"); return -1; }
+    if (*unit && strcmp(unit, m.unit)) { snprintf(err, err_len, "%s must be in %s", m.key, m.unit); return -1; }
+    if (!metric_plausible(out->metric, out->value)) {
+      snprintf(err, err_len, "%s must be between %g and %g", m.key, m.plaus_min, m.plaus_max);
+      return -1;
+    }
+    copy_str(out->source_id, sizeof out->source_id, col(c.source_id));
+  } else {
+    copy_str(out->event_type, sizeof out->event_type, what);
+    bool known = false;
+    for (int i = 0; i < STORE_CARE_TYPE_COUNT; i++) known = known || !strcmp(what, STORE_CARE_TYPES[i]);
+    if (!known) { snprintf(err, err_len, "unknown care event '%.24s'", what); return -1; }
+    out->value = *val ? strtof(val, &end) : NAN;
+    if (*val && *end) { copy_str(err, err_len, "amount must be a number"); return -1; }
+    if (out->value == out->value && (out->value < 0 || out->value > 100)) {
+      copy_str(err, err_len, "amount must be 0-100 %");
+      return -1;
+    }
+  }
+  return 1;
+}
+
+std::string api_import_json(const ImportSummary& s) {
+  JsonDocument doc;
+  doc["ok"] = true;
+  doc["stored"] = s.stored;
+  doc["duplicates"] = s.duplicates;
+  doc["undated"] = s.undated;
+  doc["rejected"] = s.rejected;
+  JsonArray a = doc["errors"].to<JsonArray>();
+  for (const auto& e : s.errors) {
+    JsonObject o = a.add<JsonObject>();
+    o["line"] = e.first;
+    o["error"] = e.second;
+  }
+  return to_string(doc);
+}

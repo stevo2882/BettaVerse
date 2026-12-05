@@ -161,6 +161,9 @@ and `config.h`'s network isn't used again (until an `--erase`).
 - [ ] Trends on the phone: same points, latest, low and high as the screen's Trends.
 - [ ] **Download CSV**: opens in a spreadsheet with every entry, times in UTC
       (serial: `[web] CSV export sent`). The screen kept responding during the download.
+- [ ] **Import a CSV** with that file: `Done: 0 added, N already here` (it's this
+      board's own data). Serial: `[web] import ... in N ms` per 100-line piece: note
+      the time ____ ms (LittleFS write speed). The screen stays responsive meanwhile.
 - [ ] From the Mac: `curl http://aquarium.local/api/status` shows the IP, RSSI and storage use.
 
 ## 7. Restarts, power cuts and offline
@@ -182,6 +185,8 @@ and `config.h`'s network isn't used again (until an `--erase`).
 
 ## 8. Soak
 Leave it running overnight, with the phone page open part of the time.
+- [ ] `[trend] ...` lines (once a minute while Trends is open): note the ms for the
+      90-day view after a day of use ____ (reading the log; should stay well under 1 s).
 - [ ] `[sys] status:` lines every 60 s: heap, `min` and LVGL numbers settle and stay flat
       (a steady drop = leak). Note them after 1 h ____ and next morning ____.
 - [ ] No unexpected resets (`[sys] Aquarium HQ starting` appears only once).
@@ -194,5 +199,6 @@ which phones open the setup page and `aquarium.local`, memory numbers) in an iss
 then update `firmware/README.md` "Verified" with what was checked on the real board.
 
 **Starting over**: `firmware/tools/flash.sh --erase aquarium_hq_screen` deletes every
-stored reading and the saved Wi-Fi network and timezone. Download the CSV first if you
-want to keep the data.
+stored reading and the saved Wi-Fi network and timezone. Download the CSV first, then
+after setup use **Import a CSV** on the phone page to put the readings back (they show
+as `Import`; ones saved before a restart without a clock can't be restored).

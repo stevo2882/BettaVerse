@@ -234,6 +234,7 @@ static void handle_request() {
   env.save_wifi = save_wifi;
 
   WebResponse res;
+  uint32_t t0 = millis();   // for the log: how long the store work took (LittleFS speed)
   local_lock();
   web_handle(req, env, &res);
   if (res.stream_csv) {
@@ -248,11 +249,15 @@ static void handle_request() {
     return;
   }
   local_unlock();
+  uint32_t ms = millis() - t0;
   if (!res.location.empty()) g_server.sendHeader("Location", res.location.c_str());
   g_server.sendHeader("Cache-Control", "no-store");
   g_server.send_P(res.status, res.type, res.body.data(), res.body.size());
-  if (req.method != "GET" || res.status >= 400)
-    Serial.printf("[web] %s %s -> %d\n", req.method.c_str(), req.path.c_str(), res.status);
+  if (req.path == "/api/import")   // the reply is a short summary: stored, duplicates, ...
+    Serial.printf("[web] import %u bytes -> %d in %u ms: %s\n", (unsigned)req.body.size(), res.status,
+                  (unsigned)ms, res.body.c_str());
+  else if (req.method != "GET" || res.status >= 400 || ms > 200)
+    Serial.printf("[web] %s %s -> %d (%u ms)\n", req.method.c_str(), req.path.c_str(), res.status, (unsigned)ms);
 }
 
 // ---- public ----

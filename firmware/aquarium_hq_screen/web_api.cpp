@@ -87,6 +87,54 @@ static void post_care(const WebRequest& req, WebEnv& env, WebResponse* res) {
   save_result(res, st, "unknown event_type, amount_percent outside 0-100, or a bad client_ref");
 }
 
+// POST /api/import?line=N&done=1: a CSV header line, then up to MAX_IMPORT rows (the
+// phone page sends a file in pieces). line: the file line of the first row, for error
+// messages. done: the last piece, so the duplicate index can be freed.
+static const size_t MAX_IMPORT = 500;
+static void post_import(const WebRequest& req, WebEnv& env, WebResponse* res) {
+  std::string body = req.body;
+  size_t nl = body.find('\n');
+  std::string header = body.substr(0, nl);
+  CsvColumns cols;
+  char err[128];
+  if (!api_csv_columns(header.c_str(), &cols, err, sizeof err)) return error(res, 400, err);
+  std::string l = web_query_value(req.query, "line");
+  int line_no = l.empty() ? 2 : atoi(l.c_str());
+  ImportSummary sum = {};
+  std::vector<ImportRow> rows;
+  std::vector<int> lines;
+  size_t pos = nl == std::string::npos ? body.size() : nl + 1;
+  for (int ln = line_no; pos < body.size(); ln++) {
+    size_t e = body.find('\n', pos);
+    if (e == std::string::npos) e = body.size();
+    std::string text = body.substr(pos, e - pos);
+    pos = e + 1;
+    if (text.find_first_not_of(" \r") == std::string::npos) continue;   // blank line
+    if (rows.size() + sum.undated + sum.rejected >= MAX_IMPORT) return error(res, 400, "send at most 500 rows at a time");
+    ImportRow r;
+    int got = api_csv_import_row(&text[0], cols, &r, err, sizeof err);
+    if (got > 0) { rows.push_back(r); lines.push_back(ln); }
+    else if (got < 0) {
+      sum.rejected++;
+      if (sum.errors.size() < 5) sum.errors.push_back({ln, err});
+    } else {
+      sum.undated++;
+    }
+  }
+  std::vector<AddStatus> st;
+  if (!env.store->import_rows(rows, &st)) return error(res, 503, "storage error: this piece wasn't saved");
+  for (size_t i = 0; i < st.size(); i++) {
+    if (st[i] == AddStatus::Stored) sum.stored++;
+    else if (st[i] == AddStatus::Duplicate) sum.duplicates++;
+    else {
+      sum.rejected++;
+      if (sum.errors.size() < 5) sum.errors.push_back({lines[i], "not accepted (unknown event type?)"});
+    }
+  }
+  if (web_query_value(req.query, "done") == "1") env.store->import_end();
+  json(res, 200, api_import_json(sum));
+}
+
 static std::string status_json(WebEnv& env) {
   JsonDocument doc;
   const NetStatus& n = env.net;
@@ -192,6 +240,7 @@ void web_handle(const WebRequest& req, WebEnv& env, WebResponse* res) {
     return json(res, 200, api_care_json(v, env.now));
   }
   if (p == "/api/readings" && post) return post_reading(req, env, res);
+  if (p == "/api/import" && post) return post_import(req, env, res);
   if (p == "/api/care-events" && post) return post_care(req, env, res);
   if (p == "/api/export.csv" && get) {
     res->type = "text/csv; charset=utf-8";
@@ -205,7 +254,7 @@ void web_handle(const WebRequest& req, WebEnv& env, WebResponse* res) {
   }
   if (p == "/api/wifi" && post) return post_wifi(req, env, res);
 
-  static const char* known[] = {"/api/summary", "/api/metrics", "/api/status", "/api/readings", "/api/trend",
+  static const char* known[] = {"/api/summary", "/api/metrics", "/api/status", "/api/readings", "/api/trend", "/api/import",
                                 "/api/care-events", "/api/export.csv", "/api/wifi/scan", "/api/wifi"};
   for (const char* k : known)
     if (p == k) return error(res, 405, "method not allowed");

@@ -1,0 +1,10 @@
+{
+  "ok": true,
+  "stored": 2,
+  "duplicates": 1,
+  "undated": 2,
+  "rejected": 1,
+  "errors": [
+    {"line": 7, "error": "ph must be between 0 and 14"}
+  ]
+}

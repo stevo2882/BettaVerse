@@ -44,7 +44,8 @@ hotspot on, as the board does.
 
 Smoke test (what CI runs, under `xvfb-run`): `./smoke.sh [out_dir]` screenshots every
 scenario plus Trends, Log, Settings and the armed Forget button into `build/smoke`, then checks
-the phone server (page, a POST, the summary and trend, a refused pH 15).
+the phone server (page, a POST, the summary and trend, a CSV import round trip, a
+refused pH 15).
 Saving on the Log screen writes to the store after about 0.3 s and updates the Home
 tile, with status from `metrics.cpp`. In `storagefail` the store can't open, so the
 header says "Storage error" and saves fail. Delete `build/sim-data` to start empty.

@@ -1,5 +1,6 @@
 // Unit tests for web_api.cpp: the phone API routes against a real store in a temp folder.
 #include "web_api.h"
+#include "api_json.h"
 #include <ArduinoJson.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -191,6 +192,43 @@ static void test_csv() {
   CHECK(lines == 1 + (int)g_store.stats().records);
 }
 
+static void test_import() {
+  std::string csv;
+  web_stream_csv(g_store, [](void* ctx, const char* d, size_t n) { ((std::string*)ctx)->append(d, n); }, &csv);
+  uint32_t before = g_store.stats().records;
+  // round trip: this device's own export is all duplicates
+  WebResponse r = call("POST", "/api/import?done=1", csv);
+  JsonDocument d = parse(r);
+  CHECK(r.status == 200 && d["ok"] == true && d["stored"] == 0);
+  CHECK(d["duplicates"] == (int)before && d["undated"] == 0 && d["rejected"] == 0);
+  CHECK(g_store.stats().records == before);
+
+  std::string body = std::string(api_csv_header()) +
+      "2024-12-01T00:00:00Z,1733011200,reading,ph,6.9,pH,ok,manual,phone,x,1,1\n"
+      "\r\n"
+      ",,reading,ph,7.0,pH,ok,manual,phone,,2,5\n"
+      "2024-12-01T00:00:00Z,1733011200,reading,ph,15,pH,,manual,phone,,1,1\n"
+      "2024-12-01T00:00:00Z,1733011200,care,feeding,,,,,,,1,1\n";
+  d = parse(call("POST", "/api/import?line=10", body));
+  CHECK(d["stored"] == 2 && d["undated"] == 1 && d["rejected"] == 1 && d["duplicates"] == 0);
+  CHECK(d["errors"].size() == 1 && d["errors"][0]["line"] == 13);   // blank lines count
+  CHECK(!strcmp(d["errors"][0]["error"] | "", "ph must be between 0 and 14"));
+  CHECK(g_store.stats().records == before + 2);
+  d = parse(call("POST", "/api/import", body));   // again: nothing new
+  CHECK(d["stored"] == 0 && d["duplicates"] == 2);
+  d = parse(call("GET", "/api/readings?metric=ph&limit=200"));
+  bool found = false;
+  for (JsonObject o : d["readings"].as<JsonArray>())
+    if (o["value"] == 6.9f) found = !strcmp(o["source_type"] | "", "import");
+  CHECK(found);
+
+  CHECK(call("POST", "/api/import", "date,what,how much\n1,2,3\n").status == 400);
+  std::string big = api_csv_header();
+  for (int i = 0; i < 501; i++) big += "2024-12-01T00:00:00Z,1733011200,care,feeding,,,,,,,1,1\n";
+  CHECK(call("POST", "/api/import", big).status == 400);
+  CHECK(call("GET", "/api/import").status == 405);
+}
+
 static void test_query() {
   CHECK(web_query_value("metric=ph&limit=20", "limit") == "20");
   CHECK(web_query_value("metric=ph&limit=20", "metric") == "ph");
@@ -210,6 +248,7 @@ int main() {
   test_status_and_metrics();
   test_wifi_setup();
   test_csv();
+  test_import();
   test_query();
   std::string cmd = "rm -rf '" + g_dir + "'";
   if (system(cmd.c_str()) != 0) printf("warning: could not remove %s\n", g_dir.c_str());

@@ -32,6 +32,7 @@ li span:last-child{color:var(--muted)}
 footer{margin:20px 0;display:flex;gap:16px;font-size:14px}a{color:var(--accent)}
 .err{color:var(--alert);font-size:13px}
 svg{display:block;width:100%;height:auto;border-radius:6px;margin-top:8px}
+#ifile{width:100%;padding:6px}
 .axis{display:flex;justify-content:space-between;font-size:12px;color:var(--muted)}
 </style></head><body><main>
 <header><h1>Betta tank</h1><span id="overall" class="pill">Loading...</span></header>
@@ -55,6 +56,10 @@ svg{display:block;width:100%;height:auto;border-radius:6px;margin-top:8px}
 <button>Save</button><div id="chint" class="hint"></div></form></section>
 
 <section class="card"><h2>Recent</h2><ul id="recent"></ul></section>
+
+<section class="card"><h2>Import a CSV</h2>
+<form id="iform"><input id="ifile" type="file" accept=".csv,text/csv"><button>Import</button><div id="ihint" class="hint unknown">
+Restores an export (or a file in its format). Entries already here are skipped.</div></form></section>
 <footer><a href="/api/export.csv">Download CSV</a><a href="/setup">Wi-Fi setup</a></footer>
 </main>
 <script>
@@ -72,6 +77,23 @@ async function post(path,body){body.client_ref=ref();let last='';
  for(let i=0;i<3;i++){try{const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   const j=await r.json().catch(()=>({}));if(r.ok)return j;last=j.error||('HTTP '+r.status);if(r.status<500)break}
   catch(e){last='no connection'}await new Promise(r=>setTimeout(r,1500))}throw new Error(last)}
+// CSV import: sent in pieces of 100 lines, each with the header. Retrying (or importing
+// the same file again) is safe: the device skips what it already has.
+async function postCSV(path,text){let last='';
+ for(let i=0;i<3;i++){try{const r=await fetch(path,{method:'POST',headers:{'Content-Type':'text/csv'},body:text});
+  const j=await r.json().catch(()=>({}));if(r.ok)return j;last=j.error||('HTTP '+r.status);if(r.status<500)break}
+  catch(e){last='no connection'}await new Promise(r=>setTimeout(r,1500))}throw new Error(last)}
+async function importCSV(ev){ev.preventDefault();const f=$('ifile').files[0],h=$('ihint'),b=$('iform').querySelector('button');
+ if(!f){h.textContent='Pick a CSV file first';h.className='hint alert';return}
+ b.disabled=true;try{const lines=(await f.text()).split('\n'),head=lines[0],N=100,t={stored:0,duplicates:0,undated:0,rejected:0};let errs=[];
+  for(let i=1;i<lines.length;i+=N){const done=i+N>=lines.length;
+   h.textContent='Importing... line '+Math.min(i+N,lines.length)+' of '+lines.length;h.className='hint unknown';
+   const j=await postCSV('/api/import?line='+(i+1)+(done?'&done=1':''),head+'\n'+lines.slice(i,i+N).join('\n'));
+   for(const k in t)t[k]+=j[k];errs=errs.concat(j.errors)}
+  h.textContent='Done: '+t.stored+' added, '+t.duplicates+' already here'+(t.undated?', '+t.undated+' without a time skipped':'')
+   +(t.rejected?', '+t.rejected+' rejected (line '+errs[0].line+': '+errs[0].error+')':'');
+  h.className='hint '+(t.rejected?'warning':'ok');refresh()}
+ catch(e){h.textContent='Import stopped: '+e.message+'. Importing the file again is safe.';h.className='hint alert'}b.disabled=false}
 async function refresh(){try{
  const s=await getJSON('/api/summary');const o=$('overall');o.textContent=s.overall_status=='unknown'?'No data':s.overall_status.toUpperCase();o.className='pill '+s.overall_status;
  $('tiles').innerHTML=METRICS.map((m,i)=>{const d=s.metrics[m.key];
@@ -118,7 +140,7 @@ $('cform').onsubmit=ev=>{const t=$('ctype').value,b={event_type:t};if(t=='water_
  submit(ev,$('cform'),'chint','/api/care-events',b)};
 $('ctype').onchange=()=>{$('amount').style.display=$('ctype').value=='water_change'?'':'none'};
 $('metric').onchange=hint;$('value').oninput=hint;$('tmetric').onchange=trend;$('tdays').onchange=trend;
-$('tform').onsubmit=ev=>ev.preventDefault();
+$('tform').onsubmit=ev=>ev.preventDefault();$('iform').onsubmit=importCSV;
 (async()=>{try{const m=await getJSON('/api/metrics');METRICS=m.metrics;
  // the Log form lists water tests first, temperature last (like the screen)
  LOGM=METRICS.filter(x=>x.key!='temperature_f').concat(METRICS.filter(x=>x.key=='temperature_f'));
