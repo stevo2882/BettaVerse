@@ -97,9 +97,8 @@ static void status_look(const char* st, lv_color_t* col, const char** txt) {
 // ---------- Home ----------
 struct Tile { lv_obj_t *box, *value, *status, *meta; };
 static Tile g_tile[M_COUNT];
-static lv_obj_t *g_temp_bar, *g_wifi, *g_change;
+static lv_obj_t *g_temp_bar, *g_wifi, *g_change, *g_net;
 
-static const char* TILE_NAMES[M_COUNT] = {"Temperature", "pH", "Ammonia", "Nitrite", "Nitrate"};
 
 static void nav_cb(lv_event_t* e) {
   int idx = (int)(intptr_t)lv_event_get_user_data(e);
@@ -158,7 +157,7 @@ static void build_home() {
   lv_obj_t* hero = make_card(g_home, LV_PCT(100), LV_SIZE_CONTENT, 10);
   lv_obj_set_style_pad_row(hero, 2, 0);
   lv_obj_t* hrow = make_row(hero, LV_SIZE_CONTENT);
-  make_label(hrow, TILE_NAMES[M_TEMP], &lv_font_montserrat_12, C_MUTED);
+  make_label(hrow, metric_spec(M_TEMP).label, &lv_font_montserrat_12, C_MUTED);
   g_tile[M_TEMP].box    = hero;
   g_tile[M_TEMP].status = make_label(hrow, "No data", &lv_font_montserrat_12, C_MUTED);
   g_tile[M_TEMP].value  = make_label(hero, "--", &lv_font_montserrat_48, C_TEXT);
@@ -178,9 +177,12 @@ static void build_home() {
   lv_obj_set_flex_flow(grid, LV_FLEX_FLOW_ROW_WRAP);
   lv_obj_set_style_pad_row(grid, 8, 0);
   lv_obj_set_style_pad_column(grid, 8, 0);
-  for (int i = M_PH; i < M_COUNT; i++) g_tile[i] = make_tile(grid, TILE_NAMES[i]);
+  for (int i = M_PH; i < M_COUNT; i++) g_tile[i] = make_tile(grid, metric_spec(i).label);
 
   g_change = make_label(g_home, "Last water change: --", &lv_font_montserrat_12, C_MUTED);
+  g_net = make_label(g_home, "", &lv_font_montserrat_12, C_MUTED);   // phone address or setup steps
+  lv_obj_set_width(g_net, LV_PCT(100));
+  lv_label_set_long_mode(g_net, LV_LABEL_LONG_WRAP);   // long network names wrap
 
   // Spacer pushes the nav bar to the bottom.
   lv_obj_t* sp = lv_obj_create(g_home);
@@ -257,6 +259,9 @@ static void refresh_home(const Snapshot& s) {
   } else if (s.wifi_ok) {
     snprintf(status, sizeof status, "%s" LV_SYMBOL_WIFI " Wi-Fi", shown);
     lv_obj_set_style_text_color(g_wifi, C_OK, 0);
+  } else if (s.ap_active) {
+    snprintf(status, sizeof status, "%s" LV_SYMBOL_WIFI " Setup", shown);
+    lv_obj_set_style_text_color(g_wifi, C_WARN, 0);
   } else {
     snprintf(status, sizeof status, "%s" LV_SYMBOL_WIFI " Offline", shown);
     lv_obj_set_style_text_color(g_wifi, C_MUTED, 0);
@@ -274,6 +279,8 @@ static void refresh_home(const Snapshot& s) {
     snprintf(buf, sizeof buf, "Last water change: none logged");
   }
   lv_label_set_text(g_change, buf);
+  if (strcmp(lv_label_get_text(g_net), s.net_hint)) lv_label_set_text(g_net, s.net_hint);
+  lv_obj_set_style_text_color(g_net, s.ap_active && !s.wifi_ok ? C_WARN : C_MUTED, 0);
 }
 
 // ---------- Log ----------

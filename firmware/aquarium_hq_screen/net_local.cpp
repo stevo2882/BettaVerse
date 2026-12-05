@@ -1,0 +1,317 @@
+// Network side of the board, all run from the data task on core 0 (never LVGL):
+//  - Home Wi-Fi: credentials saved on the board (NVS) by the setup page; config.h only
+//    gives the first default. Retried every 30 s while disconnected.
+//  - Setup hotspot "AquariumHQ": turned on when there's no home network configured, the
+//    first connection fails for a minute, or the home network is gone for 5 minutes.
+//    A captive-portal DNS sends phones joining it to the setup page. It turns itself off
+//    2 minutes after the home network connects.
+//  - aquarium.local (mDNS) and NTP once on the home network.
+//  - The web server: every request goes to web_handle() (web_api.cpp) under the store lock.
+#include "config.h"
+#include "local.h"
+#include "web_api.h"
+#include <Arduino.h>
+#include <ArduinoJson.h>
+#include <DNSServer.h>
+#include <ESPmDNS.h>
+#include <Preferences.h>
+#include <WebServer.h>
+#include <WiFi.h>
+#include <string.h>
+#include <time.h>
+#include <algorithm>
+#include <vector>
+
+// Older config.h files don't define these.
+#ifndef TIMEZONE
+#define TIMEZONE "UTC0"
+#endif
+#ifndef NTP_SERVER
+#define NTP_SERVER "pool.ntp.org"
+#endif
+#ifndef HOSTNAME
+#define HOSTNAME "aquarium"
+#endif
+#ifndef AP_SSID
+#define AP_SSID "AquariumHQ"
+#endif
+#ifndef AP_PASS
+#define AP_PASS "aquariumhq"
+#endif
+#ifndef TANK_NAME
+#define TANK_NAME "Betta tank"
+#endif
+
+static const uint32_t RETRY_MS = 30000;            // home network retry while disconnected
+static const uint32_t FIRST_TRY_MS = 60000;        // never connected this boot: hotspot after
+static const uint32_t LOST_MS = 5 * 60000;         // was connected, then gone this long: hotspot
+static const uint32_t AP_OFF_AFTER_MS = 2 * 60000; // connected this long: hotspot off
+
+static WebServer   g_server(80);
+static DNSServer   g_dns;
+static portMUX_TYPE g_mux = portMUX_INITIALIZER_UNLOCKED;   // guards g_hint, g_connected, g_ap
+
+static char     g_ssid[33], g_pass[64], g_tz[64], g_ip[16] = "";
+static bool     g_connected = false, g_ap = false, g_ever_connected = false;
+static bool     g_mdns = false, g_sntp = false, g_reconnect = false;
+static int      g_rssi = 0;
+static uint32_t g_start_ms, g_last_try_ms, g_connected_ms, g_lost_ms;
+static char     g_hint[96] = "";
+
+static const char* wifi_reason(wl_status_t st) {
+  switch (st) {
+    case WL_NO_SSID_AVAIL:   return "SSID not found (2.4 GHz only)";
+    case WL_CONNECT_FAILED:  return "connect failed (password?)";
+    case WL_CONNECTION_LOST: return "connection lost";
+    default:                 return "not connected";
+  }
+}
+
+static bool is_placeholder(const char* s) { return !*s || !strcmp(s, "your-wifi-name"); }
+
+static void load_settings() {
+  Preferences p;
+  p.begin("aqhq", true);
+  if (!p.getString("ssid", g_ssid, sizeof g_ssid)) g_ssid[0] = 0;
+  if (!p.getString("pass", g_pass, sizeof g_pass)) g_pass[0] = 0;
+  if (!p.getString("tz", g_tz, sizeof g_tz)) g_tz[0] = 0;
+  p.end();
+  if (!g_ssid[0] && !is_placeholder(WIFI_SSID)) {   // nothing saved yet: config.h's network
+    strlcpy(g_ssid, WIFI_SSID, sizeof g_ssid);
+    strlcpy(g_pass, WIFI_PASS, sizeof g_pass);
+  }
+  if (!g_tz[0]) strlcpy(g_tz, TIMEZONE, sizeof g_tz);
+}
+
+static void apply_timezone() {
+  setenv("TZ", g_tz, 1);
+  tzset();
+  if (g_sntp) configTzTime(g_tz, NTP_SERVER, "time.google.com");
+}
+
+static void join_home() {
+  if (!g_ssid[0]) return;
+  g_last_try_ms = millis();
+  Serial.printf("[wifi] joining '%s'\n", g_ssid);
+  WiFi.disconnect();
+  WiFi.begin(g_ssid, g_pass);
+}
+
+static void hotspot_on() {
+  WiFi.mode(WIFI_AP_STA);
+  WiFi.softAP(AP_SSID, AP_PASS);
+  g_dns.start(53, "*", WiFi.softAPIP());   // every name -> us, so phones open the setup page
+  portENTER_CRITICAL(&g_mux);
+  g_ap = true;
+  portEXIT_CRITICAL(&g_mux);
+  Serial.printf("[wifi] setup hotspot '%s' on, page at http://%s/setup\n", AP_SSID,
+                WiFi.softAPIP().toString().c_str());
+}
+
+static void hotspot_off() {
+  g_dns.stop();
+  WiFi.softAPdisconnect(true);
+  WiFi.mode(WIFI_STA);
+  portENTER_CRITICAL(&g_mux);
+  g_ap = false;
+  portEXIT_CRITICAL(&g_mux);
+  Serial.println("[wifi] setup hotspot off");
+}
+
+// ---- hooks for the setup page (web_api.cpp) ----
+
+static std::string scan_json() {
+  int n = WiFi.scanNetworks();
+  if (n < 0) n = WiFi.scanNetworks();   // fails now and then while joining; once more
+  struct Net { String ssid; int rssi; bool secure; };
+  std::vector<Net> nets;
+  for (int i = 0; i < n; i++) {
+    String s = WiFi.SSID(i);
+    if (!s.length()) continue;   // hidden
+    auto it = std::find_if(nets.begin(), nets.end(), [&](const Net& x) { return x.ssid == s; });
+    if (it == nets.end()) nets.push_back({s, WiFi.RSSI(i), WiFi.encryptionType(i) != WIFI_AUTH_OPEN});
+    else if (WiFi.RSSI(i) > it->rssi) it->rssi = WiFi.RSSI(i);
+  }
+  WiFi.scanDelete();
+  std::sort(nets.begin(), nets.end(), [](const Net& a, const Net& b) { return a.rssi > b.rssi; });
+  JsonDocument doc;
+  JsonArray a = doc["networks"].to<JsonArray>();
+  for (size_t i = 0; i < nets.size() && i < 15; i++) {
+    JsonObject o = a.add<JsonObject>();
+    o["ssid"] = nets[i].ssid.c_str();
+    o["rssi"] = nets[i].rssi;
+    o["secure"] = nets[i].secure;
+  }
+  std::string out;
+  serializeJson(doc, out);
+  Serial.printf("[wifi] scan: %d networks\n", (int)nets.size());
+  return out;
+}
+
+static bool save_wifi(const char* ssid, const char* pass, const char* tz, char* err, size_t err_len) {
+  Preferences p;
+  if (!p.begin("aqhq", false)) { strlcpy(err, "could not open settings", err_len); return false; }
+  bool ok = p.putString("ssid", ssid) > 0;
+  p.putString("pass", pass);   // 0 bytes written is fine for an open network
+  if (*tz) ok = p.putString("tz", tz) > 0 && ok;
+  p.end();
+  if (!ok) { strlcpy(err, "could not save settings", err_len); return false; }
+  strlcpy(g_ssid, ssid, sizeof g_ssid);
+  strlcpy(g_pass, pass, sizeof g_pass);
+  if (*tz) { strlcpy(g_tz, tz, sizeof g_tz); apply_timezone(); }
+  g_reconnect = true;   // after this response has been sent
+  Serial.printf("[wifi] saved network '%s', timezone %s\n", g_ssid, g_tz);
+  return true;
+}
+
+// ---- web server ----
+
+static void fill_net(NetStatus* n) {
+  memset(n, 0, sizeof *n);
+  n->connected = g_connected;
+  strlcpy(n->ssid, g_ssid, sizeof n->ssid);
+  strlcpy(n->ip, g_ip, sizeof n->ip);
+  n->rssi = g_rssi;
+  n->hotspot = g_ap;
+  strlcpy(n->hotspot_ssid, AP_SSID, sizeof n->hotspot_ssid);
+  strlcpy(n->hotspot_ip, WiFi.softAPIP().toString().c_str(), sizeof n->hotspot_ip);
+  strlcpy(n->hostname, HOSTNAME, sizeof n->hostname);
+  strlcpy(n->timezone, g_tz, sizeof n->timezone);
+}
+
+static void send_chunk(void*, const char* data, size_t n) { g_server.sendContent(data, n); }
+
+static void handle_request() {
+  WebRequest req;
+  HTTPMethod m = g_server.method();
+  req.method = m == HTTP_GET ? "GET" : m == HTTP_POST ? "POST" : m == HTTP_HEAD ? "HEAD"
+             : m == HTTP_PUT ? "PUT" : m == HTTP_DELETE ? "DELETE" : "OTHER";
+  req.path = g_server.uri().c_str();
+  for (int i = 0; i < g_server.args(); i++) {
+    if (g_server.argName(i) == "plain") continue;   // the POST body
+    if (!req.query.empty()) req.query += '&';
+    req.query += g_server.argName(i).c_str();
+    req.query += '=';
+    req.query += g_server.arg(i).c_str();
+  }
+  if (g_server.hasArg("plain")) req.body = g_server.arg("plain").c_str();
+
+  WebEnv env = {};
+  env.store = &local_store();
+  env.now = local_now();
+  env.tank_name = TANK_NAME;
+  fill_net(&env.net);
+  env.scan_json = scan_json;
+  env.save_wifi = save_wifi;
+
+  WebResponse res;
+  local_lock();
+  web_handle(req, env, &res);
+  if (res.stream_csv) {
+    // chunked, straight from the log files, so the whole history never sits in RAM
+    g_server.sendHeader("Content-Disposition", String("attachment; filename=\"") + res.attachment.c_str() + "\"");
+    g_server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+    g_server.send(200, res.type, "");
+    web_stream_csv(local_store(), send_chunk, nullptr);
+    g_server.sendContent("");
+    local_unlock();
+    Serial.println("[web] CSV export sent");
+    return;
+  }
+  local_unlock();
+  if (!res.location.empty()) g_server.sendHeader("Location", res.location.c_str());
+  g_server.sendHeader("Cache-Control", "no-store");
+  g_server.send_P(res.status, res.type, res.body.data(), res.body.size());
+  if (req.method != "GET" || res.status >= 400)
+    Serial.printf("[web] %s %s -> %d\n", req.method.c_str(), req.path.c_str(), res.status);
+}
+
+// ---- public ----
+
+void net_begin() {
+  load_settings();
+  apply_timezone();
+  WiFi.persistent(false);   // credentials live in our own settings, not the Wi-Fi driver's
+  WiFi.setHostname(HOSTNAME);
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  g_start_ms = millis();
+  if (g_ssid[0]) join_home();
+  else { Serial.println("[wifi] no home network set"); hotspot_on(); }
+  g_server.onNotFound(handle_request);   // every path: web_api.cpp does the routing
+  g_server.begin();
+}
+
+static void update_hint() {
+  char h[96];
+  if (g_connected)
+    snprintf(h, sizeof h, "Phone: http://%s.local\nor http://%s", HOSTNAME, g_ip);
+  else if (g_ap)
+    snprintf(h, sizeof h, "Join Wi-Fi '%s' (pass: %s)\nthen open http://%s", AP_SSID, AP_PASS,
+             WiFi.softAPIP().toString().c_str());
+  else if (g_ssid[0])
+    snprintf(h, sizeof h, "Wi-Fi: trying '%s'", g_ssid);
+  else
+    h[0] = 0;
+  portENTER_CRITICAL(&g_mux);
+  memcpy(g_hint, h, sizeof h);
+  portEXIT_CRITICAL(&g_mux);
+}
+
+void net_loop() {
+  uint32_t now = millis();
+  bool c = WiFi.status() == WL_CONNECTED;
+  if (c && !g_connected) {
+    strlcpy(g_ip, WiFi.localIP().toString().c_str(), sizeof g_ip);
+    g_rssi = WiFi.RSSI();
+    g_ever_connected = true;
+    g_connected_ms = now;
+    Serial.printf("[wifi] connected to '%s': IP %s, RSSI %d dBm\n", g_ssid, g_ip, g_rssi);
+    if (!g_mdns && MDNS.begin(HOSTNAME)) {
+      MDNS.addService("http", "tcp", 80);
+      g_mdns = true;
+      Serial.printf("[wifi] phone page: http://%s.local or http://%s\n", HOSTNAME, g_ip);
+    }
+    if (!g_sntp) {
+      // SNTP keeps itself going from here (re-syncs about hourly, survives reconnects).
+      g_sntp = true;
+      configTzTime(g_tz, NTP_SERVER, "time.google.com");
+      Serial.printf("[clock] asking %s for the time\n", NTP_SERVER);
+    }
+  }
+  if (!c && g_connected) {
+    g_lost_ms = now;
+    Serial.println("[wifi] disconnected");
+  }
+  if (c && now - g_connected_ms > 5000) g_rssi = WiFi.RSSI();
+  portENTER_CRITICAL(&g_mux);
+  g_connected = c;
+  portEXIT_CRITICAL(&g_mux);
+
+  if (g_reconnect) {   // new network from the setup page
+    g_reconnect = false;
+    join_home();
+  }
+  // Retry the home network; not while a phone is on the hotspot (joining makes the
+  // radio hop channels, which drops the phone mid-setup).
+  if (!c && g_ssid[0] && now - g_last_try_ms > RETRY_MS && (!g_ap || WiFi.softAPgetStationNum() == 0)) {
+    Serial.printf("[wifi] '%s': %s, retrying\n", g_ssid, wifi_reason(WiFi.status()));
+    join_home();
+  }
+  if (!g_ap && !c &&
+      (!g_ssid[0] || (g_ever_connected ? now - g_lost_ms > LOST_MS : now - g_start_ms > FIRST_TRY_MS)))
+    hotspot_on();
+  if (g_ap && c && now - g_connected_ms > AP_OFF_AFTER_MS) hotspot_off();
+
+  if (g_ap) g_dns.processNextRequest();
+  g_server.handleClient();
+  update_hint();
+}
+
+void net_fill(Snapshot* s) {
+  portENTER_CRITICAL(&g_mux);
+  s->wifi_ok = g_connected;
+  s->ap_active = g_ap;
+  memcpy(s->net_hint, g_hint, sizeof s->net_hint);
+  portEXIT_CRITICAL(&g_mux);
+}
