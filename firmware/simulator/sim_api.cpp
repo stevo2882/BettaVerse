@@ -1,137 +1,155 @@
-// Fake api.cpp for the desktop simulator. Same interface as the firmware's
-// api.h, but data comes from a canned scenario instead of Wi-Fi + HTTP.
+// api.h for the desktop simulator, backed by the firmware's real Store (store.cpp,
+// metrics.cpp) writing to a folder on the Mac instead of the board's LittleFS.
 //
-// AQUARIUM_SCENARIO = ok (default) | warning | alert | empty | noserver | nowifi
+// AQUARIUM_SCENARIO unset: data persists in AQUARIUM_DATA (default build/sim-data), so
+//   readings you save survive restarts, as on the board.
+// AQUARIUM_SCENARIO = ok | warning | alert | empty | offline | storagefail | noclock:
+//   a fresh temporary folder is seeded with that state, so screenshots are repeatable.
 //
-// Posts behave like the device's queue: they are accepted at once and "finish"
-// about 0.8 s later (result_seq bumps). A saved reading or water change updates
-// the snapshot, with status computed from a copy of the thresholds in docs/architecture.md.
-// Without Wi-Fi they fail straight away, as on the device.
+// Saves "finish" ~0.3 s after the tap, like the board's background task.
 #include "api.h"
+#include "metrics.h"
+#include "store.h"
 #include <lvgl.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#include <unistd.h>
+#include <string>
 
-static const char* METRIC_KEYS[M_COUNT] = {
-    "temperature_f", "ph", "ammonia_ppm", "nitrite_ppm", "nitrate_ppm"};
+enum Scenario { S_NONE, S_OK, S_WARNING, S_ALERT, S_EMPTY, S_OFFLINE, S_STORAGEFAIL, S_NOCLOCK };
 
-// ok_min, ok_max, warn_min, warn_max  (copy of docs/architecture.md thresholds)
-static const float RANGES[M_COUNT][4] = {
-    {76, 82, 72, 86},     // temperature_f
-    {6.5f, 7.5f, 6.0f, 8.0f},
-    {0, 0, 0, 0.25f},
-    {0, 0, 0, 0.25f},
-    {0, 20, 0, 40},
-};
-
-enum Scenario { S_OK, S_WARNING, S_ALERT, S_EMPTY, S_NOSERVER, S_NOWIFI };
-
-static Snapshot g_snap;
-static Scenario g_scn = S_OK;
+static Store    g_store;
+static Scenario g_scn = S_NONE;
+static uint32_t g_boot;
+static bool     g_clock = true;
 static uint32_t g_seq = 0;
 static bool     g_ok = true;
 static bool     g_pending = false;
 static uint32_t g_pending_since = 0;
 static bool     g_pending_care = false;
-static int      g_pending_metric = -1;
+static char     g_pending_name[24];
 static float    g_pending_value = 0;
 
-static const char* evaluate(int i, float v) {
-  const float* r = RANGES[i];
-  if (v >= r[0] && v <= r[1]) return "ok";
-  if (v >= r[2] && v <= r[3]) return "warning";
-  return "alert";
-}
-
-static void set_metric(int i, float v, const char* source, uint32_t age_s) {
-  MetricData& m = g_snap.m[i];
-  m.valid = true;
-  m.value = v;
-  snprintf(m.status, sizeof m.status, "%s", evaluate(i, v));
-  snprintf(m.source, sizeof m.source, "%s", source);
-  m.age_s = age_s;
+static Now now() {
+  Now n;
+  n.valid = g_clock;
+  n.epoch = g_clock ? (int64_t)time(nullptr) : 0;
+  n.boot = g_boot;
+  n.up_s = lv_tick_get() / 1000;
+  return n;
 }
 
 static Scenario parse_scenario(const char* s) {
-  if (!s || !*s || !strcmp(s, "ok")) return S_OK;
-  if (!strcmp(s, "warning"))  return S_WARNING;
-  if (!strcmp(s, "alert"))    return S_ALERT;
-  if (!strcmp(s, "empty"))    return S_EMPTY;
-  if (!strcmp(s, "noserver")) return S_NOSERVER;
-  if (!strcmp(s, "nowifi"))   return S_NOWIFI;
+  if (!s || !*s) return S_NONE;
+  if (!strcmp(s, "ok"))          return S_OK;
+  if (!strcmp(s, "warning"))     return S_WARNING;
+  if (!strcmp(s, "alert"))       return S_ALERT;
+  if (!strcmp(s, "empty"))       return S_EMPTY;
+  if (!strcmp(s, "offline"))     return S_OFFLINE;
+  if (!strcmp(s, "storagefail")) return S_STORAGEFAIL;
+  if (!strcmp(s, "noclock"))     return S_NOCLOCK;
   fprintf(stderr, "Unknown AQUARIUM_SCENARIO '%s', using 'ok'\n", s);
   return S_OK;
 }
 
-void api_begin() {
-  g_scn = parse_scenario(getenv("AQUARIUM_SCENARIO"));
-  memset(&g_snap, 0, sizeof g_snap);
-  g_snap.water_change_age_s = -1;
-  g_snap.wifi_ok = (g_scn != S_NOWIFI);
-  g_snap.server_ok = (g_scn != S_NOWIFI && g_scn != S_NOSERVER);
-  g_snap.fetched_ms = lv_tick_get();
+// A record saved age_s ago (with the clock set), from the given source.
+static void seed(int metric, float v, const char* source, uint32_t age_s) {
+  Now n = {true, (int64_t)time(nullptr) - age_s, g_boot, 0};
+  g_store.add_reading(n, metric, v, source, strcmp(source, "sensor") ? "touchscreen" : "probe1", nullptr);
+}
+static void seed_water_change(uint32_t age_s) {
+  Now n = {true, (int64_t)time(nullptr) - age_s, g_boot, 0};
+  g_store.add_care(n, "water_change", 25, nullptr);
+}
 
+static void seed_scenario() {
   switch (g_scn) {
     case S_OK:
-    case S_NOSERVER:   // device keeps the last good values when the server drops
-      set_metric(M_TEMP, 79.2f, "sensor", 45);
-      set_metric(M_PH,   7.0f,  "manual", 2 * 3600);
-      set_metric(M_NH3,  0.0f,  "manual", 2 * 3600);
-      set_metric(M_NO2,  0.0f,  "manual", 2 * 3600);
-      set_metric(M_NO3,  10.0f, "manual", 2 * 3600);
-      g_snap.water_change_age_s = 3 * 86400;
-      g_snap.have_data = true;
+    case S_OFFLINE:
+      seed(M_TEMP, 79.2f, "sensor", 45);
+      seed(M_PH, 7.0f, "manual", 2 * 3600);
+      seed(M_NH3, 0.0f, "manual", 2 * 3600);
+      seed(M_NO2, 0.0f, "manual", 2 * 3600);
+      seed(M_NO3, 10.0f, "manual", 2 * 3600);
+      seed_water_change(3 * 86400);
       break;
     case S_WARNING:
-      set_metric(M_TEMP, 74.5f, "sensor", 30);
-      set_metric(M_PH,   7.8f,  "manual", 5 * 3600);
-      set_metric(M_NH3,  0.25f, "manual", 5 * 3600);
-      set_metric(M_NO2,  0.0f,  "manual", 5 * 3600);
-      set_metric(M_NO3,  30.0f, "import", 26 * 3600);
-      g_snap.water_change_age_s = 9 * 86400;
-      g_snap.have_data = true;
+      seed(M_TEMP, 74.5f, "sensor", 30);
+      seed(M_PH, 7.8f, "manual", 5 * 3600);
+      seed(M_NH3, 0.25f, "manual", 5 * 3600);
+      seed(M_NO2, 0.0f, "manual", 5 * 3600);
+      seed(M_NO3, 30.0f, "import", 26 * 3600);
+      seed_water_change(9 * 86400);
       break;
     case S_ALERT:
-      set_metric(M_TEMP, 88.1f, "sensor", 12);
-      set_metric(M_PH,   5.6f,  "manual", 40 * 60);
-      set_metric(M_NH3,  1.0f,  "manual", 40 * 60);
-      set_metric(M_NO2,  0.5f,  "manual", 40 * 60);
-      set_metric(M_NO3,  80.0f, "manual", 40 * 60);
-      g_snap.water_change_age_s = 21 * 86400;
-      g_snap.have_data = true;
+      seed(M_TEMP, 88.1f, "sensor", 12);
+      seed(M_PH, 5.6f, "manual", 40 * 60);
+      seed(M_NH3, 1.0f, "manual", 40 * 60);
+      seed(M_NO2, 0.5f, "manual", 40 * 60);
+      seed(M_NO3, 80.0f, "manual", 40 * 60);
+      seed_water_change(21 * 86400);
       break;
-    case S_EMPTY:      // server up, nothing logged yet
-      g_snap.have_data = true;
+    case S_NOCLOCK: {
+      // saved during an earlier boot while the clock wasn't set; this boot has no clock either
+      Now earlier = {false, 0, g_boot ^ 0x5a5a5a5a, 600};
+      g_store.add_reading(earlier, M_PH, 7.0f, "manual", "touchscreen", nullptr);
+      g_store.add_reading(earlier, M_NO3, 10.0f, "manual", "touchscreen", nullptr);
+      g_store.add_care(earlier, "water_change", 25, nullptr);
+      g_clock = false;
       break;
-    case S_NOWIFI:     // never connected: no data at all
+    }
+    default:
       break;
   }
 }
 
-// Called from the UI thread each tick (via api_result_seq), so no locking needed.
-static void finish_pending() {
-  if (!g_pending || lv_tick_elaps(g_pending_since) < 800) return;
-  g_pending = false;
-  g_ok = g_snap.wifi_ok && g_snap.server_ok;
-  if (g_ok) {
-    // Re-base ages to "now", as a fresh poll would.
-    uint32_t extra = lv_tick_elaps(g_snap.fetched_ms) / 1000;
-    for (int i = 0; i < M_COUNT; i++)
-      if (g_snap.m[i].valid) g_snap.m[i].age_s += extra;
-    if (g_snap.water_change_age_s >= 0) g_snap.water_change_age_s += extra;
-    g_snap.fetched_ms = lv_tick_get();
+void api_begin() {
+  g_scn = parse_scenario(getenv("AQUARIUM_SCENARIO"));
+  srand((unsigned)time(nullptr));
+  g_boot = (uint32_t)rand();
 
-    if (g_pending_care) g_snap.water_change_age_s = 0;
-    else if (g_pending_metric >= 0) set_metric(g_pending_metric, g_pending_value, "manual", 0);
-    g_snap.have_data = true;
+  std::string dir;
+  if (g_scn == S_STORAGEFAIL) {
+    dir = "/nonexistent-aquarium-hq/data";   // can't be created: like a flash that won't mount
+  } else if (g_scn != S_NONE) {
+    char tmpl[] = "/tmp/aquarium-sim-XXXXXX";
+    const char* d = mkdtemp(tmpl);
+    dir = d ? std::string(d) + "/data" : "";
+  } else {
+    const char* env = getenv("AQUARIUM_DATA");
+    dir = env && *env ? env : "build/sim-data";
   }
+  if (g_store.open(dir.c_str())) {
+    Store::Stats s = g_store.stats();
+    printf("[sim] data in %s: %u records\n", dir.c_str(), (unsigned)s.records);
+  } else {
+    printf("[sim] could not open data folder %s\n", dir.c_str());
+  }
+  seed_scenario();
+  // As on the board: once the clock is set, record it for this boot.
+  if (g_clock) g_store.note_clock(now());
+}
+
+// Called from the UI thread each tick, so no locking needed.
+static void finish_pending() {
+  if (!g_pending || lv_tick_elaps(g_pending_since) < 300) return;
+  g_pending = false;
+  AddStatus st = g_pending_care
+      ? g_store.add_care(now(), g_pending_name, g_pending_value, nullptr)
+      : g_store.add_reading(now(), metric_from_key(g_pending_name), g_pending_value, "manual", "touchscreen", nullptr);
+  g_ok = st == AddStatus::Stored || st == AddStatus::Duplicate;
+  printf("[sim] save %s=%g: %s\n", g_pending_name, g_pending_value, g_ok ? "stored" : "FAILED");
   g_seq++;
 }
 
 bool api_get_snapshot(Snapshot* out) {
   finish_pending();
-  *out = g_snap;
+  g_store.snapshot(now(), out);
+  out->wifi_ok = g_scn != S_OFFLINE && g_scn != S_STORAGEFAIL;
+  out->fetched_ms = lv_tick_get();
   return true;
 }
 
@@ -140,13 +158,8 @@ static bool enqueue(bool care, const char* name, float v) {
   g_pending = true;
   g_pending_since = lv_tick_get();
   g_pending_care = care;
+  snprintf(g_pending_name, sizeof g_pending_name, "%s", name);
   g_pending_value = v;
-  g_pending_metric = -1;
-  if (!care)
-    for (int i = 0; i < M_COUNT; i++)
-      if (!strcmp(METRIC_KEYS[i], name)) g_pending_metric = i;
-  printf("[sim] POST %s %s=%g%s\n", care ? "/care-events" : "/readings", name, v,
-         g_snap.wifi_ok ? "" : " (no Wi-Fi: will fail)");
   return true;
 }
 

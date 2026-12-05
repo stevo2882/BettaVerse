@@ -47,9 +47,7 @@ After uploading, tap **RST** once if the serial monitor stays blank.
 - [ ] Free-draw: lines follow your finger with no gaps or ghost touches.
 
 ## 3. The app
-> **Interim:** until phase 2 (on-device storage) the app still looks for the old server,
-> so the header shows **No server** and saves fail. That is expected. This step checks
-> the screens, touch and Wi-Fi; phase 5 extends it for storage, the clock and the phone page.
+> Phase 4 (phone access) will add checks here; phase 5 brings this up to date.
 
 ```
 firmware/tools/flash.sh aquarium_hq_screen
@@ -58,21 +56,37 @@ firmware/tools/flash.sh aquarium_hq_screen
 ```
 [sys] Aquarium HQ starting (reset: ...)
 [sys] UI built: heap ... LVGL ~35/64 KB ...
-[net] Wi-Fi '<ssid>', ...
-[wifi] connected: IP 192.168.x.x, RSSI -55 dBm, channel 6
-[net] GET /summary -> error ...        (expected for now: no server)
+[store] LittleFS: 8 KB used of ~10000 KB        (first boot formats it; takes a few seconds)
+[store] loaded 0 records from 0 segments (0 KB)
+[wifi] joining '<ssid>' (optional)
+[wifi] connected: IP 192.168.x.x, RSSI -55 dBm
+[clock] asking pool.ntp.org for the time
+[clock] set: 2026-12-04 14:32:10 EST, 9 s after boot; clock record stored
 ```
 | Symptom | Likely cause |
 |---|---|
-| `[wifi] not connected (SSID not found ...)` | 5 GHz-only network, typo, or out of range |
-| `[wifi] not connected (connect failed ...)` | Wrong password |
+| `[store] LittleFS mount FAILED` | Board flashed with another partition layout: check the build used `partitions.csv` |
+| `[store] ... skipped N lines` | A power cut tore the last line (fine), or data from a newer firmware |
+| `[wifi] SSID not found ...` | 5 GHz-only network, typo, or out of range (Wi-Fi is optional) |
+| `[wifi] connect failed ...` | Wrong password |
+| No `[clock] set` a minute after Wi-Fi connects | NTP blocked by the router/network (UDP port 123), or no internet |
+| Time on screen off by whole hours | `TIMEZONE` in `config.h` (POSIX format, e.g. `EST5EDT,M3.2.0,M11.1.0`) |
 
-**Screens**: compare against the simulator (`firmware/simulator`, scenario `noserver`)
-- [ ] Home layout matches the simulator; header says **No server** once Wi-Fi connects.
+**Screens**: compare against the simulator (`firmware/simulator`)
+- [ ] Home starts empty ("No data"); header says **Wi-Fi** (or **Offline** without it).
+- [ ] Once `[clock] set` appears, the header shows the right local time (12-hour).
 - [ ] Nav: Log opens, back arrow returns. (Trends/Settings do nothing yet; expected.)
 - [ ] Log: pick NO3, +/- step and hold-to-repeat, hint colour changes at 20/40 ppm.
-- [ ] Save reading: `Saving...` then `Couldn't save - check server` (expected for now).
-- [ ] Turn off Wi-Fi (or the router) briefly: **No Wi-Fi**, then it reconnects by itself.
+- [ ] Save reading: `Saving...` then `Saved`; serial shows `[store] reading nitrate_ppm=20: stored`.
+      The Home tile shows it with `Manual - 0 s ago`, counting up.
+- [ ] Water change 25%: `Saved`; Home shows `Last water change: 0 s ago`.
+- [ ] Turn Wi-Fi off (or unplug the router): header **Offline**, saving still works.
+- [ ] **Restart** (RST or unplug): the boot log says `loaded N records`, and Home shows the
+      same values with real ages (if the clock was set before the restart).
+- [ ] **Clock correction**: turn the router off, unplug and replug the board (a crash
+      restart can keep the time; a power cut doesn't), so there's no `[clock] set`. Save a
+      reading: it ages from uptime. Turn the router on and wait for `[clock] set ...
+      clock record stored`, then restart: the reading keeps a real age, not `before restart`.
 
 **Soak**: leave it running an hour or more.
 - [ ] `[sys] status:` lines every 60 s: heap and LVGL numbers stay flat (a steady

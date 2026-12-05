@@ -1,0 +1,401 @@
+// Unit tests for metrics.cpp (thresholds) and store.cpp (the on-device log).
+// Each test uses a fresh temp directory, standing in for the board's /littlefs.
+#include "metrics.h"
+#include "store.h"
+#include <dirent.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <string>
+#include <unistd.h>
+
+static int g_fail = 0, g_checks = 0;
+#define CHECK(cond) do { g_checks++; if (!(cond)) { g_fail++; \
+  printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); } } while (0)
+#define CHECK_NEAR(a, b) CHECK(fabs((double)(a) - (double)(b)) < 1e-4)
+
+static std::string temp_dir() {
+  char tmpl[] = "/tmp/aqhq-store-XXXXXX";
+  char* d = mkdtemp(tmpl);
+  return d ? d : "";
+}
+
+static void rm_rf(const std::string& dir) {
+  std::string cmd = "rm -rf '" + dir + "'";
+  if (system(cmd.c_str()) != 0) printf("warning: could not remove %s\n", dir.c_str());
+}
+
+static std::string read_file(const std::string& path) {
+  FILE* f = fopen(path.c_str(), "rb");
+  if (!f) return "";
+  std::string s;
+  char buf[512];
+  size_t n;
+  while ((n = fread(buf, 1, sizeof buf, f)) > 0) s.append(buf, n);
+  fclose(f);
+  return s;
+}
+
+static void write_file(const std::string& path, const std::string& data, const char* mode = "wb") {
+  FILE* f = fopen(path.c_str(), mode);
+  fwrite(data.data(), 1, data.size(), f);
+  fclose(f);
+}
+
+static int count_segments(const std::string& dir) {
+  DIR* d = opendir((dir + "/log").c_str());
+  int n = 0;
+  while (dirent* e = readdir(d)) if (strstr(e->d_name, ".log")) n++;
+  closedir(d);
+  return n;
+}
+
+static Now clock_now(int64_t epoch, uint32_t boot = 1, uint32_t up = 100) { return {true, epoch, boot, up}; }
+static Now no_clock(uint32_t boot, uint32_t up) { return {false, 0, boot, up}; }
+static const float NO_AMOUNT = NAN;
+
+// ---------------- metrics ----------------
+static void test_metrics() {
+  CHECK(metric_from_key("ph") == M_PH);
+  CHECK(metric_from_key("tds_ppm") == -1);
+  CHECK(metric_from_key(nullptr) == -1);
+  CHECK(!strcmp(metric_spec(M_TEMP).unit, "°F"));
+  // boundaries are inclusive, like the old backend
+  CHECK(metric_level(M_TEMP, 76) == L_OK && metric_level(M_TEMP, 82) == L_OK);
+  CHECK(metric_level(M_TEMP, 75.9f) == L_WARNING && metric_level(M_TEMP, 72) == L_WARNING);
+  CHECK(metric_level(M_TEMP, 71.9f) == L_ALERT && metric_level(M_TEMP, 86.1f) == L_ALERT);
+  CHECK(metric_level(M_NH3, 0) == L_OK);
+  CHECK(metric_level(M_NH3, 0.25f) == L_WARNING);   // any detectable ammonia is not ok
+  CHECK(metric_level(M_NH3, 0.5f) == L_ALERT);
+  CHECK(metric_level(M_NO3, 20) == L_OK && metric_level(M_NO3, 40) == L_WARNING &&
+        metric_level(M_NO3, 41) == L_ALERT);
+  CHECK(metric_plausible(M_PH, 14) && !metric_plausible(M_PH, 14.1f) && !metric_plausible(M_PH, -1));
+  CHECK(!metric_plausible(M_TEMP, NAN));
+  CHECK(!strcmp(level_name(L_WARNING), "warning"));
+}
+
+// ---------------- store ----------------
+static void test_empty_store() {
+  std::string d = temp_dir();
+  Store s;
+  CHECK(s.open(d.c_str()));
+  Snapshot snap = {};
+  s.snapshot(clock_now(1000), &snap);
+  CHECK(!snap.have_data && snap.storage_ok);
+  for (int i = 0; i < M_COUNT; i++) CHECK(!snap.m[i].valid);
+  CHECK(snap.water_change_age_s == -1);
+  CHECK(count_segments(d) == 0);   // nothing written until the first record
+  rm_rf(d);
+}
+
+static void test_add_and_snapshot() {
+  std::string d = temp_dir();
+  Store s;
+  s.open(d.c_str());
+  CHECK(s.add_reading(clock_now(1000), M_TEMP, 79.2f, "manual", "screen", "r1") == AddStatus::Stored);
+  CHECK(s.add_reading(clock_now(1100), M_NO3, 30, "manual", "screen", nullptr) == AddStatus::Stored);
+  CHECK(s.add_care(clock_now(1200), "water_change", 25, "c1") == AddStatus::Stored);
+  CHECK(s.add_care(clock_now(1300), "feeding", NO_AMOUNT, nullptr) == AddStatus::Stored);
+  Snapshot snap = {};
+  s.snapshot(clock_now(1500), &snap);
+  CHECK(snap.have_data && snap.storage_ok);
+  CHECK(snap.m[M_TEMP].valid);
+  CHECK_NEAR(snap.m[M_TEMP].value, 79.2);
+  CHECK(!strcmp(snap.m[M_TEMP].status, "ok"));
+  CHECK(!strcmp(snap.m[M_TEMP].source, "manual"));
+  CHECK(snap.m[M_TEMP].age_known && snap.m[M_TEMP].age_s == 500);
+  CHECK(!strcmp(snap.m[M_NO3].status, "warning"));
+  CHECK(!snap.m[M_PH].valid);
+  CHECK(snap.water_change_age_known && snap.water_change_age_s == 300);   // feeding doesn't count
+  // the newest reading for a metric wins
+  s.add_reading(clock_now(1600), M_TEMP, 88, "sensor", "probe1", nullptr);
+  s.snapshot(clock_now(1600), &snap);
+  CHECK_NEAR(snap.m[M_TEMP].value, 88);
+  CHECK(!strcmp(snap.m[M_TEMP].status, "alert"));
+  CHECK(s.stats().records == 5 && s.stats().segments == 1);
+  rm_rf(d);
+}
+
+static void test_survives_restart() {
+  std::string d = temp_dir();
+  {
+    Store s;
+    s.open(d.c_str());
+    s.add_reading(clock_now(1000), M_PH, 7.1f, "manual", "screen", "r1");
+    s.add_care(clock_now(1000), "water_change", 50, nullptr);
+  }
+  Store s2;
+  CHECK(s2.open(d.c_str()));
+  Snapshot snap = {};
+  s2.snapshot(clock_now(4600, 2, 5), &snap);   // later boot, clock set
+  CHECK(snap.m[M_PH].valid);
+  CHECK_NEAR(snap.m[M_PH].value, 7.1);
+  CHECK(snap.m[M_PH].age_known && snap.m[M_PH].age_s == 3600);
+  CHECK(snap.water_change_age_s == 3600);
+  CHECK(s2.stats().records == 2);
+  // client_refs remembered from the log, so a retry after a reboot is still a no-op
+  CHECK(s2.add_reading(clock_now(4700, 2, 6), M_PH, 7.1f, "manual", "screen", "r1") == AddStatus::Duplicate);
+  rm_rf(d);
+}
+
+static void test_ages_without_clock() {
+  std::string d = temp_dir();
+  Store s;
+  s.open(d.c_str());
+  s.add_reading(no_clock(7, 100), M_NH3, 0, "manual", "screen", nullptr);
+  Snapshot snap = {};
+  s.snapshot(no_clock(7, 160), &snap);                 // same boot: uptime gives the age
+  CHECK(snap.m[M_NH3].age_known && snap.m[M_NH3].age_s == 60);
+  s.snapshot(no_clock(8, 10), &snap);                  // after a restart, no clock: unknown
+  CHECK(snap.m[M_NH3].valid && !snap.m[M_NH3].age_known);
+  s.snapshot(clock_now(999999, 8, 10), &snap);         // clock now set, but the record has none
+  CHECK(!snap.m[M_NH3].age_known);
+  CHECK(read_file(d + "/log/00000001.log").find("R,0,7,100,ammonia_ppm,0,manual,screen,\n") != std::string::npos);
+  rm_rf(d);
+}
+
+static void test_file_format() {
+  std::string d = temp_dir();
+  Store s;
+  s.open(d.c_str());
+  s.add_reading(clock_now(1733300000), M_PH, 6.9f, "manual", "screen", "a1b2-3");
+  s.add_care(clock_now(1733300100, 1, 200), "water_change", 25, "a1b2-4");
+  std::string f = read_file(d + "/log/00000001.log");
+  CHECK(f == "#aquarium-hq log v1\n"
+             "R,1733300000,1,100,ph,6.9,manual,screen,a1b2-3\n"
+             "C,1733300100,1,200,water_change,25,a1b2-4\n");
+  rm_rf(d);
+}
+
+static void test_client_ref() {
+  std::string d = temp_dir();
+  Store s;
+  s.open(d.c_str());
+  CHECK(s.add_reading(clock_now(1), M_PH, 7, "manual", "phone", "x1") == AddStatus::Stored);
+  CHECK(s.add_reading(clock_now(2), M_PH, 7, "manual", "phone", "x1") == AddStatus::Duplicate);
+  CHECK(s.add_reading(clock_now(3), M_PH, 7, "manual", "screen", "x1") == AddStatus::Stored);  // other device
+  CHECK(s.add_reading(clock_now(4), M_PH, 7, "manual", "phone", "x2") == AddStatus::Stored);
+  CHECK(s.add_reading(clock_now(5), M_PH, 7, "manual", "phone", "") == AddStatus::Stored);
+  CHECK(s.add_reading(clock_now(6), M_PH, 7, "manual", "phone", "") == AddStatus::Stored);    // no ref: no dedupe
+  CHECK(s.add_care(clock_now(7), "water_change", 25, "x1") == AddStatus::Stored);  // care refs separate
+  CHECK(s.add_care(clock_now(8), "water_change", 25, "x1") == AddStatus::Duplicate);
+  CHECK(s.stats().records == 6);
+  rm_rf(d);
+}
+
+static void test_validation() {
+  std::string d = temp_dir();
+  Store s;
+  s.open(d.c_str());
+  CHECK(s.add_reading(clock_now(1), M_PH, 15, "manual", "screen", nullptr) == AddStatus::Invalid);
+  CHECK(s.add_reading(clock_now(1), M_PH, NAN, "manual", "screen", nullptr) == AddStatus::Invalid);
+  CHECK(s.add_reading(clock_now(1), -1, 7, "manual", "screen", nullptr) == AddStatus::Invalid);
+  CHECK(s.add_reading(clock_now(1), M_COUNT, 7, "manual", "screen", nullptr) == AddStatus::Invalid);
+  CHECK(s.add_reading(clock_now(1), M_PH, 7, "guess", "screen", nullptr) == AddStatus::Invalid);
+  CHECK(s.add_reading(clock_now(1), M_PH, 7, "manual", "", nullptr) == AddStatus::Invalid);
+  CHECK(s.add_reading(clock_now(1), M_PH, 7, "manual", "has,comma", nullptr) == AddStatus::Invalid);
+  CHECK(s.add_reading(clock_now(1), M_PH, 7, "manual", "screen", "new\nline") == AddStatus::Invalid);
+  CHECK(s.add_reading(clock_now(1), M_PH, 7, "manual", std::string(41, 'a').c_str(), nullptr) == AddStatus::Invalid);
+  CHECK(s.add_care(clock_now(1), "party", NO_AMOUNT, nullptr) == AddStatus::Invalid);
+  CHECK(s.add_care(clock_now(1), "water_change", 150, nullptr) == AddStatus::Invalid);
+  CHECK(s.add_care(clock_now(1), "water_change", -1, nullptr) == AddStatus::Invalid);
+  CHECK(s.stats().records == 0 && count_segments(d) == 0);
+  Store closed;
+  CHECK(closed.add_reading(clock_now(1), M_PH, 7, "manual", "screen", nullptr) == AddStatus::IoError);
+  rm_rf(d);
+}
+
+static void test_torn_last_line() {
+  std::string d = temp_dir();
+  {
+    Store s;
+    s.open(d.c_str());
+    s.add_reading(clock_now(1000), M_PH, 7.0f, "manual", "screen", nullptr);
+  }
+  // power cut halfway through the next record
+  write_file(d + "/log/00000001.log", "R,1100,1,200,ph,6.", "ab");
+  Store s2;
+  CHECK(s2.open(d.c_str()));
+  CHECK(s2.stats().records == 1 && s2.stats().skipped_lines == 1);
+  Snapshot snap = {};
+  s2.snapshot(clock_now(1200), &snap);
+  CHECK_NEAR(snap.m[M_PH].value, 7.0);           // the torn reading is ignored
+  CHECK(s2.add_reading(clock_now(1300), M_PH, 7.2f, "manual", "screen", nullptr) == AddStatus::Stored);
+  Store s3;
+  s3.open(d.c_str());                              // the new record starts on its own line
+  s3.snapshot(clock_now(1400), &snap);
+  CHECK_NEAR(snap.m[M_PH].value, 7.2);
+  CHECK(s3.stats().records == 2 && s3.stats().skipped_lines == 1);
+  rm_rf(d);
+}
+
+static void test_unknown_lines_and_versions() {
+  std::string d = temp_dir();
+  std::string log = d + "/log";
+  Store tmp;
+  tmp.open(d.c_str());   // creates the folders
+  write_file(log + "/00000001.log",
+             "#aquarium-hq log v1\n"
+             "R,1000,1,1,ph,7,manual,screen,\n"
+             "X,something,from,a,newer,version\n"
+             "R,1001,1,2,tds_ppm,250,sensor,probe,\n"     // metric this firmware doesn't know
+             "R,1002,1,3,ph\n"                              // too few fields
+             "\n");
+  write_file(log + "/00000002.log", "#aquarium-hq log v2\nZ,new,stuff\n");
+  Store s;
+  CHECK(s.open(d.c_str()));
+  CHECK(s.stats().records == 1);
+  CHECK(s.stats().skipped_lines == 4);
+  CHECK(s.stats().segments == 1 && s.stats().skipped_segments == 1);
+  // never appends to a segment in a format it doesn't understand
+  CHECK(s.add_reading(clock_now(2000), M_PH, 7.4f, "manual", "screen", nullptr) == AddStatus::Stored);
+  CHECK(read_file(log + "/00000002.log") == "#aquarium-hq log v2\nZ,new,stuff\n");
+  CHECK(read_file(log + "/00000003.log").find("#aquarium-hq log v1\nR,2000,") == 0);
+  rm_rf(d);
+}
+
+static void test_segment_rollover() {
+  std::string d = temp_dir();
+  Store s;
+  s.open(d.c_str());
+  // ~45 bytes a line: 6000 records is about 270 KB, past one 256 KB segment
+  for (int i = 0; i < 6000; i++)
+    CHECK(s.add_reading(clock_now(1000 + i), M_TEMP, 78 + (i % 10) * 0.1f, "sensor", "probe1", nullptr) == AddStatus::Stored);
+  CHECK(count_segments(d) == 2);
+  FILE* f = fopen((d + "/log/00000001.log").c_str(), "rb");
+  fseek(f, 0, SEEK_END);
+  long size1 = ftell(f);
+  fclose(f);
+  CHECK(size1 <= (long)Store::SEGMENT_BYTES);
+  CHECK(read_file(d + "/log/00000002.log").find("#aquarium-hq log v1\n") == 0);
+  Store s2;
+  s2.open(d.c_str());
+  CHECK(s2.stats().records == 6000 && s2.stats().segments == 2 && s2.stats().skipped_lines == 0);
+  Snapshot snap = {};
+  s2.snapshot(clock_now(7000), &snap);
+  CHECK_NEAR(snap.m[M_TEMP].value, 78.9);   // record 5999
+  rm_rf(d);
+}
+
+static void test_write_failure() {
+  std::string d = temp_dir();
+  Store s;
+  s.open(d.c_str());
+  CHECK(s.add_reading(clock_now(1), M_PH, 7, "manual", "screen", nullptr) == AddStatus::Stored);
+  // make the log folder unwritable to simulate a failing flash
+  std::string chmod = "chmod 500 '" + d + "/log' '" + d + "/log/00000001.log'";
+  CHECK(system(chmod.c_str()) == 0);
+  if (geteuid() == 0) { printf("skip write-failure checks (running as root)\n"); }
+  else {
+    CHECK(s.add_reading(clock_now(2), M_PH, 7.2f, "manual", "screen", "w1") == AddStatus::IoError);
+    Snapshot snap = {};
+    s.snapshot(clock_now(3), &snap);
+    CHECK(!snap.storage_ok);
+    CHECK_NEAR(snap.m[M_PH].value, 7.0);   // failed write didn't change the screen
+    CHECK(system(("chmod 700 '" + d + "/log' '" + d + "/log/00000001.log'").c_str()) == 0);
+    // retry with the same ref works once storage is back (the failed one wasn't remembered)
+    CHECK(s.add_reading(clock_now(4), M_PH, 7.2f, "manual", "screen", "w1") == AddStatus::Stored);
+    s.snapshot(clock_now(5), &snap);
+    CHECK(snap.storage_ok);
+  }
+  system(("chmod -R 700 '" + d + "'").c_str());
+  rm_rf(d);
+}
+
+static void test_open_failure() {
+  Store s;
+  CHECK(!s.open("/nonexistent-dir-for-aqhq/sub"));
+  CHECK(!s.is_open());
+  Snapshot snap = {};
+  s.snapshot(clock_now(1), &snap);
+  CHECK(!snap.storage_ok && !snap.have_data);
+}
+
+static void test_clock_correction() {
+  std::string d = temp_dir();
+  std::string seg = d + "/log/00000001.log";
+  {
+    Store s;
+    s.open(d.c_str());
+    // boot 7 starts without a clock
+    s.add_reading(no_clock(7, 100), M_NH3, 0, "manual", "screen", nullptr);
+    s.add_care(no_clock(7, 120), "water_change", 25, nullptr);
+    CHECK(s.note_clock(no_clock(7, 150)) == AddStatus::Invalid);
+    Snapshot snap = {};
+    s.snapshot(no_clock(7, 160), &snap);
+    CHECK(!snap.clock_ok && snap.now_epoch == 0);
+    CHECK(snap.m[M_NH3].age_known && snap.m[M_NH3].age_s == 60);
+
+    // NTP sets the clock 200 s into the boot: the boot began at 1733300000 - 200
+    CHECK(s.note_clock(clock_now(1733300000, 7, 200)) == AddStatus::Stored);
+    CHECK(s.note_clock(clock_now(1733300500, 7, 700)) == AddStatus::Duplicate);
+    CHECK(s.stats().records == 2);
+    std::string f = read_file(seg);
+    CHECK(f.find("T,1733300000,7,200\n") != std::string::npos);
+    CHECK(f.find("T,1733300500") == std::string::npos);
+    // the log itself is never rewritten: the old lines keep epoch 0
+    CHECK(f.find("R,0,7,100,ammonia_ppm,0,manual,screen,\n") != std::string::npos);
+
+    s.snapshot(clock_now(1733300060, 7, 260), &snap);
+    CHECK(snap.clock_ok && snap.now_epoch == 1733300060);
+    CHECK(snap.m[M_NH3].age_known && snap.m[M_NH3].age_s == 160);
+    CHECK(snap.water_change_age_known && snap.water_change_age_s == 140);
+
+    // boot 9: saved without a clock, and the clock never got set in that boot
+    s.add_reading(no_clock(9, 50), M_PH, 7.2f, "manual", "screen", nullptr);
+  }
+  // after a restart the boot 7 records are still dated; boot 9's stay unknown
+  Store s;
+  CHECK(s.open(d.c_str()));
+  CHECK(s.stats().records == 3 && s.stats().skipped_lines == 0);
+  Snapshot snap = {};
+  s.snapshot(clock_now(1733400000, 10, 10), &snap);
+  CHECK(snap.m[M_NH3].age_known && snap.m[M_NH3].age_s == 1733400000 - (1733299800 + 100));
+  CHECK(snap.water_change_age_known && snap.water_change_age_s == 1733400000 - (1733299800 + 120));
+  CHECK(snap.m[M_PH].valid && !snap.m[M_PH].age_known);
+  rm_rf(d);
+
+  // a clock line before the records it dates also works; malformed ones are skipped
+  d = temp_dir();
+  Store tmp;
+  tmp.open(d.c_str());
+  write_file(d + "/log/00000001.log",
+             "#aquarium-hq log v1\n"
+             "T,5000,3,100\n"
+             "R,0,3,150,ph,7,manual,screen,\n"
+             "T,0,4,5\n"                       // no real time
+             "T,6000,4\n"                      // too few fields
+             "R,0,4,20,nitrate_ppm,10,manual,screen,\n");
+  Store s2;
+  CHECK(s2.open(d.c_str()));
+  CHECK(s2.stats().records == 2 && s2.stats().skipped_lines == 2);
+  s2.snapshot(clock_now(5060, 11, 1), &snap);
+  CHECK(snap.m[M_PH].age_known && snap.m[M_PH].age_s == 10);
+  CHECK(snap.m[M_NO3].valid && !snap.m[M_NO3].age_known);
+  // records saved later in a boot that has a clock record are dated in memory too
+  CHECK(s2.note_clock(clock_now(9000, 11, 100)) == AddStatus::Stored);
+  s2.add_reading(no_clock(11, 50), M_NO2, 0, "manual", "screen", nullptr);
+  s2.snapshot(clock_now(9100, 12, 1), &snap);
+  CHECK(snap.m[M_NO2].age_known && snap.m[M_NO2].age_s == 150);
+  rm_rf(d);
+}
+
+int main() {
+  test_metrics();
+  test_empty_store();
+  test_add_and_snapshot();
+  test_survives_restart();
+  test_ages_without_clock();
+  test_clock_correction();
+  test_file_format();
+  test_client_ref();
+  test_validation();
+  test_torn_last_line();
+  test_unknown_lines_and_versions();
+  test_segment_rollover();
+  test_write_failure();
+  test_open_failure();
+  printf("%d checks, %d failed\n", g_checks, g_fail);
+  return g_fail ? 1 : 0;
+}

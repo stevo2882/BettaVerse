@@ -4,10 +4,8 @@
 #include "api.h"
 #include <stddef.h>
 
-extern const char* const METRIC_KEYS[M_COUNT];
-
 // Parses a GET /tanks/{id}/summary body into out: metrics, water-change age,
-// have_data and server_ok. Leaves wifi_ok and fetched_ms for the caller.
+// have_data and storage_ok. Leaves wifi_ok and fetched_ms for the caller.
 // On failure returns false, writes a short reason to err, and leaves out zeroed.
 bool api_parse_summary(const char* json, size_t len, Snapshot* out, char* err, size_t err_len);
 

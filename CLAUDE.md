@@ -12,40 +12,47 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
 ## Commands
 - UI simulator (runs the firmware's real `ui.cpp` in an SDL window):
   `cd firmware/simulator && cmake -B build && cmake --build build -j && ./build/aquarium_sim`
-  Try states with `AQUARIUM_SCENARIO=ok|warning|alert|empty|noserver|nowifi`.
+  Try states with `AQUARIUM_SCENARIO=ok|warning|alert|empty|offline|storagefail|noclock`.
+  Without a scenario it keeps data in `build/sim-data` (override with `AQUARIUM_DATA`).
 - Firmware host tests (portable code, no board needed):
   `cd firmware/tests && cmake -B build && cmake --build build -j && ctest --test-dir build --output-on-failure`
 - ESP32 compile (pinned toolchain in `firmware/.arduino`, same as CI): `firmware/tools/build.sh [sketch]`
 - Flash + serial monitor (needs the board): `firmware/tools/flash.sh <sketch> [port]`
 - Rebuild the simulator after editing `ui.cpp`, run the host tests after editing portable code
-  (`api_json.cpp`, and the data core from phase 2), and run `build.sh` before committing firmware.
+  (`metrics.cpp`, `store.cpp`, `api_json.cpp`), and run `build.sh` before committing firmware.
 
 ## Layout
 - `firmware/aquarium_hq_screen/` : `.ino` (display, touch, LVGL setup), `ui.cpp` (screens),
-  `api.cpp/.h` (data access for the UI; transitional HTTP client until phase 2),
-  `api_json.cpp/.h` (JSON parse/build, no network, host-testable), `config.example.h`
+  `api.h` (what the UI sees), `api_local.cpp` (board data task: LittleFS, save queue, Wi-Fi),
+  `metrics.cpp/.h` (thresholds, single source), `store.cpp/.h` (on-device log, portable),
+  `api_json.cpp/.h` (JSON parse/build for the phone API), `partitions.csv`, `config.example.h`
 - `firmware/bringup_test/` : standalone panel/touch/Wi-Fi hardware check (no LVGL)
 - `firmware/tests/` : desktop tests for portable code, against `docs/contract/`
 - `firmware/tools/` : `env.sh` (pinned versions, FQBN), `build.sh`, `flash.sh`
 - `firmware/lv_conf.board.h` : the board's LVGL config; `firmware/BRINGUP.md` : day-one checklist
-- `firmware/simulator/` : desktop harness, own `lv_conf.h`, fake data in `sim_api.cpp`
+- `firmware/simulator/` : desktop harness, own `lv_conf.h`; `sim_api.cpp` runs the real store on a Mac folder
 - `docs/architecture.md` : design, thresholds table, roadmap; `docs/api.md` : the device's
   planned JSON API; `docs/contract/` : example JSON the host tests check
 
 ## Data rules
-- Thresholds (units, plausible limits, ok/warning/alert ranges) are in the table in
-  `docs/architecture.md` until phase 2 moves them into one firmware header. Until then
-  `LOGM` in `ui.cpp` and `RANGES` in `simulator/sim_api.cpp` are copies; keep all three in sync.
+- Thresholds (units, plausible limits, ok/warning/alert ranges) live only in `metrics.cpp`.
+  Everything else (status, validation, the Log screen hint) reads them; don't copy them.
 - The device assigns units and computes status itself; never trust them from a client
   (phone page or script). Reject values outside the plausible range.
 - Saves must be safe to retry: POSTs from phones carry `client_ref`; a repeat stores nothing.
 - Changing a JSON format means updating `docs/contract/`, `api_json.cpp`, `firmware/tests/` and
   `docs/api.md` in the same commit.
-- Adding a metric touches: the thresholds (see above), `api.h` (`MetricId`), `api_json.cpp`
-  (`METRIC_KEYS`), `ui.cpp` (`TILE_NAMES`, `LOGM`, value formatting in `apply_metric`),
-  `simulator/sim_api.cpp` (`METRIC_KEYS`, `RANGES`), `docs/contract/summary_ok.json` and its test.
-- Storage goes through an interface (LittleFS now, microSD later); keep file formats
-  versioned so existing data on a board survives firmware updates.
+- Adding a metric touches: `api.h` (`MetricId`), `metrics.cpp` (`SPECS`), `ui.cpp`
+  (`TILE_NAMES`, `LOGM` stepper settings, value formatting in `apply_metric`), the simulator's
+  seed data in `sim_api.cpp`, `docs/contract/summary_ok.json`, and the host tests.
+- Storage: `store.cpp` writes plain-C files under a base folder (`/littlefs` on the board;
+  microSD later would be `/sdcard`). The log format is versioned (`docs/architecture.md`):
+  never change v1 lines in place; add new record types or a v2, so data on boards survives
+  firmware updates. Changing `partitions.csv` offsets or sizes erases boards' data.
+- Records store epoch 0 until the clock is set, plus boot id and uptime; keep that working.
+  A `T` clock record (once per boot, when NTP first sets the clock) dates that boot's
+  clockless records when read; never rewrite old lines to fix their times.
+- Times are stored in UTC; `TIMEZONE` (POSIX TZ, `config.h`) only changes how they're shown.
 - Clients get ages in seconds (`age_seconds`), so the phone page needs no date maths.
 - No authentication yet. Keep Aquarium HQ on the home network; never expose it to the internet.
 

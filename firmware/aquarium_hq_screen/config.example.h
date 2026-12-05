@@ -1,8 +1,13 @@
 #pragma once
 // Copy this file to config.h (which is gitignored) and fill in your values.
-#define WIFI_SSID        "your-wifi-name"
-#define WIFI_PASS        "your-wifi-password"
-#define API_BASE         "http://192.168.1.50:8000"   // transitional: old server, removed in phase 2
-#define TANK_ID          1
-#define SOURCE_ID        "guition-jc3248w535-01"
-#define POLL_INTERVAL_MS 15000
+#define WIFI_SSID   "your-wifi-name"       // 2.4 GHz network (the ESP32-S3 can't see 5 GHz)
+#define WIFI_PASS   "your-wifi-password"
+#define SOURCE_ID   "touchscreen"          // source_id stored with readings entered on the screen
+
+// Clock (set over Wi-Fi by NTP). TIMEZONE is a POSIX TZ string; it only changes how
+// times are shown (stored times are UTC). Examples:
+//   "EST5EDT,M3.2.0,M11.1.0"  US Eastern      "CST6CDT,M3.2.0,M11.1.0"  US Central
+//   "MST7MDT,M3.2.0,M11.1.0"  US Mountain     "PST8PDT,M3.2.0,M11.1.0"  US Pacific
+//   "GMT0BST,M3.5.0/1,M10.5.0" UK             "UTC0"                    UTC
+#define TIMEZONE    "EST5EDT,M3.2.0,M11.1.0"
+#define NTP_SERVER  "pool.ntp.org"
