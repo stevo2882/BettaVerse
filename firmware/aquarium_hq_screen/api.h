@@ -19,7 +19,9 @@ struct Snapshot {
   int32_t    water_change_age_s;     // -1 = none logged
   bool       water_change_age_known;
   bool       have_data;              // anything stored at all
-  bool       wifi_ok;
+  bool       wifi_ok;                // on the home network
+  bool       ap_active;              // setup hotspot is on
+  char       net_hint[96];           // how to reach it from a phone (one or two lines)
   bool       storage_ok;             // false: flash couldn't be mounted or the last write failed
   bool       clock_ok;               // the clock has been set (NTP)
   int64_t    now_epoch;              // device time when taken (UTC), 0 if not set

@@ -1,16 +1,19 @@
-# JSON format examples
+# JSON (and CSV) format examples
 
-Example JSON for Aquarium HQ's summary and its two kinds of save. They pin down the
-formats the device's own API will use (phone page, scripts; see `docs/api.md`).
-`firmware/tests` checks `api_json.cpp` against them, so a change to the code that would
-break the format fails a test.
+Examples of what Aquarium HQ's phone API sends and accepts (see `docs/api.md`).
+`firmware/tests` checks `api_json.cpp` against them, so a code change that would break a
+format fails a test.
 
-| File | Firmware test (`firmware/tests/test_api_json.cpp`) |
-|---|---|
-| `summary_ok.json` | parses into the expected `Snapshot` (extra metrics such as `tds_ppm` ignored) |
-| `summary_empty.json` | parses to "no data" tiles |
-| `reading_post.json` | `api_build_reading()` produces the same JSON |
-| `care_post.json` | `api_build_care()` produces the same JSON |
+| File | What it is | Firmware test (`firmware/tests/test_api_json.cpp`) |
+|---|---|---|
+| `summary_ok.json` | `GET /api/summary` with data | `api_summary_json()` builds the same JSON |
+| `summary_empty.json` | `GET /api/summary`, nothing logged | same |
+| `readings_recent.json` | `GET /api/readings` | `api_readings_json()` builds the same JSON |
+| `care_recent.json` | `GET /api/care-events` | `api_care_json()` builds the same JSON |
+| `reading_post.json` | `POST /api/readings` body | `api_parse_reading()` reads it |
+| `care_post.json` | `POST /api/care-events` body | `api_parse_care()` reads it |
+| `saved.json` / `error.json` | replies to a POST | `api_saved_json()` / `api_error_json()` |
+| `export.csv` | `GET /api/export.csv` | header and rows from `api_csv_row()` match exactly |
 
 Changing a format: edit the example, then update `api_json.cpp`, the tests and
 `docs/api.md` in the same commit (see CLAUDE.md).

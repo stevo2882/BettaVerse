@@ -1,6 +1,7 @@
-// Unit tests for api_json.cpp against the shared fixtures in docs/contract/.
+// Unit tests for api_json.cpp against the examples in docs/contract/.
 // Tiny self-contained harness: each CHECK prints on failure; exit code = failures.
 #include "api_json.h"
+#include "metrics.h"
 #include <ArduinoJson.h>
 #include <math.h>
 #include <stdio.h>
@@ -24,123 +25,198 @@ static std::string read_fixture(const char* name) {
   return s;
 }
 
-static bool parse(const std::string& json, Snapshot* s, char* err = nullptr) {
-  char e[64] = "";
-  bool ok = api_parse_summary(json.data(), json.size(), s, e, sizeof e);
-  if (err) strcpy(err, e);
-  return ok;
-}
-
 // Same JSON value, regardless of key order or formatting.
-static bool same_json(const char* a, const std::string& b) {
+static bool same_json(const std::string& a, const std::string& b) {
   JsonDocument da, db;
   if (deserializeJson(da, a) || deserializeJson(db, b)) return false;
-  return da.as<JsonVariantConst>() == db.as<JsonVariantConst>();
+  bool same = da.as<JsonVariantConst>() == db.as<JsonVariantConst>();
+  if (!same) printf("  got:      %s\n  expected: %s\n", a.c_str(), b.c_str());
+  return same;
 }
 
-static void test_summary_ok() {
-  Snapshot s;
-  CHECK(parse(read_fixture("summary_ok.json"), &s));
-  CHECK(s.storage_ok && s.have_data);
-  CHECK(!s.wifi_ok && s.fetched_ms == 0);   // left for the caller
-  CHECK(s.m[M_TEMP].age_known && s.water_change_age_known);
-  CHECK(s.m[M_TEMP].valid);
-  CHECK_NEAR(s.m[M_TEMP].value, 79.2);
-  CHECK(!strcmp(s.m[M_TEMP].status, "ok"));
-  CHECK(!strcmp(s.m[M_TEMP].source, "sensor"));
-  CHECK(s.m[M_TEMP].age_s == 45);
-  CHECK_NEAR(s.m[M_PH].value, 7.8);
-  CHECK(!strcmp(s.m[M_PH].status, "warning"));
-  CHECK(s.m[M_PH].age_s == 7200);
-  CHECK(s.m[M_NH3].valid && s.m[M_NH3].value == 0.0f);
-  CHECK(s.m[M_NO2].valid);
-  CHECK_NEAR(s.m[M_NO3].value, 10.0);
-  CHECK(!strcmp(s.m[M_NO3].source, "import"));
-  CHECK(s.m[M_NO3].age_s == 93600);
-  CHECK(s.water_change_age_s == 259200);   // extra tds_ppm metric is ignored
+static MetricData metric(float v, const char* source, uint32_t age, bool known = true) {
+  MetricData m = {};
+  m.valid = true;
+  m.value = v;
+  snprintf(m.source, sizeof m.source, "%s", source);
+  m.age_s = age;
+  m.age_known = known;
+  return m;
 }
 
-static void test_summary_empty() {
-  Snapshot s;
-  CHECK(parse(read_fixture("summary_empty.json"), &s));
-  CHECK(s.storage_ok && s.have_data);
-  for (int i = 0; i < M_COUNT; i++) CHECK(!s.m[i].valid);
-  CHECK(s.water_change_age_s == -1);   // null -> none logged
+static void test_summary() {
+  Snapshot s = {};
+  s.m[M_TEMP] = metric(79.2f, "sensor", 45);
+  s.m[M_PH] = metric(7.8f, "manual", 7200);
+  s.m[M_NH3] = metric(0, "manual", 7200);
+  s.m[M_NO2] = metric(0, "manual", 0, false);   // saved before a restart, no clock
+  s.m[M_NO3] = metric(10, "import", 93600);
+  snprintf(s.m[M_PH].status, sizeof s.m[M_PH].status, "ok");   // ignored: recomputed
+  s.water_change_age_s = 259200;
+  s.water_change_age_known = true;
+  s.have_data = s.storage_ok = s.clock_ok = true;
+  CHECK(same_json(api_summary_json(s, "Betta tank"), read_fixture("summary_ok.json")));
+  CHECK(api_summary_json(s, "Betta tank").find("\"value\":79.2,") != std::string::npos);
+
+  Snapshot e = {};
+  e.water_change_age_s = -1;
+  e.storage_ok = true;
+  CHECK(same_json(api_summary_json(e, "Betta tank"), read_fixture("summary_empty.json")));
+
+  // alert wins; a water change from before a restart is logged but has no age
+  s.m[M_NH3] = metric(1.0f, "manual", 10);
+  s.water_change_age_known = false;
+  JsonDocument d;
+  deserializeJson(d, api_summary_json(s, "x"));
+  CHECK(!strcmp(d["overall_status"] | "", "alert"));
+  CHECK(d["last_water_change_logged"] == true && d["last_water_change_age_seconds"].isNull());
 }
 
-static void test_summary_partial_and_integers() {
-  // Only some metrics; integer value and missing optional fields.
-  const std::string j = R"({"metrics":{"nitrate_ppm":{"value":20,"age_seconds":5}},
-                           "last_water_change_age_seconds":0})";
-  Snapshot s;
-  CHECK(parse(j, &s));
-  CHECK(!s.m[M_TEMP].valid);
-  CHECK(s.m[M_NO3].valid);
-  CHECK_NEAR(s.m[M_NO3].value, 20.0);
-  CHECK(!strcmp(s.m[M_NO3].status, "unknown"));
-  CHECK(!strcmp(s.m[M_NO3].source, ""));
-  CHECK(s.water_change_age_s == 0);
+static Entry reading(int metric, float v, const char* source_id, int64_t epoch, uint32_t boot, uint32_t up,
+                     const char* ref = "") {
+  Entry e = {};
+  e.type = 'R';
+  e.metric = metric;
+  e.value = v;
+  e.epoch = epoch;
+  e.boot = boot;
+  e.up_s = up;
+  snprintf(e.source_type, sizeof e.source_type, "manual");
+  snprintf(e.source_id, sizeof e.source_id, "%s", source_id);
+  snprintf(e.client_ref, sizeof e.client_ref, "%s", ref);
+  return e;
 }
 
-static void test_summary_long_strings_truncated() {
-  const std::string j = R"({"metrics":{"ph":{"value":7,"status":"a-very-long-status",
-                           "source_type":"a-very-long-source","age_seconds":1}}})";
-  Snapshot s;
-  CHECK(parse(j, &s));
-  CHECK(strlen(s.m[M_PH].status) == sizeof(s.m[M_PH].status) - 1);
-  CHECK(strlen(s.m[M_PH].source) == sizeof(s.m[M_PH].source) - 1);
+static Entry care(const char* type, float amount, int64_t epoch, uint32_t boot, uint32_t up) {
+  Entry e = {};
+  e.type = 'C';
+  snprintf(e.event_type, sizeof e.event_type, "%s", type);
+  e.value = amount;
+  e.epoch = epoch;
+  e.boot = boot;
+  e.up_s = up;
+  return e;
 }
 
-static void test_summary_errors() {
-  Snapshot s;
-  char err[64];
-  CHECK(!parse("{not json", &s, err));
-  CHECK(strlen(err) > 0);
-  CHECK(!s.storage_ok && !s.have_data && s.water_change_age_s == -1);
-  CHECK(!parse(R"({"detail":"tank 9 not found"})", &s, err));   // a 404 body
-  CHECK(!strcmp(err, "no metrics object"));
-  CHECK(!parse("", &s, err));
+static void test_history() {
+  Now now = {true, 1733300600, 9, 1000};
+  std::vector<Entry> r = {reading(M_PH, 7.2f, "phone", 1733300000, 3, 120, "m3k9x2-7f"),
+                          reading(M_NH3, 0.25f, "touchscreen", 0, 7, 45)};
+  CHECK(same_json(api_readings_json(r, now), read_fixture("readings_recent.json")));
+  std::vector<Entry> c = {care("water_change", 25, 1733300000, 3, 120), care("feeding", NAN, 1733290000, 3, 50)};
+  CHECK(same_json(api_care_json(c, now), read_fixture("care_recent.json")));
+  CHECK(api_readings_json({}, now) == "{\"readings\":[]}");
+
+  // same boot without a clock: the age comes from uptime
+  Now noclock = {false, 0, 7, 105};
+  JsonDocument d;
+  deserializeJson(d, api_readings_json({r[1]}, noclock));
+  CHECK(d["readings"][0]["time"].isNull() && d["readings"][0]["age_seconds"] == 60);
 }
 
-static void test_build_reading_matches_fixture() {
-  char buf[192];
-  size_t n = api_build_reading(buf, sizeof buf, 1, "ph", 6.9f, "guition-jc3248w535-01", "1a2b3c4d-7");
-  CHECK(n > 0 && n == strlen(buf));
-  CHECK(same_json(buf, read_fixture("reading_post.json")));
-  CHECK(strstr(buf, "\"value\":6.9,") != nullptr);   // not 6.900000095 from the float
+static void test_metrics_list() {
+  JsonDocument d;
+  CHECK(!deserializeJson(d, api_metrics_json()));
+  CHECK(d["metrics"].size() == M_COUNT);
+  for (int i = 0; i < M_COUNT; i++) {
+    CHECK(!strcmp(d["metrics"][i]["key"] | "", metric_spec(i).key));
+    CHECK(!strcmp(d["metrics"][i]["label"] | "", metric_spec(i).label));
+    CHECK(!strcmp(d["metrics"][i]["unit"] | "", metric_spec(i).unit));
+    CHECK(d["metrics"][i]["max"].as<float>() == metric_spec(i).plaus_max);
+    CHECK(d["metrics"][i]["warn_max"].as<float>() == metric_spec(i).warn_max);
+  }
+  CHECK(d["care_types"].size() == (size_t)STORE_CARE_TYPE_COUNT);
+  CHECK(!strcmp(d["care_types"][0] | "", "water_change"));
 }
 
-static void test_build_care_matches_fixture() {
-  char buf[192];
-  size_t n = api_build_care(buf, sizeof buf, 1, "water_change", 25.0f, "1a2b3c4d-8");
-  CHECK(n > 0);
-  CHECK(same_json(buf, read_fixture("care_post.json")));
+static void test_responses() {
+  CHECK(same_json(api_saved_json(false), read_fixture("saved.json")));
+  CHECK(same_json(api_error_json("ph must be between 0 and 14"), read_fixture("error.json")));
+  JsonDocument d;
+  deserializeJson(d, api_saved_json(true));
+  CHECK(d["duplicate"] == true);
 }
 
-static void test_build_rounding() {
-  char buf[192];
-  api_build_reading(buf, sizeof buf, 1, "ammonia_ppm", 0.25f, "d", "r");
-  CHECK(strstr(buf, "\"value\":0.25") != nullptr);
-  api_build_reading(buf, sizeof buf, 1, "temperature_f", 78.3f, "d", "r");
-  CHECK(strstr(buf, "\"value\":78.3") != nullptr);
+static bool parse_reading(const std::string& j, ReadingIn* r, char* err) {
+  return api_parse_reading(j.data(), j.size(), r, err, 96);
+}
+static bool parse_care(const std::string& j, CareIn* c, char* err) {
+  return api_parse_care(j.data(), j.size(), c, err, 96);
 }
 
-static void test_build_buffer_too_small() {
-  char buf[16];
-  CHECK(api_build_reading(buf, sizeof buf, 1, "ph", 7.0f, "guition-jc3248w535-01", "x") == 0);
-  CHECK(api_build_care(buf, sizeof buf, 1, "water_change", 50.0f, "x") == 0);
+static void test_parse_reading() {
+  ReadingIn r;
+  char err[96] = "";
+  CHECK(parse_reading(read_fixture("reading_post.json"), &r, err));
+  CHECK(r.metric == M_PH);
+  CHECK_NEAR(r.value, 6.9);
+  CHECK(!strcmp(r.source_type, "manual") && !strcmp(r.source_id, "phone"));
+  CHECK(!strcmp(r.client_ref, "m3k9x2-7f"));
+
+  // defaults; integers are numbers; unit/status/tank_id from the client are ignored
+  CHECK(parse_reading(R"({"metric":"nitrate_ppm","value":20,"unit":"mg/L","status":"ok","tank_id":4})", &r, err));
+  CHECK(r.metric == M_NO3 && r.value == 20.0f);
+  CHECK(!strcmp(r.source_type, "manual") && !strcmp(r.source_id, "phone") && !r.client_ref[0]);
+  CHECK(parse_reading(R"({"metric":"ph","value":7,"client_ref":null})", &r, err) && !r.client_ref[0]);
+
+  CHECK(!parse_reading(R"({"metric":"tds_ppm","value":250})", &r, err));
+  CHECK(!strcmp(err, "unknown metric 'tds_ppm'"));
+  CHECK(!parse_reading(R"({"value":7})", &r, err));
+  CHECK(!parse_reading(R"({"metric":"ph","value":"7"})", &r, err));
+  CHECK(!strcmp(err, "value must be a number"));
+  CHECK(!parse_reading(R"({"metric":"ph"})", &r, err));
+  CHECK(!parse_reading(R"({"metric":7,"value":7})", &r, err));
+  CHECK(!parse_reading("[1,2]", &r, err));
+  CHECK(!strcmp(err, "expected a JSON object"));
+  CHECK(!parse_reading("{oops", &r, err));
+  CHECK(strstr(err, "bad JSON") == err);
+  CHECK(!parse_reading("", &r, err));
+  std::string long_ref(41, 'a');
+  CHECK(!parse_reading(R"({"metric":"ph","value":7,"client_ref":")" + long_ref + "\"}", &r, err));
+  CHECK(!strcmp(err, "client_ref must be a string of at most 40 characters"));
+  CHECK(parse_reading(R"({"metric":"ph","value":7,"client_ref":")" + long_ref.substr(1) + "\"}", &r, err));
+}
+
+static void test_parse_care() {
+  CareIn c;
+  char err[96] = "";
+  CHECK(parse_care(read_fixture("care_post.json"), &c, err));
+  CHECK(!strcmp(c.event_type, "water_change") && c.amount == 25.0f && !strcmp(c.client_ref, "m3k9x2-80"));
+  CHECK(parse_care(R"({"event_type":"feeding"})", &c, err));
+  CHECK(c.amount != c.amount && !c.client_ref[0]);   // NaN: no amount
+  CHECK(parse_care(R"({"event_type":"feeding","amount_percent":null})", &c, err) && c.amount != c.amount);
+  CHECK(!parse_care(R"({"amount_percent":25})", &c, err));
+  CHECK(!strcmp(err, "event_type is required"));
+  CHECK(!parse_care(R"({"event_type":"water_change","amount_percent":"25"})", &c, err));
+  // the type itself is checked by the store (it owns the list)
+  CHECK(parse_care(R"({"event_type":"dance"})", &c, err));
+}
+
+static void test_csv() {
+  CHECK(read_fixture("export.csv").find(api_csv_header()) == 0);
+  std::string csv = api_csv_header();
+  char buf[256];
+  Entry rows[] = {reading(M_PH, 7.2f, "phone", 1733300000, 3, 120, "m3k9x2-7f"),
+                  reading(M_NH3, 0.25f, "touchscreen", 0, 7, 45),
+                  care("water_change", 25, 1733300000, 3, 120), care("feeding", NAN, 0, 7, 50)};
+  for (const Entry& e : rows) {
+    size_t n = api_csv_row(e, buf, sizeof buf);
+    CHECK(n > 0 && n == strlen(buf));
+    csv += buf;
+  }
+  CHECK(csv == read_fixture("export.csv"));
+  if (csv != read_fixture("export.csv")) printf("%s", csv.c_str());
+  CHECK(api_csv_row(rows[0], buf, 20) == 0);
 }
 
 int main() {
-  test_summary_ok();
-  test_summary_empty();
-  test_summary_partial_and_integers();
-  test_summary_long_strings_truncated();
-  test_summary_errors();
-  test_build_reading_matches_fixture();
-  test_build_care_matches_fixture();
-  test_build_rounding();
-  test_build_buffer_too_small();
+  test_summary();
+  test_history();
+  test_metrics_list();
+  test_responses();
+  test_parse_reading();
+  test_parse_care();
+  test_csv();
   printf("%d checks, %d failed\n", g_checks, g_fail);
   return g_fail ? 1 : 0;
 }

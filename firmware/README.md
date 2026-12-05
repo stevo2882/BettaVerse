@@ -7,10 +7,16 @@ screen (manual readings + water changes). Aquarium HQ runs entirely on this boar
 see [docs/architecture.md](../docs/architecture.md) for the design and roadmap.
 
 Readings and water changes are stored on the board's flash (LittleFS) and survive
-restarts. Wi-Fi is optional: the header shows **Wi-Fi** or **Offline**, and saving never
-needs it. With Wi-Fi the clock is set by NTP and the header shows the local time
-(`TIMEZONE` in `config.h`). Entries saved before the clock was set are dated once it is;
-only entries from a boot that never got the time show "before restart".
+restarts. Wi-Fi is optional: the header shows **Wi-Fi**, **Setup** or **Offline**, and saving
+never needs it. With Wi-Fi the clock is set by NTP and the header shows the local time.
+Entries saved before the clock was set are dated once it is; only entries from a boot that
+never got the time show "before restart".
+
+**Phones**: on the home network, open `http://aquarium.local` (or the IP under the tiles)
+for the summary, logging readings and care events, recent history and a CSV download.
+**Joining Wi-Fi**: with no network set (or the saved one failing), the board starts a
+hotspot `AquariumHQ`; the screen shows its password. Join it with a phone, the setup page
+opens (or go to `http://192.168.4.1`), pick your network and timezone, save.
 
 ## 1. Arduino IDE 2 setup
 Use the versions `tools/env.sh` pins, which are the ones CI compiles against:
@@ -56,17 +62,18 @@ GitHub Actions runs the same script on every change under `firmware/`.
 | CPU Frequency | 240MHz |
 
 ## 4. Configure and run
-1. Copy `aquarium_hq_screen/config.example.h` to `aquarium_hq_screen/config.h` and set your
-   Wi-Fi name/password (2.4 GHz) and `TIMEZONE`. `config.h` is gitignored. Wi-Fi is
-   optional, but without it there's no clock. (An older `config.h` without `TIMEZONE`
-   still builds and uses UTC.)
+1. Copy `aquarium_hq_screen/config.example.h` to `aquarium_hq_screen/config.h`. `config.h`
+   is gitignored. Setting the Wi-Fi name/password there is optional: the setup hotspot can
+   do it instead, and a network saved there wins. Wi-Fi is optional, but without it there's
+   no clock and no phone access. (An older `config.h` missing newer settings still builds,
+   with defaults.)
 2. Open `aquarium_hq_screen.ino`, upload, open Serial Monitor at 115200
-   (or `firmware/tools/flash.sh aquarium_hq_screen`). The log shows Wi-Fi, HTTP results
-   and memory every 60 s; BRINGUP.md explains the lines.
+   (or `firmware/tools/flash.sh aquarium_hq_screen`). The log shows storage, Wi-Fi, clock,
+   web requests and memory every 60 s; BRINGUP.md explains the lines.
 
 ## 5. Preview without the board
-`simulator/` builds `ui.cpp` into a desktop SDL window with fake data. See
-[simulator/README.md](simulator/README.md).
+`simulator/` builds `ui.cpp` into a desktop SDL window on the real storage code, and serves
+the phone page at `http://localhost:8080`. See [simulator/README.md](simulator/README.md).
 
 ## Known limits / next steps
 - Trends and Settings tabs are drawn but not wired yet.

@@ -5,6 +5,7 @@
 
 struct MetricSpec {
   const char* key;     // JSON / log key, e.g. "ph"
+  const char* label;   // shown to users, e.g. "Ammonia"
   const char* unit;    // shown to users, e.g. "ppm"
   float plaus_min, plaus_max;   // outside = typo or sensor glitch, rejected
   float ok_min, ok_max;

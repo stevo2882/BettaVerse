@@ -3,13 +3,18 @@
 //
 // AQUARIUM_SCENARIO unset: data persists in AQUARIUM_DATA (default build/sim-data), so
 //   readings you save survive restarts, as on the board.
-// AQUARIUM_SCENARIO = ok | warning | alert | empty | offline | storagefail | noclock:
+// AQUARIUM_SCENARIO = ok | warning | alert | empty | offline | storagefail | noclock | setup:
 //   a fresh temporary folder is seeded with that state, so screenshots are repeatable.
+//   setup: no home network yet, the setup hotspot is on (the page at / is the setup page).
 //
 // Saves "finish" ~0.3 s after the tap, like the board's background task.
+// The phone page and API are served at http://localhost:8080 (AQUARIUM_HTTP_PORT), by the
+// same web_api.cpp the board uses; Wi-Fi setup is faked (any network "connects").
 #include "api.h"
 #include "metrics.h"
 #include "store.h"
+#include "sim_http.h"
+#include "web_api.h"
 #include <lvgl.h>
 #include <math.h>
 #include <stdio.h>
@@ -19,7 +24,7 @@
 #include <unistd.h>
 #include <string>
 
-enum Scenario { S_NONE, S_OK, S_WARNING, S_ALERT, S_EMPTY, S_OFFLINE, S_STORAGEFAIL, S_NOCLOCK };
+enum Scenario { S_NONE, S_OK, S_WARNING, S_ALERT, S_EMPTY, S_OFFLINE, S_STORAGEFAIL, S_NOCLOCK, S_SETUP };
 
 static Store    g_store;
 static Scenario g_scn = S_NONE;
@@ -32,6 +37,11 @@ static uint32_t g_pending_since = 0;
 static bool     g_pending_care = false;
 static char     g_pending_name[24];
 static float    g_pending_value = 0;
+static int      g_http_port = 0;    // 0 = not serving
+static bool     g_wifi = true;      // "on the home network"
+static bool     g_hotspot = false;
+static char     g_ssid[33] = "SimNet";
+static char     g_tz[64] = "EST5EDT,M3.2.0,M11.1.0";
 
 static Now now() {
   Now n;
@@ -51,6 +61,7 @@ static Scenario parse_scenario(const char* s) {
   if (!strcmp(s, "offline"))     return S_OFFLINE;
   if (!strcmp(s, "storagefail")) return S_STORAGEFAIL;
   if (!strcmp(s, "noclock"))     return S_NOCLOCK;
+  if (!strcmp(s, "setup"))       return S_SETUP;
   fprintf(stderr, "Unknown AQUARIUM_SCENARIO '%s', using 'ok'\n", s);
   return S_OK;
 }
@@ -106,8 +117,47 @@ static void seed_scenario() {
   }
 }
 
+// ---- phone API (sim_http.cpp + the firmware's web_api.cpp) ----
+
+static std::string fake_scan() {
+  return R"({"networks":[{"ssid":"SimNet","rssi":-48,"secure":true},{"ssid":"Neighbours 2.4G","rssi":-71,"secure":true},)"
+         R"({"ssid":"CoffeeShop","rssi":-80,"secure":false}]})";
+}
+
+static bool fake_save(const char* ssid, const char*, const char* tz, char*, size_t) {
+  snprintf(g_ssid, sizeof g_ssid, "%s", ssid);
+  if (*tz) snprintf(g_tz, sizeof g_tz, "%s", tz);
+  g_wifi = true;   // "connects" straight away
+  printf("[sim] Wi-Fi saved: '%s', timezone %s\n", g_ssid, g_tz);
+  return true;
+}
+
+static WebEnv make_env() {
+  WebEnv e = {};
+  e.store = &g_store;
+  e.now = now();
+  e.tank_name = "Betta tank";
+  NetStatus& n = e.net;
+  n.connected = g_wifi;
+  snprintf(n.ssid, sizeof n.ssid, "%s", g_hotspot && !g_wifi && !strcmp(g_ssid, "SimNet") ? "" : g_ssid);
+  snprintf(n.ip, sizeof n.ip, "127.0.0.1");
+  n.rssi = -48;
+  n.hotspot = g_hotspot;
+  snprintf(n.hotspot_ssid, sizeof n.hotspot_ssid, "AquariumHQ");
+  snprintf(n.hotspot_ip, sizeof n.hotspot_ip, "192.168.4.1");
+  snprintf(n.hostname, sizeof n.hostname, "aquarium");
+  snprintf(n.timezone, sizeof n.timezone, "%s", g_tz);
+  e.scan_json = fake_scan;
+  e.save_wifi = fake_save;
+  return e;
+}
+
+void sim_api_poll() { sim_http_poll(make_env); }
+
 void api_begin() {
   g_scn = parse_scenario(getenv("AQUARIUM_SCENARIO"));
+  g_wifi = g_scn != S_OFFLINE && g_scn != S_STORAGEFAIL && g_scn != S_SETUP;
+  g_hotspot = g_scn == S_SETUP;
   srand((unsigned)time(nullptr));
   g_boot = (uint32_t)rand();
 
@@ -129,8 +179,20 @@ void api_begin() {
     printf("[sim] could not open data folder %s\n", dir.c_str());
   }
   seed_scenario();
+  if (g_scn == S_SETUP) g_clock = false;   // no Wi-Fi yet, so no NTP
   // As on the board: once the clock is set, record it for this boot.
   if (g_clock) g_store.note_clock(now());
+
+  const char* port = getenv("AQUARIUM_HTTP_PORT");
+  int p = port && *port ? atoi(port) : 8080;
+  if (p > 0 && !getenv("AQUARIUM_SCREENSHOT")) {
+    if (sim_http_begin(p)) {
+      g_http_port = p;
+      printf("[sim] phone page: http://localhost:%d\n", p);
+    } else {
+      printf("[sim] could not serve on port %d (in use? set AQUARIUM_HTTP_PORT)\n", p);
+    }
+  }
 }
 
 // Called from the UI thread each tick, so no locking needed.
@@ -148,7 +210,17 @@ static void finish_pending() {
 bool api_get_snapshot(Snapshot* out) {
   finish_pending();
   g_store.snapshot(now(), out);
-  out->wifi_ok = g_scn != S_OFFLINE && g_scn != S_STORAGEFAIL;
+  out->wifi_ok = g_wifi;
+  out->ap_active = g_hotspot && !g_wifi;   // the board turns it off after connecting
+  if (g_hotspot && !g_wifi)
+    snprintf(out->net_hint, sizeof out->net_hint,
+             "Join Wi-Fi 'AquariumHQ' (pass: aquariumhq)\nthen open http://192.168.4.1");
+  else if (g_wifi && g_http_port)
+    snprintf(out->net_hint, sizeof out->net_hint, "Phone: http://localhost:%d\n(simulator)", g_http_port);
+  else if (g_wifi)
+    snprintf(out->net_hint, sizeof out->net_hint, "Phone: http://aquarium.local\nor http://192.168.1.50");
+  else
+    out->net_hint[0] = 0;
   out->fetched_ms = lv_tick_get();
   return true;
 }

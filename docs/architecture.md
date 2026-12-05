@@ -8,12 +8,12 @@ analytics, if ever wanted, would be a separate project.
 | Piece | Where | Notes |
 |---|---|---|
 | Touchscreen UI | `ui.cpp`, LVGL 9, core 1 | Home + Log screens today; Trends/Settings later |
-| Data core | `metrics.cpp`, `store.cpp` (portable C++) | thresholds, readings/care-event log, summary. No Arduino, LVGL or Wi-Fi, so it is unit-tested on the Mac and used by the simulator |
+| Data core | `metrics.cpp`, `store.cpp`, `api_json.cpp`, `web_api.cpp` (portable C++) | thresholds, readings/care-event log, history and export, the phone API's JSON and routes. No Arduino, LVGL or Wi-Fi, so it is unit-tested on the Mac and used by the simulator |
 | Storage | LittleFS on flash, mounted at `/littlefs` | the store uses plain C file I/O on a base folder; a microSD card mounted at `/sdcard` would work the same way |
-| Data task | `api_local.cpp`, core 0 | takes saves from the UI queue, writes them, keeps Wi-Fi up; the UI reads snapshots under a lock |
+| Data task | `api_local.cpp`, core 0 | takes saves from the UI queue and writes them, and runs the network side (`net_local.cpp`); the UI reads snapshots under a lock, falling back to the last one if the task is busy |
 | Clock | NTP over home Wi-Fi, started from the data task | `TIMEZONE` (POSIX TZ) only affects how times are shown; times are stored in UTC. Records saved before the first sync are dated once it happens (clock records, below) |
-| Wi-Fi | home network + "AquariumHQ" setup hotspot (phase 4) | credentials saved on the device (NVS); `config.h` only gives defaults |
-| Phone access | HTTP server on core 0 (phase 4) | `http://aquarium.local`: a small HTML/JS page, a JSON API (formats in `docs/contract/`), CSV export |
+| Wi-Fi | `net_local.cpp`: home network + "AquariumHQ" setup hotspot | network and timezone saved on the device (NVS) by the setup page; `config.h` only gives defaults. The hotspot (with a captive-portal DNS) comes on when no network is set, the first join fails for a minute, or the network is gone for 5 minutes, and goes off 2 minutes after joining |
+| Phone access | Arduino `WebServer` on core 0, routes in `web_api.cpp` | `http://aquarium.local` (mDNS): a phone page and a setup page (`web_pages.h`, no external files), the JSON API (`docs/api.md`, formats in `docs/contract/`), CSV export streamed from the log |
 
 Threading rule (unchanged): Wi-Fi and HTTP run on core 0 and never call LVGL. The UI
 reads data through a mutex-protected snapshot and sends writes through a queue.
@@ -66,7 +66,7 @@ Values outside "plausible" are rejected as typos or sensor glitches.
    data; the simulator persists data. Fully useful with no Wi-Fi.
 3. **Clock** (done): NTP + timezone, local time on screen, clock records that date
    entries saved before the first sync.
-4. **Phone access**: Wi-Fi manager (home network + setup hotspot), `aquarium.local`,
+4. **Phone access** (done): Wi-Fi manager (home network + setup hotspot), `aquarium.local`,
    JSON API, phone page, CSV export, `client_ref` so phone retries are safe.
 5. **Bring-up update**: BRINGUP.md checks for storage, clock and the phone page.
 

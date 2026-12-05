@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <string>
+#include <vector>
 #include <unistd.h>
 
 static int g_fail = 0, g_checks = 0;
@@ -381,6 +382,96 @@ static void test_clock_correction() {
   rm_rf(d);
 }
 
+static void test_history_and_export() {
+  std::string d = temp_dir();
+  Store s;
+  s.open(d.c_str());
+  std::vector<Entry> out;
+  s.recent('R', -1, 10, &out);
+  CHECK(out.empty());
+
+  // boot 3: two readings and a feeding before the clock, then the clock, then more
+  s.add_reading(no_clock(3, 10), M_PH, 7.0f, "manual", "screen", nullptr);
+  s.add_care(no_clock(3, 20), "feeding", NO_AMOUNT, "f1");
+  s.add_reading(no_clock(3, 30), M_NO3, 10, "manual", "phone", "r1");
+  s.note_clock(clock_now(5000, 3, 100));                    // boot 3 began at 4900
+  s.add_reading(clock_now(5100, 3, 200), M_PH, 7.2f, "sensor", "probe", nullptr);
+  s.add_care(clock_now(5200, 3, 300), "water_change", 30, nullptr);
+
+  s.recent('R', -1, 10, &out);
+  CHECK(out.size() == 3);
+  CHECK(out[0].metric == M_PH && out[0].epoch == 5100 && !strcmp(out[0].source_type, "sensor"));
+  CHECK(out[1].metric == M_NO3 && out[1].epoch == 4930 && !strcmp(out[1].client_ref, "r1") &&
+        !strcmp(out[1].source_id, "phone"));
+  CHECK(out[2].metric == M_PH && out[2].epoch == 4910);
+  s.recent('R', M_PH, 10, &out);
+  CHECK(out.size() == 2 && out[0].epoch == 5100 && out[1].epoch == 4910);
+  s.recent('R', -1, 1, &out);
+  CHECK(out.size() == 1 && out[0].epoch == 5100);
+  s.recent('C', -1, 10, &out);
+  CHECK(out.size() == 2);
+  CHECK(!strcmp(out[0].event_type, "water_change") && out[0].value == 30.0f);
+  CHECK(!strcmp(out[1].event_type, "feeding") && out[1].value != out[1].value && out[1].epoch == 4920);
+
+  // export: oldest first, dated, clock records left out
+  struct Rows { std::vector<Entry> v; size_t stop_at; } rows{{}, 99};
+  auto collect = [](const Entry& e, void* p) {
+    Rows& r = *(Rows*)p;
+    r.v.push_back(e);
+    return r.v.size() < r.stop_at;
+  };
+  CHECK(s.for_each(collect, &rows));
+  CHECK(rows.v.size() == 5);
+  CHECK(rows.v[0].type == 'R' && rows.v[0].epoch == 4910);
+  CHECK(rows.v[1].type == 'C' && rows.v[1].epoch == 4920);
+  CHECK(rows.v[4].type == 'C' && rows.v[4].epoch == 5200);
+  rows = {{}, 2};
+  s.for_each(collect, &rows);
+  CHECK(rows.v.size() == 2);   // stopped early
+  rm_rf(d);
+
+  // across segments: the clock record lands in a newer segment than the records it dates
+  d = temp_dir();
+  Store big;
+  big.open(d.c_str());
+  big.add_reading(no_clock(4, 1), M_NH3, 0.25f, "manual", "screen", nullptr);
+  int n = 0;
+  while (count_segments(d) < 2) {
+    big.add_care(no_clock(4, 2), "note", NO_AMOUNT, nullptr);
+    n++;
+  }
+  big.note_clock(clock_now(100000, 4, 1000));                // boot 4 began at 99000
+  big.recent('R', -1, 5, &out);
+  CHECK(out.size() == 1 && out[0].epoch == 99001);
+  Store reopened;
+  reopened.open(d.c_str());
+  reopened.recent('R', -1, 5, &out);
+  CHECK(out.size() == 1 && out[0].epoch == 99001);
+  reopened.recent('C', -1, 3, &out);
+  CHECK(out.size() == 3 && out[0].epoch == 99002);
+  rows = {{}, 1};
+  reopened.for_each(collect, &rows);
+  CHECK(rows.v.size() == 1 && rows.v[0].metric == M_NH3 && rows.v[0].epoch == 99001);
+  // records from another format version are never returned
+  write_file(d + "/log/00000099.log", "#aquarium-hq log v2\nR,1,1,1,ph,7,manual,screen,\n");
+  Store v2;
+  v2.open(d.c_str());
+  v2.recent('R', M_PH, 5, &out);
+  CHECK(out.empty());
+  CHECK(n > 1000);
+  rm_rf(d);
+}
+
+static void test_care_types_list() {
+  CHECK(STORE_CARE_TYPE_COUNT == 7);
+  std::string d = temp_dir();
+  Store s;
+  s.open(d.c_str());
+  for (int i = 0; i < STORE_CARE_TYPE_COUNT; i++)
+    CHECK(s.add_care(clock_now(1000 + i), STORE_CARE_TYPES[i], NO_AMOUNT, nullptr) == AddStatus::Stored);
+  rm_rf(d);
+}
+
 int main() {
   test_metrics();
   test_empty_store();
@@ -388,6 +479,8 @@ int main() {
   test_survives_restart();
   test_ages_without_clock();
   test_clock_correction();
+  test_history_and_export();
+  test_care_types_list();
   test_file_format();
   test_client_ref();
   test_validation();

@@ -1,0 +1,161 @@
+#pragma once
+// The two pages Aquarium HQ serves itself (no internet needed, no external files):
+//   PHONE_HTML  "/"       summary, log a reading or care event, recent history, CSV
+//   SETUP_HTML  "/setup"  join the home Wi-Fi and pick a timezone (opened by the hotspot)
+// They only use the JSON API (docs/api.md). Thresholds come from /api/metrics.
+
+static const char PHONE_HTML[] = R"HTML(<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aquarium HQ</title>
+<style>
+:root{--bg:#0f1720;--card:#18232f;--line:#263544;--text:#e6edf3;--muted:#8b9bab;--ok:#3fb950;--warn:#d29922;--alert:#f85149;--accent:#2f81f7}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.4 -apple-system,system-ui,sans-serif}
+main{max-width:520px;margin:0 auto;padding:12px}
+header{display:flex;justify-content:space-between;align-items:center;margin:4px 0 12px}
+h1{font-size:20px;margin:0}h2{font-size:15px;margin:0 0 8px;color:var(--muted);font-weight:600}
+.pill{font-size:12px;padding:3px 10px;border-radius:999px;background:var(--card);color:var(--muted)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px}
+.tile .v{font-size:24px;font-weight:600}.tile .l,.tile .m{font-size:12px;color:var(--muted)}
+.wide{grid-column:1/3}
+.ok{color:var(--ok)}.warning{color:var(--warn)}.alert{color:var(--alert)}.unknown{color:var(--muted)}
+.card.warning{border-color:var(--warn)}.card.alert{border-color:var(--alert)}
+section{margin-top:16px}
+form{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+select,input,button{font:inherit;padding:9px 10px;border-radius:8px;border:1px solid var(--line);background:#0b121a;color:var(--text)}
+input{width:110px}button{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+button:disabled{opacity:.5}
+.hint{font-size:13px;min-height:18px;width:100%}
+ul{list-style:none;margin:0;padding:0}li{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--line);font-size:14px}
+li span:last-child{color:var(--muted)}
+footer{margin:20px 0;display:flex;gap:16px;font-size:14px}a{color:var(--accent)}
+.err{color:var(--alert);font-size:13px}
+</style></head><body><main>
+<header><h1>Betta tank</h1><span id="overall" class="pill">Loading...</span></header>
+<div id="tiles" class="grid"></div>
+<p id="change" class="m" style="color:var(--muted);font-size:13px"></p>
+<p id="warn" class="err"></p>
+
+<section class="card"><h2>Log a reading</h2>
+<form id="rform"><select id="metric"></select><input id="value" type="number" inputmode="decimal" step="any" required>
+<span id="unit"></span><button>Save</button><div id="rhint" class="hint"></div></form></section>
+
+<section class="card"><h2>Log care</h2>
+<form id="cform"><select id="ctype"></select>
+<input id="amount" type="number" inputmode="numeric" min="0" max="100" step="1" placeholder="%" value="25">
+<button>Save</button><div id="chint" class="hint"></div></form></section>
+
+<section class="card"><h2>Recent</h2><ul id="recent"></ul></section>
+<footer><a href="/api/export.csv">Download CSV</a><a href="/setup">Wi-Fi setup</a></footer>
+</main>
+<script>
+let METRICS=[],LOGM=[];const $=id=>document.getElementById(id);
+const LABEL={water_change:'Water change',feeding:'Feeding',medication:'Medication',filter_maintenance:'Filter maintenance',tank_clean:'Tank clean',water_test:'Water test',note:'Note'};
+const SRC={sensor:'Sensor',manual:'Manual',import:'Import'};
+function age(s){if(s==null)return'before restart';if(s<60)return s+' s ago';if(s<3600)return Math.floor(s/60)+' min ago';
+ if(s<172800)return Math.floor(s/3600)+' h ago';return Math.floor(s/86400)+' d ago'}
+function fmt(v,m){return m.key=='ph'||m.key=='temperature_f'?(+v).toFixed(1):String(+(+v).toFixed(2))}
+function level(m,v){if(v>=m.ok_min&&v<=m.ok_max)return'ok';if(v>=m.warn_min&&v<=m.warn_max)return'warning';return'alert'}
+async function getJSON(u){const r=await fetch(u,{cache:'no-store'});if(!r.ok)throw new Error(r.status);return r.json()}
+function ref(){return Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8)}
+// POST with a client_ref, retried on network errors and 5xx: the device stores it once.
+async function post(path,body){body.client_ref=ref();let last='';
+ for(let i=0;i<3;i++){try{const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const j=await r.json().catch(()=>({}));if(r.ok)return j;last=j.error||('HTTP '+r.status);if(r.status<500)break}
+  catch(e){last='no connection'}await new Promise(r=>setTimeout(r,1500))}throw new Error(last)}
+async function refresh(){try{
+ const s=await getJSON('/api/summary');const o=$('overall');o.textContent=s.overall_status=='unknown'?'No data':s.overall_status.toUpperCase();o.className='pill '+s.overall_status;
+ $('tiles').innerHTML=METRICS.map((m,i)=>{const d=s.metrics[m.key];
+  if(!d)return`<div class="card tile ${i?'':'wide'}"><div class="l">${m.label}</div><div class="v">--</div><div class="m">No data</div></div>`;
+  return`<div class="card tile ${d.status} ${i?'':'wide'}"><div class="l">${m.label} <span class="${d.status}">${d.status.toUpperCase()}</span></div>
+  <div class="v">${fmt(d.value,m)} <small>${m.unit=='pH'?'':m.unit}</small></div><div class="m">${SRC[d.source_type]||d.source_type} - ${age(d.age_seconds)}</div></div>`}).join('');
+ $('change').textContent='Last water change: '+(s.last_water_change_logged?age(s.last_water_change_age_seconds):'none logged');
+ $('warn').textContent=s.storage_ok?'':'Storage error on the device: saving may fail.';
+ const [r,c]=await Promise.all([getJSON('/api/readings?limit=15'),getJSON('/api/care-events?limit=10')]);
+ const rows=r.readings.map(e=>{const m=METRICS.find(x=>x.key==e.metric);return{a:e.age_seconds,t:`${m.label} ${fmt(e.value,m)}${m.unit=='pH'?'':' '+m.unit}`,c:e.status}})
+  .concat(c.care_events.map(e=>({a:e.age_seconds,t:(LABEL[e.event_type]||e.event_type)+(e.amount_percent!=null?' '+e.amount_percent+'%':''),c:''})))
+  .sort((x,y)=>(x.a==null?1e12:x.a)-(y.a==null?1e12:y.a)).slice(0,15);
+ $('recent').innerHTML=rows.length?rows.map(x=>`<li><span class="${x.c}">${x.t}</span><span>${age(x.a)}</span></li>`).join(''):'<li><span>Nothing logged yet</span></li>';
+}catch(e){$('overall').textContent='Offline';$('overall').className='pill alert'}}
+function rng(m){return m.ok_min==m.ok_max?'OK: '+m.ok_min:'OK range '+m.ok_min+'-'+m.ok_max}
+function hint(){const m=LOGM[$('metric').selectedIndex],v=parseFloat($('value').value);$('unit').textContent=m.unit=='pH'?'':m.unit;
+ $('value').min=m.min;$('value').max=m.max;const h=$('rhint');if(isNaN(v)){h.textContent=rng(m);h.className='hint unknown';return}
+ if(v<m.min||v>m.max){h.textContent='Must be '+m.min+'-'+m.max;h.className='hint alert';return}
+ const l=level(m,v);h.textContent=l.toUpperCase()+' ('+rng(m)+')';h.className='hint '+l}
+async function submit(ev,form,hintId,path,body){ev.preventDefault();const b=form.querySelector('button'),h=$(hintId);b.disabled=true;h.textContent='Saving...';h.className='hint unknown';
+ try{const j=await post(path,body);h.textContent=j.duplicate?'Already saved':'Saved';h.className='hint ok';refresh()}
+ catch(e){h.textContent='Not saved: '+e.message;h.className='hint alert'}b.disabled=false}
+$('rform').onsubmit=ev=>submit(ev,$('rform'),'rhint','/api/readings',{metric:LOGM[$('metric').selectedIndex].key,value:parseFloat($('value').value),source_type:'manual',source_id:'phone'});
+$('cform').onsubmit=ev=>{const t=$('ctype').value,b={event_type:t};if(t=='water_change')b.amount_percent=parseFloat($('amount').value);
+ submit(ev,$('cform'),'chint','/api/care-events',b)};
+$('ctype').onchange=()=>{$('amount').style.display=$('ctype').value=='water_change'?'':'none'};
+$('metric').onchange=hint;$('value').oninput=hint;
+(async()=>{try{const m=await getJSON('/api/metrics');METRICS=m.metrics;
+ // the Log form lists water tests first, temperature last (like the screen)
+ LOGM=METRICS.filter(x=>x.key!='temperature_f').concat(METRICS.filter(x=>x.key=='temperature_f'));
+ $('metric').innerHTML=LOGM.map(x=>`<option>${x.label}</option>`).join('');
+ $('ctype').innerHTML=m.care_types.map(t=>`<option value="${t}">${LABEL[t]||t}</option>`).join('');
+ hint();refresh();setInterval(refresh,30000)}
+ catch(e){$('overall').textContent='Offline';$('overall').className='pill alert'}})();
+</script></body></html>)HTML";
+
+static const char SETUP_HTML[] = R"HTML(<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aquarium HQ setup</title>
+<style>
+:root{--bg:#0f1720;--card:#18232f;--line:#263544;--text:#e6edf3;--muted:#8b9bab;--ok:#3fb950;--alert:#f85149;--accent:#2f81f7}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.4 -apple-system,system-ui,sans-serif}
+main{max-width:460px;margin:0 auto;padding:16px}h1{font-size:20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;margin:12px 0}
+label{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px}
+input,select,button{font:inherit;width:100%;padding:10px;border-radius:8px;border:1px solid var(--line);background:#0b121a;color:var(--text)}
+button{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600;margin-top:14px}
+button.plain{background:transparent;color:var(--accent);margin-top:8px}
+ul{list-style:none;margin:6px 0 0;padding:0}li{padding:8px;border-bottom:1px solid var(--line);cursor:pointer;display:flex;justify-content:space-between}
+li span{color:var(--muted);font-size:13px}.ok{color:var(--ok)}.alert{color:var(--alert)}.m{color:var(--muted);font-size:13px}
+a{color:var(--accent)}
+</style></head><body><main>
+<h1>Aquarium HQ Wi-Fi setup</h1>
+<div class="card" id="now">Checking...</div>
+<form class="card" id="f">
+<label for="ssid">Home network (2.4 GHz)</label><input id="ssid" required maxlength="32" autocomplete="off">
+<button type="button" class="plain" id="scan">Find networks</button><ul id="nets"></ul>
+<label for="pass">Password</label><input id="pass" type="password" maxlength="63" autocomplete="off">
+<label for="tz">Timezone</label><select id="tz"></select>
+<input id="tzc" placeholder="POSIX TZ, e.g. EST5EDT,M3.2.0,M11.1.0" style="display:none;margin-top:8px">
+<button id="save">Save and connect</button><p id="msg" class="m"></p>
+</form>
+<p class="m">Back to <a href="/">Aquarium HQ</a></p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const ZONES=[['US Eastern','EST5EDT,M3.2.0,M11.1.0'],['US Central','CST6CDT,M3.2.0,M11.1.0'],['US Mountain','MST7MDT,M3.2.0,M11.1.0'],
+ ['US Arizona','MST7'],['US Pacific','PST8PDT,M3.2.0,M11.1.0'],['US Alaska','AKST9AKDT,M3.2.0,M11.1.0'],['US Hawaii','HST10'],
+ ['UK / Ireland','GMT0BST,M3.5.0/1,M10.5.0'],['Central Europe','CET-1CEST,M3.5.0,M10.5.0/3'],['Australia Eastern','AEST-10AEDT,M10.1.0,M4.1.0/3'],
+ ['UTC','UTC0'],['Other...','']];
+$('tz').innerHTML=ZONES.map((z,i)=>`<option value="${i}">${z[0]}</option>`).join('');
+$('tz').onchange=()=>{$('tzc').style.display=ZONES[$('tz').value][1]?'none':''};
+function esc(s){return s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+async function status(){const s=await (await fetch('/api/status',{cache:'no-store'})).json();const w=s.wifi;
+ $('now').innerHTML=w.connected?`<span class="ok">Connected to ${esc(w.ssid)}</span><br><span class="m">Open <a href="http://${s.hostname}.local">http://${s.hostname}.local</a> or <a href="http://${w.ip}">http://${w.ip}</a> on your home Wi-Fi.</span>`
+  :(w.ssid?`<span class="alert">Not connected to ${esc(w.ssid)}</span>`:'<span class="m">No home network set yet.</span>')+(w.hotspot?`<br><span class="m">You're on the setup hotspot "${esc(w.hotspot_ssid)}".</span>`:'');
+ return s}
+(async()=>{try{const s=await status();if(!$('ssid').value)$('ssid').value=s.wifi.ssid||'';
+ const i=ZONES.findIndex(z=>z[1]==s.timezone);if(i>=0)$('tz').value=i;else{$('tz').value=ZONES.length-1;$('tzc').value=s.timezone;$('tzc').style.display=''}
+ if(!s.wifi_setup){$('save').disabled=true;$('msg').textContent='Wi-Fi setup is not available here.'}}catch(e){$('now').textContent='Could not reach Aquarium HQ.'}})();
+$('scan').onclick=async()=>{$('scan').textContent='Searching...';try{const r=await (await fetch('/api/wifi/scan')).json();
+ $('nets').innerHTML=r.networks.map(n=>`<li data-s="${esc(n.ssid)}">${esc(n.ssid)}<span>${n.secure?'locked ':''}${n.rssi} dBm</span></li>`).join('')||'<li>None found</li>';
+ for(const li of $('nets').children)li.onclick=()=>{if(li.dataset.s){$('ssid').value=li.dataset.s;$('pass').focus()}}}
+ catch(e){$('nets').innerHTML='<li>Scan failed</li>'}$('scan').textContent='Find networks'};
+$('f').onsubmit=async ev=>{ev.preventDefault();const tz=ZONES[$('tz').value][1]||$('tzc').value.trim();const m=$('msg');
+ m.className='m';m.textContent='Saving...';$('save').disabled=true;
+ try{const r=await fetch('/api/wifi',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ssid:$('ssid').value,password:$('pass').value,timezone:tz})});
+  const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);
+  m.textContent='Saved. Connecting to '+$('ssid').value+'...';
+  for(let i=0;i<20;i++){await new Promise(r=>setTimeout(r,2000));try{const s=await status();
+   if(s.wifi.connected&&s.wifi.ssid==$('ssid').value){m.className='m ok';m.textContent='Connected. The setup hotspot turns off in about 2 minutes: rejoin your home Wi-Fi and use the address above.';$('save').disabled=false;return}}catch(e){}}
+  m.className='m alert';m.textContent='Not connected yet. Check the password and that the network is 2.4 GHz; the screen shows the status too.'}
+ catch(e){m.className='m alert';m.textContent='Not saved: '+e.message}$('save').disabled=false};
+</script></body></html>)HTML";

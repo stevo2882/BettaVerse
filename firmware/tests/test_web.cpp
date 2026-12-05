@@ -1,0 +1,200 @@
+// Unit tests for web_api.cpp: the phone API routes against a real store in a temp folder.
+#include "web_api.h"
+#include <ArduinoJson.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <string>
+#include <unistd.h>
+
+static int g_fail = 0, g_checks = 0;
+#define CHECK(cond) do { g_checks++; if (!(cond)) { g_fail++; \
+  printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); } } while (0)
+
+static std::string g_dir;
+static Store g_store;
+static std::string g_saved_ssid, g_saved_tz;
+
+static std::string fake_scan() { return R"({"networks":[{"ssid":"Home","rssi":-50,"secure":true}]})"; }
+static bool fake_save(const char* ssid, const char*, const char* tz, char*, size_t) {
+  g_saved_ssid = ssid;
+  g_saved_tz = tz;
+  return true;
+}
+
+static WebEnv env(int64_t epoch = 1733300000) {
+  WebEnv e = {};
+  e.store = &g_store;
+  e.now = {true, epoch, 5, 1000};
+  e.tank_name = "Betta tank";
+  snprintf(e.net.hostname, sizeof e.net.hostname, "aquarium");
+  snprintf(e.net.hotspot_ip, sizeof e.net.hotspot_ip, "192.168.4.1");
+  snprintf(e.net.timezone, sizeof e.net.timezone, "UTC0");
+  e.scan_json = fake_scan;
+  e.save_wifi = fake_save;
+  return e;
+}
+
+static WebResponse call(const char* method, const char* path, const std::string& body = "", WebEnv e = env()) {
+  WebRequest r;
+  r.method = method;
+  std::string p = path;
+  size_t q = p.find('?');
+  r.path = p.substr(0, q);
+  if (q != std::string::npos) r.query = p.substr(q + 1);
+  r.body = body;
+  WebResponse res;
+  web_handle(r, e, &res);
+  return res;
+}
+
+static JsonDocument parse(const WebResponse& r) {
+  JsonDocument d;
+  if (deserializeJson(d, r.body)) printf("  not JSON: %s\n", r.body.c_str());
+  return d;
+}
+
+static void test_pages() {
+  WebResponse r = call("GET", "/");
+  CHECK(r.status == 200 && strstr(r.type, "text/html") && r.body.find("Log a reading") != std::string::npos);
+  r = call("GET", "/setup");
+  CHECK(r.status == 200 && r.body.find("Wi-Fi setup") != std::string::npos);
+  CHECK(call("POST", "/").status == 405);
+  CHECK(call("GET", "/nope").status == 404);
+  CHECK(call("GET", "/api/nope").status == 404);
+  CHECK(call("DELETE", "/api/readings").status == 405);
+}
+
+static void test_captive_portal() {
+  WebEnv e = env();
+  e.net.hotspot = true;   // hotspot on, not on the home network: everything leads to setup
+  WebResponse r = call("GET", "/", "", e);
+  CHECK(r.body.find("Wi-Fi setup") != std::string::npos);
+  r = call("GET", "/hotspot-detect.html", "", e);
+  CHECK(r.status == 302 && r.location == "http://192.168.4.1/setup");
+  r = call("GET", "/generate_204", "", e);
+  CHECK(r.status == 302);
+  CHECK(call("GET", "/api/nope", "", e).status == 404);   // the API is never redirected
+  CHECK(call("GET", "/api/summary", "", e).status == 200);
+  e.net.connected = true;   // both: the normal page again
+  CHECK(call("GET", "/", "", e).body.find("Log a reading") != std::string::npos);
+  CHECK(call("GET", "/generate_204", "", e).status == 404);
+}
+
+static void test_save_and_read() {
+  JsonDocument d = parse(call("GET", "/api/summary"));
+  CHECK(!strcmp(d["overall_status"] | "", "unknown") && d["metrics"].size() == 0);
+
+  WebResponse r = call("POST", "/api/readings", R"({"metric":"ph","value":7.9,"client_ref":"abc-1"})");
+  CHECK(r.status == 201);
+  CHECK(parse(r)["duplicate"] == false);
+  r = call("POST", "/api/readings", R"({"metric":"ph","value":7.9,"client_ref":"abc-1"})");   // a retry
+  CHECK(r.status == 200 && parse(r)["duplicate"] == true);
+  CHECK(g_store.stats().records == 1);
+  // the same ref from another source is a different save
+  CHECK(call("POST", "/api/readings", R"({"metric":"ph","value":7.0,"source_id":"script","client_ref":"abc-1"})").status == 201);
+  CHECK(call("POST", "/api/readings", R"({"metric":"nitrate_ppm","value":10})").status == 201);
+
+  d = parse(call("GET", "/api/summary", "", env(1733300060)));
+  CHECK(!strcmp(d["metrics"]["ph"]["status"] | "", "ok"));        // 7.0, the latest
+  CHECK(!strcmp(d["metrics"]["ph"]["unit"] | "", "pH"));
+  CHECK(d["metrics"]["ph"]["age_seconds"] == 60);
+  CHECK(d["clock_set"] == true && d["storage_ok"] == true);
+
+  d = parse(call("GET", "/api/readings?metric=ph"));
+  CHECK(d["readings"].size() == 2);
+  CHECK(!strcmp(d["readings"][0]["source_id"] | "", "script"));
+  CHECK(!strcmp(d["readings"][1]["status"] | "", "warning"));
+  CHECK(parse(call("GET", "/api/readings?limit=1"))["readings"].size() == 1);
+  CHECK(parse(call("GET", "/api/readings"))["readings"].size() == 3);
+  CHECK(call("GET", "/api/readings?metric=tds_ppm").status == 400);
+
+  CHECK(call("POST", "/api/care-events", R"({"event_type":"water_change","amount_percent":30,"client_ref":"c1"})").status == 201);
+  CHECK(call("POST", "/api/care-events", R"({"event_type":"water_change","amount_percent":30,"client_ref":"c1"})").status == 200);
+  CHECK(call("POST", "/api/care-events", R"({"event_type":"feeding"})").status == 201);
+  d = parse(call("GET", "/api/care-events?limit=5"));
+  CHECK(d["care_events"].size() == 2 && !strcmp(d["care_events"][0]["event_type"] | "", "feeding"));
+  d = parse(call("GET", "/api/summary"));
+  CHECK(d["last_water_change_logged"] == true && d["last_water_change_age_seconds"] == 0);
+}
+
+static void test_bad_input() {
+  uint32_t before = g_store.stats().records;
+  WebResponse r = call("POST", "/api/readings", R"({"metric":"ph","value":15})");
+  CHECK(r.status == 400 && !strcmp(parse(r)["error"] | "", "ph must be between 0 and 14"));
+  r = call("POST", "/api/readings", R"({"metric":"ph","value":7,"source_type":"guess"})");
+  CHECK(r.status == 400);
+  r = call("POST", "/api/readings", R"({"metric":"ph","value":7,"client_ref":"has space"})");
+  CHECK(r.status == 400);
+  CHECK(call("POST", "/api/readings", "not json").status == 400);
+  CHECK(call("POST", "/api/care-events", R"({"event_type":"dance"})").status == 400);
+  CHECK(call("POST", "/api/care-events", R"({"event_type":"water_change","amount_percent":150})").status == 400);
+  CHECK(g_store.stats().records == before);
+}
+
+static void test_status_and_metrics() {
+  JsonDocument d = parse(call("GET", "/api/status"));
+  CHECK(d["wifi"]["connected"] == false && d["wifi"]["ip"].isNull());
+  CHECK(!strcmp(d["hostname"] | "", "aquarium") && !strcmp(d["timezone"] | "", "UTC0"));
+  CHECK(d["clock_set"] == true && d["time"] == 1733300000);
+  CHECK(d["storage"]["ok"] == true && d["storage"]["records"] == g_store.stats().records);
+  CHECK(d["wifi_setup"] == true);
+  d = parse(call("GET", "/api/metrics"));
+  CHECK(d["metrics"].size() == M_COUNT && d["care_types"].size() == 7);
+}
+
+static void test_wifi_setup() {
+  JsonDocument d = parse(call("GET", "/api/wifi/scan"));
+  CHECK(!strcmp(d["networks"][0]["ssid"] | "", "Home"));
+  WebResponse r = call("POST", "/api/wifi", R"({"ssid":"Home","password":"secret123","timezone":"EST5EDT,M3.2.0,M11.1.0"})");
+  CHECK(r.status == 200 && g_saved_ssid == "Home" && g_saved_tz == "EST5EDT,M3.2.0,M11.1.0");
+  CHECK(call("POST", "/api/wifi", R"({"ssid":"Open","password":""})").status == 200);   // open network
+  CHECK(call("POST", "/api/wifi", R"({"ssid":"","password":"secret123"})").status == 400);
+  CHECK(call("POST", "/api/wifi", R"({"ssid":"Home","password":"short"})").status == 400);
+  CHECK(call("POST", "/api/wifi", R"({"ssid":"Home","password":"secret123","timezone":"Bad Zone"})").status == 400);
+  CHECK(call("POST", "/api/wifi", R"({"ssid":"Home","password":"secret123","timezone":"<+0530>-5:30"})").status == 200);
+  WebEnv e = env();
+  e.scan_json = nullptr;
+  e.save_wifi = nullptr;
+  CHECK(call("GET", "/api/wifi/scan", "", e).status == 404);
+  CHECK(call("POST", "/api/wifi", R"({"ssid":"Home"})", e).status == 404);
+}
+
+static void test_csv() {
+  WebResponse r = call("GET", "/api/export.csv");
+  CHECK(r.status == 200 && r.stream_csv && r.attachment == "aquarium-hq.csv");
+  std::string csv;
+  web_stream_csv(g_store, [](void* ctx, const char* d, size_t n) { ((std::string*)ctx)->append(d, n); }, &csv);
+  CHECK(csv.find("time_utc,epoch,type,") == 0);
+  CHECK(csv.find(",reading,ph,7.9,pH,warning,manual,phone,abc-1,5,1000\n") != std::string::npos);
+  CHECK(csv.find(",care,water_change,30,%,,,,c1,5,1000\n") != std::string::npos);
+  int lines = 0;
+  for (char c : csv) lines += c == '\n';
+  CHECK(lines == 1 + (int)g_store.stats().records);
+}
+
+static void test_query() {
+  CHECK(web_query_value("metric=ph&limit=20", "limit") == "20");
+  CHECK(web_query_value("metric=ph&limit=20", "metric") == "ph");
+  CHECK(web_query_value("xmetric=1&metric=nitrate_ppm", "metric") == "nitrate_ppm");
+  CHECK(web_query_value("a=b%20c+d%2", "a") == "b c d%2");
+  CHECK(web_query_value("", "a").empty() && web_query_value("a", "a").empty());
+}
+
+int main() {
+  char tmpl[] = "/tmp/aqhq-web-XXXXXX";
+  g_dir = mkdtemp(tmpl);
+  g_store.open(g_dir.c_str());
+  test_pages();
+  test_captive_portal();
+  test_save_and_read();
+  test_bad_input();
+  test_status_and_metrics();
+  test_wifi_setup();
+  test_csv();
+  test_query();
+  std::string cmd = "rm -rf '" + g_dir + "'";
+  if (system(cmd.c_str()) != 0) printf("warning: could not remove %s\n", g_dir.c_str());
+  printf("%d checks, %d failed\n", g_checks, g_fail);
+  return g_fail ? 1 : 0;
+}
