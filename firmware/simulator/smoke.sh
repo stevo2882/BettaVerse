@@ -58,6 +58,10 @@ if [ $up = 1 ]; then
     "curl -sf -X POST localhost:$port/api/readings -d '{\"metric\":\"ph\",\"value\":7.2,\"client_ref\":\"smoke1\"}' | grep -q '\"ok\":true'"
   check "GET /api/summary shows it" "curl -sf localhost:$port/api/summary | grep -q '7.2'"
   check "GET /api/trend shows it" "curl -sf 'localhost:$port/api/trend?metric=ph&days=7' | grep -q '\"readings\":1'"
+  check "POST /api/import: own export is all duplicates" \
+    "curl -sf localhost:$port/api/export.csv | curl -sf -X POST -H 'Content-Type: text/csv' --data-binary @- localhost:$port/api/import | grep -q '\"stored\":0,\"duplicates\":1,'"
+  check "POST /api/import stores a new row" \
+    "printf 'type,metric_or_event,value,epoch\\nreading,nitrate_ppm,15,1733011200\\n' | curl -sf -X POST -H 'Content-Type: text/csv' --data-binary @- localhost:$port/api/import | grep -q '\"stored\":1,'"
   check "pH 15 is refused (400)" \
     "[ \"\$(curl -s -o /dev/null -w '%{http_code}' -X POST localhost:$port/api/readings -d '{\"metric\":\"ph\",\"value\":15}')\" = 400 ]"
 else

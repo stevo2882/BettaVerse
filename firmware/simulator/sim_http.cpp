@@ -82,14 +82,22 @@ static void serve(int fd, WebEnv env) {
     p = e + 2;
   }
   req.body = in.substr(head_end + 4);
-  while (req.body.size() < length && length < 65536) {
+  const size_t MAX_BODY = 1 << 20;   // the phone page sends imports in ~10 KB pieces
+  bool too_big = length > MAX_BODY;
+  while (!too_big && req.body.size() < length) {
     ssize_t r = recv(fd, buf, sizeof buf, 0);
     if (r <= 0) break;
     req.body.append(buf, (size_t)r);
   }
 
   WebResponse res;
-  web_handle(req, env, &res);
+  if (too_big) {   // never hand a cut-off body to the routes
+    res.status = 413;
+    res.type = "application/json";
+    res.body = "{\"ok\":false,\"error\":\"request too large\"}";
+  } else {
+    web_handle(req, env, &res);
+  }
   char head[512];
   int n = snprintf(head, sizeof head, "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nConnection: close\r\nCache-Control: no-store\r\n",
                    res.status, reason(res.status), res.type);
