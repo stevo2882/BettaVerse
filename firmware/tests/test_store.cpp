@@ -537,6 +537,119 @@ static void test_trend() {
   CHECK(ordered && inside);
   m.trend(clock_now(T), M_TEMP, 1 * DAY, &t);    // newest segment only
   CHECK(t.readings == DAY / 300);
+  // Old rows imported afterwards (into the newest segment) mustn't stop the reading early,
+  // and the recent list stays newest-first by time.
+  std::vector<ImportRow> old;
+  for (int i = 0; i < 50; i++) {
+    ImportRow r = {};
+    r.type = 'R';
+    r.metric = M_TEMP;
+    r.value = 70;
+    r.epoch = T - 200 * (int64_t)DAY + i * 3600;
+    old.push_back(r);
+  }
+  std::vector<AddStatus> st;
+  CHECK(m.import_rows(old, &st) && st[0] == AddStatus::Stored);
+  m.trend(clock_now(T), M_TEMP, 30 * DAY, &t);
+  CHECK(t.readings == (uint32_t)N);
+  CHECK_NEAR(t.min, 78.0f);
+  m.trend(clock_now(T), M_TEMP, 365 * DAY, &t);
+  CHECK(t.readings == (uint32_t)N + 50);
+  std::vector<Entry> v;
+  m.recent('R', M_TEMP, 5, &v);
+  CHECK(v.size() == 5 && v[0].epoch == T - 300 && v[4].epoch == T - 5 * 300);
+  rm_rf(dir);
+}
+
+// ---------------- CSV import ----------------
+static ImportRow irow(char type, int metric, const char* event, float v, int64_t epoch, const char* src = "phone") {
+  ImportRow r = {};
+  r.type = type;
+  r.metric = metric;
+  snprintf(r.event_type, sizeof r.event_type, "%s", event);
+  r.value = v;
+  r.epoch = epoch;
+  snprintf(r.source_id, sizeof r.source_id, "%s", src);
+  return r;
+}
+
+static void test_import() {
+  const int64_t T = 1765000000;
+  const uint32_t DAY = 86400;
+  std::string dir = temp_dir();
+  Store s;
+  CHECK(s.open(dir.c_str()));
+  CHECK(s.add_reading(clock_now(T), M_PH, 7.0f, "manual", "touchscreen", "r1") == AddStatus::Stored);
+  CHECK(s.add_care(clock_now(T - DAY), "water_change", 25, nullptr) == AddStatus::Stored);
+
+  std::vector<ImportRow> rows = {
+    irow('R', M_PH, "", 6.8f, T - 10 * DAY),            // 0 older: stored, not the latest
+    irow('R', M_PH, "", 7.0f, T),                       // 1 same as the stored one: duplicate
+    irow('R', M_NO3, "", 15, T - 2 * DAY, "bad id!"),   // 2 stored, source_id becomes "csv"
+    irow('R', M_NO3, "", 15, T - 2 * DAY),              // 3 twice in one batch: duplicate
+    irow('R', M_PH, "", 15, T - DAY),                   // 4 implausible: invalid
+    irow('R', M_PH, "", 7.1f, 0),                       // 5 no time: invalid
+    irow('C', 0, "water_change", 50, T - 30 * DAY),     // 6 older water change: stored
+    irow('C', 0, "dance", NAN, T - DAY),                // 7 unknown event: invalid
+    irow('C', 0, "feeding", NAN, T - 3 * DAY),          // 8 stored
+  };
+  std::vector<AddStatus> st;
+  uint32_t before = s.stats().records;
+  CHECK(s.import_rows(rows, &st));
+  CHECK(st.size() == rows.size());
+  const AddStatus S = AddStatus::Stored, D = AddStatus::Duplicate, I = AddStatus::Invalid;
+  AddStatus want[] = {S, D, S, D, I, I, S, I, S};
+  for (size_t i = 0; i < rows.size(); i++) CHECK(st[i] == want[i]);
+  CHECK(s.stats().records == before + 4);
+
+  Snapshot snap;
+  s.snapshot(clock_now(T + 60), &snap);
+  CHECK_NEAR(snap.m[M_PH].value, 7.0f);                 // the import was older
+  CHECK(!strcmp(snap.m[M_PH].source, "manual"));
+  CHECK_NEAR(snap.m[M_NO3].value, 15);                  // nothing newer: the import shows
+  CHECK(!strcmp(snap.m[M_NO3].source, "import"));
+  CHECK(snap.water_change_age_s == (int32_t)(DAY + 60)); // not the older imported one
+
+  // a newer import does become the latest
+  CHECK(s.import_rows({irow('R', M_PH, "", 7.4f, T + 30)}, &st) && st[0] == S);
+  s.snapshot(clock_now(T + 60), &snap);
+  CHECK_NEAR(snap.m[M_PH].value, 7.4f);
+
+  // imports don't push phone retry refs out of the 128-ref memory
+  std::vector<ImportRow> many;
+  for (int i = 0; i < 300; i++) many.push_back(irow('R', M_NO2, "", 0, T - 40 * DAY + i * 60));
+  CHECK(s.import_rows(many, &st));
+  CHECK(s.add_reading(clock_now(T + 90), M_PH, 7.0f, "manual", "touchscreen", "r1") == AddStatus::Duplicate);
+
+  // the same rows again after a restart: all duplicates (index rebuilt from the log),
+  // and the latest values come back the same
+  Store s2;
+  CHECK(s2.open(dir.c_str()));
+  CHECK(s2.stats().records == s.stats().records);
+  Snapshot snap2;
+  s2.snapshot(clock_now(T + 60), &snap2);
+  CHECK_NEAR(snap2.m[M_PH].value, 7.4f);
+  CHECK_NEAR(snap2.m[M_NO3].value, 15);
+  CHECK(snap2.water_change_age_s == (int32_t)(DAY + 60));
+  CHECK(s2.import_rows(rows, &st));
+  int dups = 0;
+  for (AddStatus a : st) dups += a == D;
+  CHECK(dups == 6);   // 4 stored before + the 2 duplicates; the invalid ones stay invalid
+  s2.import_end();
+  CHECK(s2.import_rows(many, &st) && st[0] == D && st[299] == D);
+
+  // Recent: newest by time, so the old imports don't push the device's own readings out
+  std::vector<Entry> v;
+  s2.recent('R', -1, 3, &v);
+  CHECK(v.size() == 3);
+  CHECK(v[0].epoch == T + 30 && v[1].epoch == T && v[2].epoch == T - 2 * DAY);
+  s2.recent('R', M_NO2, 2, &v);
+  CHECK(v.size() == 2 && v[0].epoch == T - 40 * DAY + 299 * 60 && v[1].epoch == T - 40 * DAY + 298 * 60);
+
+  // exported rows of the imported data carry source_type import and a csv: ref
+  s2.recent('R', M_NO3, 5, &v);
+  CHECK(v.size() == 1 && !strcmp(v[0].source_type, "import") && !strcmp(v[0].source_id, "csv"));
+  CHECK(!strncmp(v[0].client_ref, "csv:", 4) && v[0].epoch == T - 2 * DAY);
   rm_rf(dir);
 }
 
@@ -550,6 +663,7 @@ int main() {
   test_history_and_export();
   test_care_types_list();
   test_trend();
+  test_import();
   test_file_format();
   test_client_ref();
   test_validation();

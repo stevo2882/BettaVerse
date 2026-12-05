@@ -39,6 +39,17 @@ struct Entry {
   char     client_ref[41];
 };
 
+// One row of a CSV import (a restore from an export): a reading or care event with its
+// own time.
+struct ImportRow {
+  char     type;            // 'R' or 'C'
+  int      metric;          // readings: MetricId
+  char     event_type[24];  // care events
+  float    value;           // readings: value; care: amount (NaN = none)
+  int64_t  epoch;           // when it happened (UTC), > 0
+  char     source_id[41];   // readings: kept from the file ("csv" if missing)
+};
+
 // Care event types the store accepts, for clients that list them.
 extern const char* const STORE_CARE_TYPES[];
 extern const int STORE_CARE_TYPE_COUNT;
@@ -74,6 +85,14 @@ class Store {
   // One metric's readings from the last window_s seconds (see Trend in api.h). Reads
   // segments newest first and stops at the first one older than the window.
   void trend(const Now& now, int metric, uint32_t window_s, Trend* out) const;
+  // CSV import. Rows already in the log (same type, metric or event, time and value: an
+  // export of this device, or a file imported before) are Duplicate; bad rows are
+  // Invalid; the rest are stored with source_type "import" in one write, so a power cut
+  // keeps all or none of a batch. status gets one entry per row. Returns false, with
+  // nothing stored, if the write fails. An imported row only shows as a metric's latest
+  // value if it's newer than what's there.
+  bool import_rows(const std::vector<ImportRow>& rows, std::vector<AddStatus>* status);
+  void import_end();   // frees the duplicate index (rebuilt by the next import)
   // Every reading and care event, oldest first; fn returns false to stop early.
   // Reads the whole log twice (once for clock records), for CSV export.
   bool for_each(bool (*fn)(const Entry& e, void* ctx), void* ctx) const;
@@ -99,7 +118,9 @@ class Store {
   void apply_line(char* line);
   // Reads one segment's complete lines; false if it's missing or another version.
   bool read_segment(uint32_t n, void (*fn)(char* line, void* ctx), void* ctx) const;
-  bool append_line(const std::string& line);
+  bool append_line(const std::string& line, uint32_t records = 1);
+  void build_keys();
+  bool has_key(uint64_t k) const;
   void remember_clock(uint32_t boot, int64_t start);
   void date_record(Rec& r) const;
   void remember_ref(const std::string& key);
@@ -120,4 +141,9 @@ class Store {
   std::vector<std::string> refs_;  // recent client_ref keys, oldest first
   std::vector<BootClock> clocks_;  // recent boots whose start time is known, oldest first
   Stats       stats_ = {};
+  // CSV import's duplicate check: keys of the dated records (sorted), plus those added
+  // since (unsorted, merged in now and then). Valid while records == keys_records_.
+  std::vector<uint64_t> keys_, keys_new_;
+  bool        keys_ok_ = false;
+  uint32_t    keys_records_ = 0;
 };

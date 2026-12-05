@@ -168,6 +168,13 @@ static char parse_line(char* line, Entry* e) {
   return 0;
 }
 
+// Imported rows carry a client_ref starting "csv:". They can be older than what's there,
+// so they only become a metric's latest (or the last water change) if they're newer.
+static bool is_import_ref(const char* ref) { return !strncmp(ref, "csv:", 4); }
+template <class R> static bool newer(const R& cur, int64_t epoch) {
+  return !cur.valid || (cur.epoch > 0 && epoch > cur.epoch);
+}
+
 void Store::apply_line(char* line) {
   Entry e;
   char t = parse_line(line, &e);
@@ -182,11 +189,14 @@ void Store::apply_line(char* line) {
   if (t == 'R') {
     r.value = e.value;
     snprintf(r.source, sizeof r.source, "%s", e.source_type);
-    latest_[e.metric] = r;   // append order: the last line for a metric is the latest
-    if (e.client_ref[0]) remember_ref(std::string(e.source_id) + "|" + e.client_ref);
+    bool imp = is_import_ref(e.client_ref);
+    // append order: the last line for a metric is the latest (imports: if newer)
+    if (!imp || newer(latest_[e.metric], r.epoch)) latest_[e.metric] = r;
+    if (e.client_ref[0] && !imp) remember_ref(std::string(e.source_id) + "|" + e.client_ref);
   } else {
-    if (!strcmp(e.event_type, "water_change")) water_change_ = r;
-    if (e.client_ref[0]) remember_ref(std::string("C|") + e.client_ref);
+    bool imp = is_import_ref(e.client_ref);
+    if (!strcmp(e.event_type, "water_change") && (!imp || newer(water_change_, r.epoch))) water_change_ = r;
+    if (e.client_ref[0] && !imp) remember_ref(std::string("C|") + e.client_ref);
   }
   any_ = true;
   stats_.records++;
@@ -216,7 +226,7 @@ bool Store::seen_ref(const std::string& key) const {
   return std::find(refs_.begin(), refs_.end(), key) != refs_.end();
 }
 
-bool Store::append_line(const std::string& line) {
+bool Store::append_line(const std::string& line, uint32_t records) {
   bool new_seg = cur_seg_ == 0 || !cur_writable_ || cur_size_ + line.size() > SEGMENT_BYTES;
   if (new_seg) { cur_seg_++; cur_size_ = 0; needs_newline_ = false; }
   std::string out;
@@ -239,7 +249,7 @@ bool Store::append_line(const std::string& line) {
   needs_newline_ = false;
   cur_size_ += out.size();
   stats_.bytes += out.size();
-  stats_.records++;
+  stats_.records += records;
   return true;
 }
 
@@ -414,6 +424,11 @@ void Store::recent(char type, int metric, size_t limit, std::vector<Entry>* out)
   c.type = type;
   c.metric = metric;
   for (const BootClock& b : clocks_) c.clocks.add(b.boot, b.start);
+  // Log order is time order, except for CSV imports (appended later, with their own,
+  // usually older, times). Those are collected apart and merged in by time, and only
+  // the device's own records count towards the limit for when to stop reading.
+  std::vector<Entry> imports;
+  auto by_time = [](const Entry& a, const Entry& b) { return a.epoch > b.epoch; };
   for (size_t i = segs_.size(); i-- > 0 && out->size() < limit;) {
     c.seg.clear();
     read_segment(segs_[i], [](char* line, void* p) {
@@ -425,9 +440,132 @@ void Store::recent(char type, int metric, size_t limit, std::vector<Entry>* out)
     }, &c);
     for (size_t j = c.seg.size(); j-- > 0 && out->size() < limit;) {
       c.clocks.date(c.seg[j]);
-      out->push_back(c.seg[j]);
+      if (is_import_ref(c.seg[j].client_ref)) imports.push_back(c.seg[j]);
+      else out->push_back(c.seg[j]);
+    }
+    if (imports.size() > 2 * limit + 64) {   // keep only the newest few
+      std::partial_sort(imports.begin(), imports.begin() + limit, imports.end(), by_time);
+      imports.resize(limit);
     }
   }
+  if (imports.empty()) return;
+  // Imports in the older segments that weren't read are left out: that only matters if
+  // a file with times newer than readings saved after it was imported.
+  std::stable_sort(imports.begin(), imports.end(), by_time);
+  std::vector<Entry> own;
+  own.swap(*out);
+  size_t a = 0, b = 0;
+  while (out->size() < limit && (a < own.size() || b < imports.size())) {
+    // A record of the device's own without a time (clock not set) counts as newest.
+    int64_t ta = a < own.size() ? (own[a].epoch > 0 ? own[a].epoch : INT64_MAX) : INT64_MIN;
+    int64_t tb = b < imports.size() ? imports[b].epoch : INT64_MIN;
+    out->push_back(ta >= tb ? own[a++] : imports[b++]);
+  }
+}
+
+// ---- CSV import ----
+
+// What makes two records the same for import: type, metric or event, time, and the
+// value as stored ("%.6g"). FNV-1a, 64 bits.
+static uint64_t record_key(char type, const char* what, int64_t epoch, float value) {
+  char buf[96], val[24] = "";
+  if (value == value) snprintf(val, sizeof val, "%.6g", value);
+  int n = snprintf(buf, sizeof buf, "%c|%s|%lld|%s", type, what, (long long)epoch, val);
+  uint64_t h = 1469598103934665603ULL;
+  for (int i = 0; i < n && i < (int)sizeof buf; i++) { h ^= (uint8_t)buf[i]; h *= 1099511628211ULL; }
+  return h;
+}
+
+// One pass over the log (a few ms per segment). Only dated records can match a row.
+void Store::build_keys() {
+  keys_.clear();
+  keys_new_.clear();
+  for_each([](const Entry& e, void* p) {
+    if (e.epoch > 0)
+      ((std::vector<uint64_t>*)p)->push_back(
+          record_key(e.type, e.type == 'R' ? metric_spec(e.metric).key : e.event_type, e.epoch, e.value));
+    return true;
+  }, &keys_);
+  std::sort(keys_.begin(), keys_.end());
+  keys_ok_ = true;
+  keys_records_ = stats_.records;
+}
+
+bool Store::has_key(uint64_t k) const {
+  if (std::binary_search(keys_.begin(), keys_.end(), k)) return true;
+  for (uint64_t n : keys_new_) if (n == k) return true;
+  return false;
+}
+
+bool Store::import_rows(const std::vector<ImportRow>& rows, std::vector<AddStatus>* status) {
+  status->assign(rows.size(), AddStatus::Invalid);
+  if (!open_) { status->assign(rows.size(), AddStatus::IoError); return false; }
+  if (!keys_ok_ || keys_records_ != stats_.records) build_keys();   // the log changed since
+  std::string out;
+  std::vector<uint64_t> added;
+  std::vector<size_t> stored;   // row indexes written
+  for (size_t i = 0; i < rows.size(); i++) {
+    const ImportRow& r = rows[i];
+    bool reading = r.type == 'R';
+    if (r.epoch <= 0 || (!reading && r.type != 'C')) continue;
+    if (reading && (r.metric < 0 || r.metric >= M_COUNT || !metric_plausible(r.metric, r.value))) continue;
+    if (!reading && (!one_of(r.event_type, STORE_CARE_TYPES) ||
+                     (r.value == r.value && (r.value < 0 || r.value > 100)))) continue;
+    char val[24] = "";
+    if (r.value == r.value) snprintf(val, sizeof val, "%.6g", r.value);
+    float v = r.value == r.value ? strtof(val, nullptr) : NAN;   // as it will be stored
+    const char* what = reading ? metric_spec(r.metric).key : r.event_type;
+    uint64_t k = record_key(r.type, what, r.epoch, v);
+    bool dup = has_key(k);
+    for (uint64_t a : added) if (a == k) dup = true;   // twice in this batch
+    if (dup) { (*status)[i] = AddStatus::Duplicate; continue; }
+    char ref[24], line[MAX_LINE];
+    snprintf(ref, sizeof ref, "csv:%016llx", (unsigned long long)k);
+    if (reading)
+      snprintf(line, sizeof line, "R,%lld,0,0,%s,%s,import,%s,%s\n", (long long)r.epoch, what, val,
+               valid_id(r.source_id, false) ? r.source_id : "csv", ref);
+    else
+      snprintf(line, sizeof line, "C,%lld,0,0,%s,%s,%s\n", (long long)r.epoch, what, val, ref);
+    out += line;
+    added.push_back(k);
+    stored.push_back(i);
+  }
+  if (stored.empty()) return true;
+  if (!append_line(out, (uint32_t)stored.size())) {
+    for (size_t i : stored) (*status)[i] = AddStatus::IoError;
+    return false;
+  }
+  for (size_t i : stored) {
+    const ImportRow& r = rows[i];
+    (*status)[i] = AddStatus::Stored;
+    Rec rec;
+    rec.valid = true;
+    rec.epoch = r.epoch;
+    if (r.type == 'R') {
+      char val[24];
+      snprintf(val, sizeof val, "%.6g", r.value);
+      rec.value = strtof(val, nullptr);
+      snprintf(rec.source, sizeof rec.source, "import");
+      if (newer(latest_[r.metric], r.epoch)) latest_[r.metric] = rec;
+    } else if (!strcmp(r.event_type, "water_change") && newer(water_change_, r.epoch)) {
+      water_change_ = rec;
+    }
+  }
+  any_ = true;
+  keys_new_.insert(keys_new_.end(), added.begin(), added.end());
+  if (keys_new_.size() > 512) {   // keep has_key() quick
+    keys_.insert(keys_.end(), keys_new_.begin(), keys_new_.end());
+    std::sort(keys_.begin(), keys_.end());
+    keys_new_.clear();
+  }
+  keys_records_ = stats_.records;
+  return true;
+}
+
+void Store::import_end() {
+  std::vector<uint64_t>().swap(keys_);
+  std::vector<uint64_t>().swap(keys_new_);
+  keys_ok_ = false;
 }
 
 void Store::trend(const Now& now, int metric, uint32_t window_s, Trend* out) const {
@@ -454,7 +592,12 @@ void Store::trend(const Now& now, int metric, uint32_t window_s, Trend* out) con
       c.clocks.date(e);
       uint32_t age;
       if (!age_of(e.epoch, e.boot, e.up_s, now, &age)) { out->undated++; continue; }
-      if (age > window_s) { older = true; continue; }   // a later clockless one may still be in
+      if (age > window_s) {
+        // Older segments only hold older records of the device's own; a CSV import can
+        // put old rows anywhere, so those don't stop the reading.
+        if (!is_import_ref(e.client_ref)) older = true;
+        continue;
+      }
       pts.push_back({age, e.value});
     }
   }
