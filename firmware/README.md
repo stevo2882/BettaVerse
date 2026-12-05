@@ -76,14 +76,19 @@ GitHub Actions runs the same script on every change under `firmware/`.
 the phone page at `http://localhost:8080`. See [simulator/README.md](simulator/README.md).
 
 ## Known limits / next steps
-- Trends and Settings tabs are drawn but not wired yet.
+- Settings shows Wi-Fi (status, IP, signal, phone address or how to join the hotspot), the
+  clock and timezone, storage use, uptime and build, and has **Forget Wi-Fi** (tap twice):
+  it clears the saved network and turns the setup hotspot on. Trends isn't wired yet.
 - The panel only supports full-frame updates, so the sketch uses LVGL FULL render mode;
   keep screens static and avoid big animations.
 - Thresholds live in `metrics.cpp`; status, validation and the Log screen hint all use them.
 - The first boot formats the LittleFS partition (empty history). Flashing a different
   `partitions.csv` layout erases it.
 - Host tests: `cd firmware/tests && cmake -B build && cmake --build build -j && ctest --test-dir build`
-  checks the store, the JSON against `docs/contract/` and every web route (CI runs it).
+  checks the store, the JSON against `docs/contract/`, every web route, and (with node) that
+  the pages' scripts parse and only look up ids that exist. CI also builds the simulator and
+  runs `simulator/smoke.sh`: a screenshot of every scenario (kept as a CI artifact) and a
+  phone-server check.
 - Saves, Wi-Fi and web requests run in a background task on core 0 (they never stall the
   screen); the serial log shows `[store] reading ph=7: stored` for each save.
 - `tools/flash.sh --erase aquarium_hq_screen` wipes the board first: stored readings and the
