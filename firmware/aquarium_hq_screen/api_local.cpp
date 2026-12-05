@@ -35,6 +35,13 @@ static volatile bool     g_result_ok = false;
 static volatile bool     g_forget_wifi = false;   // set by the UI, done by the data task
 static DeviceInfo        g_info;                  // Settings screen data, refreshed every 2 s
 static portMUX_TYPE      g_info_mux = portMUX_INITIALIZER_UNLOCKED;
+// Trends: the UI asks (metric, window), the data task reads the log and fills g_trend.
+// All under g_info_mux.
+static uint32_t          g_trend_req = 0, g_trend_done = 0;
+static int               g_trend_metric = 0;
+static uint32_t          g_trend_window = 0;
+static Trend             g_trend;
+static bool              g_trend_ready = false;
 
 // The clock counts as set once NTP has moved it past 2024. (It also survives a
 // software restart, so after a crash it can be valid straight away.)
@@ -147,6 +154,25 @@ static void refresh_info() {
   portEXIT_CRITICAL(&g_info_mux);
 }
 
+// Reads the log for the Trends screen: a few ms per segment, so only when asked.
+static void serve_trend() {
+  portENTER_CRITICAL(&g_info_mux);
+  uint32_t req = g_trend_req;
+  int metric = g_trend_metric;
+  uint32_t window = g_trend_window;
+  portEXIT_CRITICAL(&g_info_mux);
+  if (req == g_trend_done) return;
+  static Trend t;   // ~0.8 KB, off the task's stack
+  local_lock();
+  g_store.trend(now(), metric, window, &t);
+  local_unlock();
+  portENTER_CRITICAL(&g_info_mux);
+  g_trend = t;
+  g_trend_ready = true;
+  portEXIT_CRITICAL(&g_info_mux);
+  g_trend_done = req;
+}
+
 static void data_task(void*) {
   bool clock_noted = false;
   uint32_t last_info = 0;
@@ -159,6 +185,7 @@ static void data_task(void*) {
       net_forget();
       info_due = true;   // show it straight away
     }
+    serve_trend();
     if (info_due || millis() - last_info > 2000) {
       refresh_info();
       last_info = millis();
@@ -227,3 +254,19 @@ bool api_get_device_info(DeviceInfo* out) {
 }
 
 void api_forget_wifi() { g_forget_wifi = true; }
+
+void api_request_trend(int metric, uint32_t window_s) {
+  portENTER_CRITICAL(&g_info_mux);
+  g_trend_metric = metric;
+  g_trend_window = window_s;
+  g_trend_req++;
+  portEXIT_CRITICAL(&g_info_mux);
+}
+
+bool api_get_trend(Trend* out) {
+  portENTER_CRITICAL(&g_info_mux);
+  bool ready = g_trend_ready;
+  if (ready) *out = g_trend;
+  portEXIT_CRITICAL(&g_info_mux);
+  return ready;
+}

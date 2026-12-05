@@ -4,7 +4,7 @@
 // Environment:
 //   AQUARIUM_SCENARIO   ok | warning | alert | empty | offline | storagefail | noclock | setup  (see sim_api.cpp)
 //   AQUARIUM_HTTP_PORT  phone page / API port (default 8080, 0 = off)
-//   AQUARIUM_SCREEN     home (default) | log | settings   - screen to open on
+//   AQUARIUM_SCREEN     home (default) | trends | log | settings   - screen to open on
 //   AQUARIUM_SCREENSHOT path.bmp               - render, save the frame, and exit
 //   AQUARIUM_TAPS       "x,y;x,y"              - tap these points first (300 ms apart), e.g.
 //                                                 to capture a pressed state in a screenshot
@@ -73,6 +73,7 @@ int main(int, char**) {
   const char* screen = getenv("AQUARIUM_SCREEN");
   if (screen && !strcmp(screen, "log")) open_tab(2);
   else if (screen && !strcmp(screen, "settings")) open_tab(3);
+  else if (screen && !strcmp(screen, "trends")) open_tab(1);
 
   const char* shot = getenv("AQUARIUM_SCREENSHOT");
   const char* taps = getenv("AQUARIUM_TAPS");
