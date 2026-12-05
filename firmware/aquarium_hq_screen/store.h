@@ -58,6 +58,12 @@ class Store {
  public:
   static const uint32_t SEGMENT_BYTES = 256 * 1024;
 
+  // Called after each segment file is read (open, history, trends, export, the import
+  // check). The board passes a short task delay: a long read of a big log mustn't keep
+  // core 0's idle task from running for 5 s, or the task watchdog resets the board.
+  // Default: none (desktop).
+  static void set_pause(void (*fn)()) { pause_ = fn; }
+
   // Creates <base_dir>/log if needed and loads the latest state from it.
   bool open(const char* base_dir);
   bool is_open() const { return open_; }
@@ -127,6 +133,7 @@ class Store {
   bool seen_ref(const std::string& key) const;
   std::string segment_path(uint32_t n) const;
 
+  static void (*pause_)();
   bool        open_ = false;
   bool        io_error_ = false;
   std::string dir_;

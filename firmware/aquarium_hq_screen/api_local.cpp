@@ -80,6 +80,9 @@ static bool save(const Job& j) {
 }
 
 static void mount_storage() {
+  // Long reads of a big log (the import check reads all of it) pause 1 tick per segment,
+  // so core 0's idle task runs and the 5 s task watchdog doesn't reset the board.
+  Store::set_pause([] { vTaskDelay(1); });
   // formatOnFail: the first boot (or a corrupted filesystem) gets a fresh, empty one.
   if (!LittleFS.begin(true, DATA_DIR)) {
     Serial.println("[store] LittleFS mount FAILED (check partitions.csv was flashed)");
@@ -178,6 +181,7 @@ static void serve_trend() {
 
 static void data_task(void*) {
   bool clock_noted = false;
+  uint32_t last_stack_log = 0;
   uint32_t last_info = 0;
   bool info_due = true;
   for (;;) {
@@ -189,6 +193,11 @@ static void data_task(void*) {
       info_due = true;   // show it straight away
     }
     serve_trend();
+    if (millis() - last_stack_log > 60000) {   // with the [sys] status line: margin left
+      last_stack_log = millis();
+      Serial.printf("[sys] data task: %u bytes of stack never used (of 12288)\n",
+                    (unsigned)uxTaskGetStackHighWaterMark(nullptr));
+    }
     if (info_due || millis() - last_info > 2000) {
       refresh_info();
       last_info = millis();
