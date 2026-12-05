@@ -77,10 +77,33 @@ static void seed_water_change(uint32_t age_s) {
   g_store.add_care(n, "water_change", 25, nullptr);
 }
 
+// History for the Trends screen, saved before the latest values (log order is time
+// order). Every step_h hours for 90 days: a gentle wave around base that drifts to end
+// over the last 10 days. Deterministic, so screenshots repeat.
+static void seed_history(int metric, float base, float end, int step_h, float amp, float round_to) {
+  const char* src = metric == M_TEMP ? "sensor" : "manual";
+  for (int age_h = 90 * 24; age_h >= step_h; age_h -= step_h) {
+    float days = age_h / 24.0f;
+    float drift = days < 10 ? (end - base) * (1 - days / 10) : 0;
+    float v = base + drift + amp * sinf(days * 1.3f);
+    v = roundf(v / round_to) * round_to;
+    if (v < 0) v = 0;
+    seed(metric, v, src, (uint32_t)age_h * 3600);
+  }
+}
+static void seed_histories(float temp, float ph, float nh3, float no2, float no3) {
+  seed_history(M_TEMP, 78.5f, temp, 3, 0.6f, 0.1f);    // a probe: ~720 readings, averaged
+  seed_history(M_PH, 7.0f, ph, 48, 0.2f, 0.1f);
+  seed_history(M_NH3, 0, nh3, 96, 0, 0.25f);
+  seed_history(M_NO2, 0, no2, 96, 0, 0.25f);
+  seed_history(M_NO3, 12, no3, 48, 6, 5);
+}
+
 static void seed_scenario() {
   switch (g_scn) {
     case S_OK:
     case S_OFFLINE:
+      seed_histories(79.2f, 7.0f, 0, 0, 10);
       seed(M_TEMP, 79.2f, "sensor", 45);
       seed(M_PH, 7.0f, "manual", 2 * 3600);
       seed(M_NH3, 0.0f, "manual", 2 * 3600);
@@ -89,6 +112,7 @@ static void seed_scenario() {
       seed_water_change(3 * 86400);
       break;
     case S_WARNING:
+      seed_histories(74.5f, 7.8f, 0.25f, 0, 30);
       seed(M_TEMP, 74.5f, "sensor", 30);
       seed(M_PH, 7.8f, "manual", 5 * 3600);
       seed(M_NH3, 0.25f, "manual", 5 * 3600);
@@ -97,6 +121,7 @@ static void seed_scenario() {
       seed_water_change(9 * 86400);
       break;
     case S_ALERT:
+      seed_histories(88.1f, 5.6f, 1.0f, 0.5f, 80);
       seed(M_TEMP, 88.1f, "sensor", 12);
       seed(M_PH, 5.6f, "manual", 40 * 60);
       seed(M_NH3, 1.0f, "manual", 40 * 60);
@@ -291,4 +316,16 @@ void api_forget_wifi() {
   g_saved = false;
   g_wifi = false;
   g_hotspot = true;
+}
+
+// Trends: computed straight away (the board does it in its data task).
+static Trend g_trend;
+static bool  g_trend_ready = false;
+void api_request_trend(int metric, uint32_t window_s) {
+  g_store.trend(now(), metric, window_s, &g_trend);
+  g_trend_ready = true;
+}
+bool api_get_trend(Trend* out) {
+  if (g_trend_ready) *out = g_trend;
+  return g_trend_ready;
 }

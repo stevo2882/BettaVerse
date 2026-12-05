@@ -98,12 +98,15 @@ or, with it:
 
 **Screen** (no Wi-Fi needed): compare against the simulator
 - [ ] Home starts empty ("No data", "Last water change: none logged").
-- [ ] Nav: Log and Settings open, Home returns. (Trends does nothing yet; expected.)
+- [ ] Nav: Trends, Log and Settings open, Home returns.
 - [ ] Settings: Storage shows `0 entries` and flash use close to the `[store] LittleFS`
       line; Device shows the uptime counting and today's build time.
 - [ ] Log: pick NO3, +/- step and hold-to-repeat, hint colour changes at 20/40 ppm.
 - [ ] Save reading: `Saving...` then `Saved`; serial shows `[store] reading nitrate_ppm=20: stored`.
       The Home tile shows it with `Manual - 0 s ago`, counting up.
+- [ ] Trends, NO3: one dot at the right edge and `1 reading`; save a second value and
+      it shows within a minute (or tap another metric and back). Switching metrics and
+      ranges redraws within about a second.
 - [ ] Water change 25%: `Saved`; Home shows `Last water change: 0 s ago`.
 
 ## 4. Wi-Fi with the setup hotspot
@@ -155,6 +158,7 @@ and `config.h`'s network isn't used again (until an `--erase`).
 - [ ] Typo check: enter pH 15 on the phone: the page refuses it (`Must be 0-14`), nothing
       stored.
 - [ ] Recent list on the phone matches what you logged, newest first.
+- [ ] Trends on the phone: same points, latest, low and high as the screen's Trends.
 - [ ] **Download CSV**: opens in a spreadsheet with every entry, times in UTC
       (serial: `[web] CSV export sent`). The screen kept responding during the download.
 - [ ] From the Mac: `curl http://aquarium.local/api/status` shows the IP, RSSI and storage use.

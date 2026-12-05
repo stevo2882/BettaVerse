@@ -1,0 +1,12 @@
+{
+  "metric": "nitrate_ppm",
+  "unit": "ppm",
+  "days": 7,
+  "readings": 0,
+  "undated": 0,
+  "averaged": false,
+  "min": null,
+  "max": null,
+  "latest": null,
+  "points": []
+}

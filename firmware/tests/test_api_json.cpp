@@ -98,6 +98,27 @@ static Entry care(const char* type, float amount, int64_t epoch, uint32_t boot, 
   return e;
 }
 
+static void test_trend() {
+  Trend t = {};
+  t.metric = M_PH;
+  t.window_s = 30 * 86400;
+  t.n = 3;
+  t.p[0] = {1728000, 6.8f};
+  t.p[1] = {864000, 7.2f};
+  t.p[2] = {7200, 7.6f};
+  t.readings = 3;
+  t.undated = 1;
+  t.min = 6.8f;
+  t.max = 7.6f;
+  t.latest = 7.6f;
+  t.latest_age_s = 7200;
+  CHECK(same_json(api_trend_json(t), read_fixture("trend.json")));
+  Trend e = {};
+  e.metric = M_NO3;
+  e.window_s = 7 * 86400;
+  CHECK(same_json(api_trend_json(e), read_fixture("trend_empty.json")));
+}
+
 static void test_history() {
   Now now = {true, 1733300600, 9, 1000};
   std::vector<Entry> r = {reading(M_PH, 7.2f, "phone", 1733300000, 3, 120, "m3k9x2-7f"),
@@ -212,6 +233,7 @@ static void test_csv() {
 int main() {
   test_summary();
   test_history();
+  test_trend();
   test_metrics_list();
   test_responses();
   test_parse_reading();

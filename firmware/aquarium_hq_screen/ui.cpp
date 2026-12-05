@@ -21,7 +21,7 @@
 #define C_WARN_BORDER  lv_color_hex(0x6b4e16)
 #define C_ALERT_BORDER lv_color_hex(0x7a2e2e)
 
-static lv_obj_t *g_home, *g_log, *g_settings;
+static lv_obj_t *g_home, *g_log, *g_settings, *g_trends;
 
 // ---------- small helpers ----------
 static lv_obj_t* make_label(lv_obj_t* parent, const char* txt, const lv_font_t* font, lv_color_t color) {
@@ -101,13 +101,14 @@ static lv_obj_t *g_temp_bar, *g_wifi, *g_change, *g_net;
 
 
 static void refresh_settings();
+static void trends_request();
 
 static void nav_cb(lv_event_t* e) {
   int idx = (int)(intptr_t)lv_event_get_user_data(e);
   if (idx == 0) lv_screen_load(g_home);
   else if (idx == 2) lv_screen_load(g_log);
+  else if (idx == 1) { trends_request(); lv_screen_load(g_trends); }
   else if (idx == 3) { refresh_settings(); lv_screen_load(g_settings); }
-  // 1 (Trends) is not built yet.
 }
 
 static void make_nav(lv_obj_t* parent, int active) {
@@ -419,6 +420,242 @@ static void build_log() {
   refresh_log();
 }
 
+// ---------- Trends ----------
+// One metric's history as a chart over its ok / warning / alert bands (metrics.cpp).
+// The data task reads the log (api_request_trend); the chart is drawn when it answers.
+struct TrendMetric { const char* chip; MetricId id; int decimals; };
+static const TrendMetric TRM[5] = {
+  {"Temp", M_TEMP, 1}, {"pH", M_PH, 1}, {"NH3", M_NH3, 2}, {"NO2", M_NO2, 2}, {"NO3", M_NO3, 0},
+};
+static const int TR_DAYS[3] = {7, 30, 90};
+static const int TR_PAD = 6;   // chart padding, so points on the edge stay visible
+static int g_tr_m = 1, g_tr_r = 1;   // pH, 30 days
+static lv_obj_t *g_tr_chip[5], *g_tr_rchip[3], *g_tr_title, *g_tr_plot, *g_tr_chart;
+static lv_obj_t *g_tr_warn, *g_tr_ok, *g_tr_hi, *g_tr_lo, *g_tr_empty, *g_tr_x0, *g_tr_latest, *g_tr_sum;
+static lv_chart_series_t* g_tr_ser;
+static lv_timer_t* g_tr_poll;
+static bool g_tr_waiting = false;
+static uint32_t g_tr_asked_at = 0;
+
+static void fmt_value(char* out, size_t n, int metric, float v, int decimals) {
+  const char* unit = metric_spec(metric).unit;
+  if (metric == M_PH) snprintf(out, n, "%.*f", decimals, v);
+  else if (metric == M_TEMP) snprintf(out, n, "%.*f%s", decimals, v, unit);
+  else snprintf(out, n, "%.*f %s", decimals, v, unit);
+}
+
+static lv_obj_t* make_chip(lv_obj_t* parent, const char* txt, lv_event_cb_t cb, int idx) {
+  lv_obj_t* c = lv_obj_create(parent);
+  lv_obj_remove_style_all(c);
+  lv_obj_remove_flag(c, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_add_flag(c, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_flex_grow(c, 1);
+  lv_obj_set_height(c, LV_PCT(100));
+  lv_obj_set_style_radius(c, 8, 0);
+  lv_obj_set_style_bg_color(c, C_CHIP, 0);
+  lv_obj_set_style_border_width(c, 1, 0);
+  lv_obj_set_flex_flow(c, LV_FLEX_FLOW_COLUMN);
+  lv_obj_set_flex_align(c, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  make_label(c, txt, &lv_font_montserrat_12, C_TEXT);
+  lv_obj_add_event_cb(c, cb, LV_EVENT_CLICKED, (void*)(intptr_t)idx);
+  return c;
+}
+
+static void chip_look(lv_obj_t* c, bool on) {
+  lv_obj_set_style_bg_opa(c, on ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+  lv_obj_set_style_border_color(c, on ? C_ACCENT : C_TRACK, 0);
+}
+
+// Places a band for [a, b] in a plot showing lo..hi (the chart's content area).
+static void place_band(lv_obj_t* band, float a, float b, float lo, float hi, int w, int h) {
+  if (a < lo) a = lo;
+  if (b > hi) b = hi;
+  if (b <= a) { lv_obj_add_flag(band, LV_OBJ_FLAG_HIDDEN); return; }
+  float ch = (float)(h - 2 * TR_PAD);
+  int y0 = TR_PAD + (int)lroundf((hi - b) / (hi - lo) * ch);
+  int y1 = TR_PAD + (int)lroundf((hi - a) / (hi - lo) * ch);
+  lv_obj_remove_flag(band, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_set_pos(band, 0, y0);
+  lv_obj_set_size(band, w, y1 - y0 < 1 ? 1 : y1 - y0);
+}
+
+static void trends_draw(const Trend& t) {
+  const TrendMetric& tm = TRM[g_tr_m];
+  const MetricSpec& sp = metric_spec(tm.id);
+  char buf[96], a[24], b[24];
+  if (!t.n) {
+    lv_obj_add_flag(g_tr_chart, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(g_tr_warn, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(g_tr_ok, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(g_tr_hi, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(g_tr_lo, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_style_bg_color(g_tr_plot, C_CARD, 0);
+    snprintf(buf, sizeof buf, "No %s readings\nin the last %d days", sp.label, TR_DAYS[g_tr_r]);
+    lv_label_set_text(g_tr_empty, buf);
+    lv_obj_remove_flag(g_tr_empty, LV_OBJ_FLAG_HIDDEN);
+    lv_label_set_text(g_tr_latest, "");
+    if (t.undated) snprintf(buf, sizeof buf, "%u saved before a restart without a clock can't be shown",
+                            (unsigned)t.undated);
+    else snprintf(buf, sizeof buf, "Log one on the Log screen or the phone page");
+    lv_label_set_text(g_tr_sum, buf);
+    return;
+  }
+  lv_obj_add_flag(g_tr_empty, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_remove_flag(g_tr_chart, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_remove_flag(g_tr_hi, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_remove_flag(g_tr_lo, LV_OBJ_FLAG_HIDDEN);
+
+  // Range: the readings and the warning band, a little padding, never below the plausible floor.
+  float lo = t.min < sp.warn_min ? t.min : sp.warn_min;
+  float hi = t.max > sp.warn_max ? t.max : sp.warn_max;
+  float pad = (hi - lo) * 0.08f;
+  if (pad <= 0) pad = 0.5f;
+  lo -= pad;
+  hi += pad;
+  if (lo < sp.plaus_min) lo = sp.plaus_min;
+
+  lv_obj_update_layout(g_tr_plot);
+  int w = lv_obj_get_width(g_tr_plot), h = lv_obj_get_height(g_tr_plot);
+  lv_obj_set_style_bg_color(g_tr_plot, lv_color_mix(C_ALERT, C_CARD, 48), 0);   // outside warning = alert
+  place_band(g_tr_warn, sp.warn_min, sp.warn_max, lo, hi, w, h);
+  place_band(g_tr_ok, sp.ok_min, sp.ok_max, lo, hi, w, h);
+  fmt_value(a, sizeof a, tm.id, hi, tm.decimals);
+  lv_label_set_text(g_tr_hi, a);
+  fmt_value(a, sizeof a, tm.id, lo, tm.decimals);
+  lv_label_set_text(g_tr_lo, a);
+
+  // x: minutes into the window (0 = its start, right edge = now); y: value x 100.
+  uint32_t win_min = t.window_s / 60;
+  lv_chart_set_range(g_tr_chart, LV_CHART_AXIS_PRIMARY_X, 0, (int32_t)win_min);
+  lv_chart_set_range(g_tr_chart, LV_CHART_AXIS_PRIMARY_Y, (int32_t)lroundf(lo * 100), (int32_t)lroundf(hi * 100));
+  // LVGL 9.2's scatter chart never draws its last point's dot (and nothing at all for a
+  // single point), so the newest point goes in twice.
+  lv_chart_set_point_count(g_tr_chart, t.n + 1);
+  for (int i = 0; i <= t.n; i++) {
+    const TrendPoint& p = t.p[i < t.n ? i : t.n - 1];
+    uint32_t age_min = p.age_s / 60;
+    lv_chart_set_value_by_id2(g_tr_chart, g_tr_ser, i, (int32_t)(win_min - (age_min < win_min ? age_min : win_min)),
+                              (int32_t)lroundf(p.value * 100));
+  }
+  int dot = t.n > 40 ? 0 : 7;   // dense (averaged) data: just the line
+  lv_obj_set_style_width(g_tr_chart, dot, LV_PART_INDICATOR);
+  lv_obj_set_style_height(g_tr_chart, dot, LV_PART_INDICATOR);
+  lv_chart_refresh(g_tr_chart);
+
+  Level lv = metric_level(tm.id, t.latest);
+  fmt_value(a, sizeof a, tm.id, t.latest, tm.decimals);
+  fmt_age(b, sizeof b, t.latest_age_s);
+  snprintf(buf, sizeof buf, "Latest %s, %s ago (%s)", a, b, lv == L_OK ? "ok" : lv == L_WARNING ? "warning" : "alert");
+  lv_label_set_text(g_tr_latest, buf);
+  lv_obj_set_style_text_color(g_tr_latest, lv == L_OK ? C_OK : lv == L_WARNING ? C_WARN : C_ALERT, 0);
+  fmt_value(a, sizeof a, tm.id, t.min, tm.decimals);
+  fmt_value(b, sizeof b, tm.id, t.max, tm.decimals);
+  int k = snprintf(buf, sizeof buf, "%u reading%s, low %s, high %s%s", (unsigned)t.readings, t.readings == 1 ? "" : "s",
+                   a, b, t.averaged ? "\n(averaged to fit)" : "");
+  if (t.undated && k > 0 && k < (int)sizeof buf)
+    snprintf(buf + k, sizeof buf - k, "\n%u from before a restart not shown", (unsigned)t.undated);
+  lv_label_set_text(g_tr_sum, buf);
+}
+
+static void trends_request() {
+  char buf[48];
+  snprintf(buf, sizeof buf, "%s, last %d days", metric_spec(TRM[g_tr_m].id).label, TR_DAYS[g_tr_r]);
+  lv_label_set_text(g_tr_title, buf);
+  snprintf(buf, sizeof buf, "%d days ago", TR_DAYS[g_tr_r]);
+  lv_label_set_text(g_tr_x0, buf);
+  for (int i = 0; i < 5; i++) chip_look(g_tr_chip[i], i == g_tr_m);
+  for (int i = 0; i < 3; i++) chip_look(g_tr_rchip[i], i == g_tr_r);
+  api_request_trend(TRM[g_tr_m].id, (uint32_t)TR_DAYS[g_tr_r] * 86400);
+  g_tr_waiting = true;
+  g_tr_asked_at = lv_tick_get();
+  lv_timer_resume(g_tr_poll);
+}
+
+// Every 50 ms while waiting for the data task's answer.
+static void trends_poll_cb(lv_timer_t* tm) {
+  static Trend t;   // ~0.8 KB
+  if (g_tr_waiting && api_get_trend(&t) && t.metric == TRM[g_tr_m].id &&
+      t.window_s == (uint32_t)TR_DAYS[g_tr_r] * 86400) {
+    g_tr_waiting = false;
+    trends_draw(t);
+  }
+  if (!g_tr_waiting) lv_timer_pause(tm);
+}
+
+static void tr_metric_cb(lv_event_t* e) { g_tr_m = (int)(intptr_t)lv_event_get_user_data(e); trends_request(); }
+static void tr_range_cb(lv_event_t* e)  { g_tr_r = (int)(intptr_t)lv_event_get_user_data(e); trends_request(); }
+
+static void build_trends() {
+  g_trends = make_screen();
+  lv_obj_t* top = make_row(g_trends, 24);
+  make_label(top, LV_SYMBOL_LIST "  Trends", &lv_font_montserrat_16, C_TEXT);
+
+  lv_obj_t* chips = make_row(g_trends, 36);
+  lv_obj_set_style_pad_column(chips, 6, 0);
+  for (int i = 0; i < 5; i++) g_tr_chip[i] = make_chip(chips, TRM[i].chip, tr_metric_cb, i);
+
+  lv_obj_t* card = make_card(g_trends, LV_PCT(100), 100, 8);
+  lv_obj_set_flex_grow(card, 1);
+  lv_obj_set_style_pad_row(card, 4, 0);
+  g_tr_title = make_label(card, "", &lv_font_montserrat_14, C_TEXT);
+  g_tr_plot = lv_obj_create(card);
+  lv_obj_remove_style_all(g_tr_plot);
+  lv_obj_remove_flag(g_tr_plot, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_set_width(g_tr_plot, LV_PCT(100));
+  lv_obj_set_flex_grow(g_tr_plot, 1);
+  lv_obj_set_style_radius(g_tr_plot, 6, 0);
+  lv_obj_set_style_clip_corner(g_tr_plot, true, 0);
+  lv_obj_set_style_bg_opa(g_tr_plot, LV_OPA_COVER, 0);
+  lv_obj_set_style_bg_color(g_tr_plot, C_CARD, 0);
+  g_tr_warn = lv_obj_create(g_tr_plot);
+  g_tr_ok = lv_obj_create(g_tr_plot);
+  lv_obj_t* bands[2] = {g_tr_warn, g_tr_ok};
+  lv_color_t cols[2] = {lv_color_mix(C_WARN, C_CARD, 56), lv_color_mix(C_OK, C_CARD, 48)};
+  for (int i = 0; i < 2; i++) {
+    lv_obj_remove_style_all(bands[i]);
+    lv_obj_remove_flag(bands[i], LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_opa(bands[i], LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(bands[i], cols[i], 0);
+    lv_obj_add_flag(bands[i], LV_OBJ_FLAG_HIDDEN);
+  }
+  g_tr_chart = lv_chart_create(g_tr_plot);
+  lv_obj_set_size(g_tr_chart, LV_PCT(100), LV_PCT(100));
+  lv_obj_remove_flag(g_tr_chart, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_style_bg_opa(g_tr_chart, LV_OPA_TRANSP, 0);
+  lv_obj_set_style_border_width(g_tr_chart, 0, 0);
+  lv_obj_set_style_radius(g_tr_chart, 0, 0);
+  lv_obj_set_style_pad_all(g_tr_chart, TR_PAD, 0);
+  lv_obj_set_style_line_width(g_tr_chart, 2, LV_PART_ITEMS);
+  lv_obj_set_style_radius(g_tr_chart, LV_RADIUS_CIRCLE, LV_PART_INDICATOR);
+  lv_chart_set_type(g_tr_chart, LV_CHART_TYPE_SCATTER);
+  lv_chart_set_div_line_count(g_tr_chart, 0, 0);
+  g_tr_ser = lv_chart_add_series(g_tr_chart, C_TEXT, LV_CHART_AXIS_PRIMARY_Y);
+  lv_obj_add_flag(g_tr_chart, LV_OBJ_FLAG_HIDDEN);
+  g_tr_hi = make_label(g_tr_plot, "", &lv_font_montserrat_12, C_TEXT);
+  lv_obj_align(g_tr_hi, LV_ALIGN_TOP_LEFT, 4, 2);
+  g_tr_lo = make_label(g_tr_plot, "", &lv_font_montserrat_12, C_TEXT);
+  lv_obj_align(g_tr_lo, LV_ALIGN_BOTTOM_LEFT, 4, -2);
+  g_tr_empty = make_label(g_tr_plot, "", &lv_font_montserrat_14, C_MUTED);
+  lv_obj_set_style_text_align(g_tr_empty, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_center(g_tr_empty);
+  lv_obj_t* xrow = make_row(card, 14);
+  g_tr_x0 = make_label(xrow, "", &lv_font_montserrat_12, C_MUTED);
+  make_label(xrow, "now", &lv_font_montserrat_12, C_MUTED);
+  g_tr_latest = make_label(card, "", &lv_font_montserrat_14, C_TEXT);
+  g_tr_sum = make_label(card, "", &lv_font_montserrat_12, C_MUTED);
+  lv_obj_set_width(g_tr_sum, LV_PCT(100));
+  lv_label_set_long_mode(g_tr_sum, LV_LABEL_LONG_WRAP);
+
+  lv_obj_t* ranges = make_row(g_trends, 36);
+  lv_obj_set_style_pad_column(ranges, 6, 0);
+  static const char* names[3] = {"7 days", "30 days", "90 days"};
+  for (int i = 0; i < 3; i++) g_tr_rchip[i] = make_chip(ranges, names[i], tr_range_cb, i);
+
+  make_nav(g_trends, 1);
+  g_tr_poll = lv_timer_create(trends_poll_cb, 50, NULL);
+  lv_timer_pause(g_tr_poll);
+}
+
 // ---------- Settings ----------
 // Device status (Wi-Fi, clock, storage) and "Forget Wi-Fi", which starts the setup
 // hotspot. The data comes from api_get_device_info(), refreshed by the data task.
@@ -569,6 +806,8 @@ static void tick_cb(lv_timer_t*) {
   api_get_snapshot(&s);
   refresh_home(s);
   if (lv_screen_active() == g_settings) refresh_settings();
+  // Trends: redraw every minute (ages move on, a phone may have logged one).
+  if (lv_screen_active() == g_trends && !g_tr_waiting && lv_tick_elaps(g_tr_asked_at) > 60000) trends_request();
 
   static uint32_t seen = 0;
   uint32_t seq = api_result_seq();
@@ -586,6 +825,7 @@ void ui_init() {
   build_home();
   build_log();
   build_settings();
+  build_trends();
   lv_screen_load(g_home);
   lv_timer_create(tick_cb, 1000, NULL);
 }

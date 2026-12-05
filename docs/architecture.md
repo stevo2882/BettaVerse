@@ -7,7 +7,7 @@ analytics, if ever wanted, would be a separate project.
 ## Pieces
 | Piece | Where | Notes |
 |---|---|---|
-| Touchscreen UI | `ui.cpp`, LVGL 9, core 1 | Home, Log and Settings screens; Trends later |
+| Touchscreen UI | `ui.cpp`, LVGL 9, core 1 | Home, Trends, Log and Settings screens |
 | Data core | `metrics.cpp`, `store.cpp`, `api_json.cpp`, `web_api.cpp` (portable C++) | thresholds, readings/care-event log, history and export, the phone API's JSON and routes. No Arduino, LVGL or Wi-Fi, so it is unit-tested on the Mac and used by the simulator |
 | Storage | LittleFS on flash, mounted at `/littlefs` | the store uses plain C file I/O on a base folder; a microSD card mounted at `/sdcard` would work the same way |
 | Data task | `api_local.cpp`, core 0 | takes saves from the UI queue and writes them, and runs the network side (`net_local.cpp`); the UI reads snapshots under a lock, falling back to the last one if the task is busy |
@@ -72,6 +72,9 @@ Values outside "plausible" are rejected as typos or sensor glitches.
    clock, the phone page, power cuts and a soak; `flash.sh --erase` for a clean start.
 6. **Settings and CI** (done): Settings screen (Wi-Fi, clock, storage, uptime, Forget
    Wi-Fi); CI checks the pages' scripts and screenshots every simulator scenario.
+7. **Trends** (done): a chart per metric over 7 / 30 / 90 days on the screen and the
+   phone page, over the ok / warning bands; `Store::trend` averages long histories
+   (`GET /api/trend`), computed in the data task.
 
-Later: microSD storage, sensors (e.g. a waterproof temperature probe), the Trends
-screen, updates over Wi-Fi.
+Later: microSD storage, sensors (e.g. a waterproof temperature probe), updates over
+Wi-Fi.

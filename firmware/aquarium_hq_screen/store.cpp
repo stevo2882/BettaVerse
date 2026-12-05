@@ -430,6 +430,64 @@ void Store::recent(char type, int metric, size_t limit, std::vector<Entry>* out)
   }
 }
 
+void Store::trend(const Now& now, int metric, uint32_t window_s, Trend* out) const {
+  memset(out, 0, sizeof *out);
+  out->metric = metric;
+  out->window_s = window_s;
+  if (!open_ || metric < 0 || metric >= M_COUNT || !window_s) return;
+  struct Ctx { int metric; BootStarts clocks; std::vector<Entry> seg; } c;
+  c.metric = metric;
+  for (const BootClock& b : clocks_) c.clocks.add(b.boot, b.start);
+  std::vector<TrendPoint> pts;   // newest first
+  bool older = false;            // reached readings older than the window
+  for (size_t i = segs_.size(); i-- > 0 && !older;) {
+    c.seg.clear();
+    read_segment(segs_[i], [](char* line, void* p) {
+      Ctx& c = *(Ctx*)p;
+      Entry e;
+      char t = parse_line(line, &e);
+      if (t == 'T') c.clocks.add(e.boot, e.epoch - e.up_s);
+      else if (t == 'R' && e.metric == c.metric) c.seg.push_back(e);
+    }, &c);
+    for (size_t j = c.seg.size(); j-- > 0;) {
+      Entry& e = c.seg[j];
+      c.clocks.date(e);
+      uint32_t age;
+      if (!age_of(e.epoch, e.boot, e.up_s, now, &age)) { out->undated++; continue; }
+      if (age > window_s) { older = true; continue; }   // a later clockless one may still be in
+      pts.push_back({age, e.value});
+    }
+  }
+  if (pts.empty()) return;
+  // Log order is time order, but a clock correction can shuffle ages a little: sort.
+  // Stable, so of two with the same age the later-saved stays "latest".
+  std::stable_sort(pts.begin(), pts.end(), [](const TrendPoint& a, const TrendPoint& b) { return a.age_s < b.age_s; });
+  out->readings = (uint32_t)pts.size();
+  out->latest = pts[0].value;
+  out->latest_age_s = pts[0].age_s;
+  out->min = out->max = pts[0].value;
+  for (const TrendPoint& p : pts) {
+    if (p.value < out->min) out->min = p.value;
+    if (p.value > out->max) out->max = p.value;
+  }
+  if (pts.size() <= TREND_MAX) {
+    for (size_t k = pts.size(); k-- > 0;) out->p[out->n++] = pts[k];   // oldest first
+    return;
+  }
+  // Too many to draw: average them into TREND_MAX equal slices of the window.
+  out->averaged = true;
+  double sum_v[TREND_MAX] = {}, sum_a[TREND_MAX] = {};
+  uint32_t cnt[TREND_MAX] = {};
+  for (const TrendPoint& p : pts) {
+    int b = (int)((uint64_t)p.age_s * TREND_MAX / ((uint64_t)window_s + 1));
+    sum_v[b] += p.value;
+    sum_a[b] += p.age_s;
+    cnt[b]++;
+  }
+  for (int b = TREND_MAX; b-- > 0;)
+    if (cnt[b]) out->p[out->n++] = {(uint32_t)(sum_a[b] / cnt[b]), (float)(sum_v[b] / cnt[b])};
+}
+
 bool Store::for_each(bool (*fn)(const Entry& e, void* ctx), void* ctx) const {
   if (!open_) return false;
   struct Ctx { BootStarts clocks; bool (*fn)(const Entry&, void*); void* ctx; bool go; } c;

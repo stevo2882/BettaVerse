@@ -15,7 +15,7 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
   Try states with `AQUARIUM_SCENARIO=ok|warning|alert|empty|offline|storagefail|noclock|setup`.
   Without a scenario it keeps data in `build/sim-data` (override with `AQUARIUM_DATA`).
   It also serves the phone page and API at `http://localhost:8080` (`AQUARIUM_HTTP_PORT`).
-  `AQUARIUM_SCREEN=log|settings`, `AQUARIUM_SCREENSHOT=x.bmp`, `AQUARIUM_TAPS="x,y;x,y"` script it;
+  `AQUARIUM_SCREEN=trends|log|settings`, `AQUARIUM_SCREENSHOT=x.bmp`, `AQUARIUM_TAPS="x,y;x,y"` script it;
   `firmware/simulator/smoke.sh` screenshots every scenario and checks the phone server (CI runs it).
 - Firmware host tests (portable code, no board needed):
   `cd firmware/tests && cmake -B build && cmake --build build -j && ctest --test-dir build --output-on-failure`
@@ -52,7 +52,7 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
 - Changing a JSON format or route means updating `docs/contract/`, `api_json.cpp` / `web_api.cpp`,
   `firmware/tests/` and `docs/api.md` in the same commit (and `web_pages.h` if the pages use it).
 - Adding a metric touches: `api.h` (`MetricId`), `metrics.cpp` (`SPECS`, incl. its label), `ui.cpp`
-  (`LOGM` stepper settings, value formatting in `apply_metric`), the simulator's seed data in
+  (`LOGM` stepper settings, `TRM` Trends chips, value formatting in `apply_metric`), the simulator's seed data in
   `sim_api.cpp`, `docs/contract/summary_ok.json`, and the host tests. The phone page reads
   metrics from `/api/metrics`.
 - Storage: `store.cpp` writes plain-C files under a base folder (`/littlefs` on the board;

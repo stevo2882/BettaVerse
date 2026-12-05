@@ -31,11 +31,19 @@ ul{list-style:none;margin:0;padding:0}li{display:flex;justify-content:space-betw
 li span:last-child{color:var(--muted)}
 footer{margin:20px 0;display:flex;gap:16px;font-size:14px}a{color:var(--accent)}
 .err{color:var(--alert);font-size:13px}
+svg{display:block;width:100%;height:auto;border-radius:6px;margin-top:8px}
+.axis{display:flex;justify-content:space-between;font-size:12px;color:var(--muted)}
 </style></head><body><main>
 <header><h1>Betta tank</h1><span id="overall" class="pill">Loading...</span></header>
 <div id="tiles" class="grid"></div>
 <p id="change" class="m" style="color:var(--muted);font-size:13px"></p>
 <p id="warn" class="err"></p>
+
+<section class="card"><h2>Trends</h2>
+<form id="tform"><select id="tmetric"></select><select id="tdays"><option value="7">7 days</option>
+<option value="30" selected>30 days</option><option value="90">90 days</option></select></form>
+<svg id="chart" viewBox="0 0 320 160"></svg><div class="axis"><span id="tfrom">30 days ago</span><span>now</span></div>
+<div id="tsum" class="hint"></div></section>
 
 <section class="card"><h2>Log a reading</h2>
 <form id="rform"><select id="metric"></select><input id="value" type="number" inputmode="decimal" step="any" required>
@@ -77,7 +85,26 @@ async function refresh(){try{
   .concat(c.care_events.map(e=>({a:e.age_seconds,t:(LABEL[e.event_type]||e.event_type)+(e.amount_percent!=null?' '+e.amount_percent+'%':''),c:''})))
   .sort((x,y)=>(x.a==null?1e12:x.a)-(y.a==null?1e12:y.a)).slice(0,15);
  $('recent').innerHTML=rows.length?rows.map(x=>`<li><span class="${x.c}">${x.t}</span><span>${age(x.a)}</span></li>`).join(''):'<li><span>Nothing logged yet</span></li>';
-}catch(e){$('overall').textContent='Offline';$('overall').className='pill alert'}}
+}catch(e){$('overall').textContent='Offline';$('overall').className='pill alert'}trend()}
+// Trends: the device averages long histories (GET /api/trend); bands are the ok / warning
+// ranges from /api/metrics, the rest is alert. Same colours as the screen.
+async function trend(){const m=METRICS[$('tmetric').selectedIndex];if(!m)return;const d=+$('tdays').value;
+ $('tfrom').textContent=d+' days ago';
+ try{draw(await getJSON('/api/trend?metric='+m.key+'&days='+d),m,d)}catch(e){$('tsum').textContent='Could not load the trend';$('tsum').className='hint alert'}}
+function draw(t,m,d){const W=320,H=160,P=6,svg=$('chart'),u=m.unit=='pH'?'':' '+m.unit,s=$('tsum');
+ if(!t.points.length){svg.innerHTML=`<rect width="${W}" height="${H}" fill="#0b121a"/><text x="${W/2}" y="${H/2}" text-anchor="middle" fill="#8b9bab" font-size="13">No ${m.label} readings in the last ${d} days</text>`;
+  s.textContent=t.undated?t.undated+' saved before a restart without a clock can\'t be shown':'';s.className='hint unknown';return}
+ let lo=Math.min(t.min,m.warn_min),hi=Math.max(t.max,m.warn_max);const pad=(hi-lo)*0.08||0.5;lo=Math.max(lo-pad,m.min);hi+=pad;
+ const y=v=>P+(hi-v)/(hi-lo)*(H-2*P),x=a=>P+(1-Math.min(a,d*86400)/(d*86400))*(W-2*P);
+ const band=(a,b,c)=>{a=Math.max(a,lo);b=Math.min(b,hi);return b>a?`<rect x="0" y="${y(b)}" width="${W}" height="${y(a)-y(b)}" fill="${c}"/>`:''};
+ const pts=t.points.map(p=>[x(p.age_seconds).toFixed(1),y(p.value).toFixed(1)]);
+ svg.innerHTML=`<rect width="${W}" height="${H}" fill="#413038"/>`+band(m.warn_min,m.warn_max,'#474333')+band(m.ok_min,m.ok_max,'#2b4643')
+  +`<polyline points="${pts.map(p=>p.join(',')).join(' ')}" fill="none" stroke="#e6edf3" stroke-width="2"/>`
+  +(pts.length<=40?pts.map(p=>`<circle cx="${p[0]}" cy="${p[1]}" r="3.5" fill="#e6edf3"/>`).join(''):'')
+  +`<text x="4" y="15" fill="#e6edf3" font-size="12">${fmt(hi,m)}${u}</text><text x="4" y="${H-5}" fill="#e6edf3" font-size="12">${fmt(lo,m)}${u}</text>`;
+ const l=t.latest;s.innerHTML=`<span class="${l.status}">Latest ${fmt(l.value,m)}${u}, ${age(l.age_seconds)} (${l.status})</span><br>`
+  +`${t.readings} reading${t.readings==1?'':'s'}, low ${fmt(t.min,m)}, high ${fmt(t.max,m)}${t.averaged?' (averaged to fit)':''}`
+  +(t.undated?`<br>${t.undated} from before a restart not shown`:'');s.className='hint unknown'}
 function rng(m){return m.ok_min==m.ok_max?'OK: '+m.ok_min:'OK range '+m.ok_min+'-'+m.ok_max}
 function hint(){const m=LOGM[$('metric').selectedIndex],v=parseFloat($('value').value);$('unit').textContent=m.unit=='pH'?'':m.unit;
  $('value').min=m.min;$('value').max=m.max;const h=$('rhint');if(isNaN(v)){h.textContent=rng(m);h.className='hint unknown';return}
@@ -90,11 +117,13 @@ $('rform').onsubmit=ev=>submit(ev,$('rform'),'rhint','/api/readings',{metric:LOG
 $('cform').onsubmit=ev=>{const t=$('ctype').value,b={event_type:t};if(t=='water_change')b.amount_percent=parseFloat($('amount').value);
  submit(ev,$('cform'),'chint','/api/care-events',b)};
 $('ctype').onchange=()=>{$('amount').style.display=$('ctype').value=='water_change'?'':'none'};
-$('metric').onchange=hint;$('value').oninput=hint;
+$('metric').onchange=hint;$('value').oninput=hint;$('tmetric').onchange=trend;$('tdays').onchange=trend;
+$('tform').onsubmit=ev=>ev.preventDefault();
 (async()=>{try{const m=await getJSON('/api/metrics');METRICS=m.metrics;
  // the Log form lists water tests first, temperature last (like the screen)
  LOGM=METRICS.filter(x=>x.key!='temperature_f').concat(METRICS.filter(x=>x.key=='temperature_f'));
  $('metric').innerHTML=LOGM.map(x=>`<option>${x.label}</option>`).join('');
+ $('tmetric').innerHTML=METRICS.map(x=>`<option>${x.label}</option>`).join('');$('tmetric').selectedIndex=METRICS.findIndex(x=>x.key=='ph');
  $('ctype').innerHTML=m.care_types.map(t=>`<option value="${t}">${LABEL[t]||t}</option>`).join('');
  hint();refresh();setInterval(refresh,30000)}
  catch(e){$('overall').textContent='Offline';$('overall').className='pill alert'}})();

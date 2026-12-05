@@ -12,6 +12,7 @@ simulator serves the same routes at `http://localhost:8080`.
 | GET | `/setup` | Wi-Fi and timezone setup page | |
 | GET | `/api/summary` | latest value per metric with status and age, last water change | `summary_ok.json`, `summary_empty.json` |
 | GET | `/api/readings?metric=ph&limit=50` | readings, newest first (`metric` optional, `limit` 1-200, default 50) | `readings_recent.json` |
+| GET | `/api/trend?metric=ph&days=30` | one metric's history for a chart, oldest first (`metric` required, `days` 1-365, default 30). Over 96 readings are averaged into 96 time slices (`averaged`); `min`, `max` and `latest` are the raw readings; `undated` counts entries that can't be placed in time | `trend.json`, `trend_empty.json` |
 | GET | `/api/care-events?limit=50` | water changes, feedings etc., newest first | `care_recent.json` |
 | POST | `/api/readings` | add a reading | body `reading_post.json`, reply `saved.json` |
 | POST | `/api/care-events` | log a care event | body `care_post.json`, reply `saved.json` |

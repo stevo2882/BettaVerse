@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Smoke test for the simulator (CI runs it under xvfb-run; on a Mac it runs as is):
-#   1. screenshots every scenario, plus the Log and Settings screens and the armed
+#   1. screenshots every scenario, plus the Trends, Log and Settings screens and the armed
 #      "Forget Wi-Fi" button, into OUT_DIR. A crash or a missing frame fails it.
 #   2. starts the phone server and checks the page, a POST and the summary.
 # Usage: firmware/simulator/smoke.sh [OUT_DIR]   (after building the simulator)
@@ -30,6 +30,10 @@ for s in ok warning alert empty offline storagefail noclock setup; do
   shot "home_$s" AQUARIUM_SCENARIO=$s
 done
 shot log_ok          AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=log
+shot trends_ok       AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=trends
+shot trends_temp_90d AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=trends AQUARIUM_TAPS="36,58;264,394"
+shot trends_warning  AQUARIUM_SCENARIO=warning AQUARIUM_SCREEN=trends AQUARIUM_TAPS="284,58"
+shot trends_empty    AQUARIUM_SCENARIO=empty AQUARIUM_SCREEN=trends
 shot settings_ok     AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=settings
 shot settings_setup  AQUARIUM_SCENARIO=setup AQUARIUM_SCREEN=settings
 shot settings_armed  AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=settings AQUARIUM_TAPS="160,375"
@@ -53,6 +57,7 @@ if [ $up = 1 ]; then
   check "POST /api/readings stores" \
     "curl -sf -X POST localhost:$port/api/readings -d '{\"metric\":\"ph\",\"value\":7.2,\"client_ref\":\"smoke1\"}' | grep -q '\"ok\":true'"
   check "GET /api/summary shows it" "curl -sf localhost:$port/api/summary | grep -q '7.2'"
+  check "GET /api/trend shows it" "curl -sf 'localhost:$port/api/trend?metric=ph&days=7' | grep -q '\"readings\":1'"
   check "pH 15 is refused (400)" \
     "[ \"\$(curl -s -o /dev/null -w '%{http_code}' -X POST localhost:$port/api/readings -d '{\"metric\":\"ph\",\"value\":15}')\" = 400 ]"
 else

@@ -78,7 +78,10 @@ the phone page at `http://localhost:8080`. See [simulator/README.md](simulator/R
 ## Known limits / next steps
 - Settings shows Wi-Fi (status, IP, signal, phone address or how to join the hotspot), the
   clock and timezone, storage use, uptime and build, and has **Forget Wi-Fi** (tap twice):
-  it clears the saved network and turns the setup hotspot on. Trends isn't wired yet.
+  it clears the saved network and turns the setup hotspot on.
+- Trends: a chart per metric (7 / 30 / 90 days) over its ok / warning / alert bands, with
+  the latest value, low and high. The data task reads the log for it; over 96 readings
+  are averaged. The phone page has the same chart (`/api/trend`).
 - The panel only supports full-frame updates, so the sketch uses LVGL FULL render mode;
   keep screens static and avoid big animations.
 - Thresholds live in `metrics.cpp`; status, validation and the Log screen hint all use them.
