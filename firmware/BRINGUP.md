@@ -69,7 +69,7 @@ The first boot formats the data partition, which can take 10-20 s with a dark sc
 **Boot log**: expect, in order
 ```
 [sys] Aquarium HQ starting (reset: ...)
-[sys] UI built: heap ... KB free (min ...), PSRAM ... KB free, LVGL ~35/64 KB ...
+[sys] UI built: heap ... KB free (min ...), PSRAM ... KB free, LVGL ~35/64 KB ..., loop stack ... bytes never used (of 8192)
 [store] LittleFS: 8 KB used of ~10000 KB
 [store] loaded 0 records from 0 segments (0 KB)
 ```
@@ -95,6 +95,8 @@ or, with it:
 | `[wifi] '<ssid>': wrong password?` | Wrong password (or a router that's slow to answer: try again) |
 | `[wifi] '<ssid>': could not connect (reason N)` | Note N (ESP-IDF `wifi_err_reason_t`) |
 | Resets in a loop, `panic` | Note the backtrace; `[sys] UI built` missing = display/LVGL, missing `[store]` lines = storage |
+| `A stack overflow in task data` / `loopTask`, or `Stack canary watchpoint triggered (...)` | That task's stack is too small: note which; raise it (`data`: `xTaskCreatePinnedToCore` in `api_local.cpp`; `loopTask`: `SET_LOOP_TASK_STACK_SIZE(16 * 1024);` in the `.ino`) |
+| `reset: watchdog`, `task_wdt` in the log | Something on core 0 ran > 5 s without a break: note the last `[web]` / `[trend]` line before it |
 
 **Screen** (no Wi-Fi needed): compare against the simulator
 - [ ] Home starts empty ("No data", "Last water change: none logged").
@@ -132,6 +134,8 @@ and `config.h`'s network isn't used again (until an `--erase`).
 - [ ] Forget Wi-Fi: one tap turns the button red (`Tap again to forget Wi-Fi`) and it goes
       back by itself after 5 s; two taps bring the hotspot back within a couple of
       seconds, and a restart stays in setup. Join the network again from the phone.
+      Settings after the forget shows `Setup hotspot on` with the join instructions and
+      no `could not connect (reason 8)` line (that reason is the board's own disconnect).
 
 | Symptom | Likely cause |
 |---|---|
@@ -164,6 +168,11 @@ and `config.h`'s network isn't used again (until an `--erase`).
 - [ ] **Import a CSV** with that file: `Done: 0 added, N already here` (it's this
       board's own data). Serial: `[web] import ... in N ms` per 100-line piece: note
       the time ____ ms (LittleFS write speed). The screen stays responsive meanwhile.
+- [ ] A bigger import: export the simulator's `ok` scenario
+      (`curl -o big.csv localhost:8080/api/export.csv` with `AQUARIUM_SCENARIO=ok`
+      running, ~860 rows) and import it on the phone. It finishes, no reset (serial: no
+      new `[sys] Aquarium HQ starting`); the first piece is the slowest (it reads the
+      whole log for duplicates): ____ ms.
 - [ ] From the Mac: `curl http://aquarium.local/api/status` shows the IP, RSSI and storage use.
 
 ## 7. Restarts, power cuts and offline
@@ -189,6 +198,9 @@ Leave it running overnight, with the phone page open part of the time.
       90-day view after a day of use ____ (reading the log; should stay well under 1 s).
 - [ ] `[sys] status:` lines every 60 s: heap, `min` and LVGL numbers settle and stay flat
       (a steady drop = leak). Note them after 1 h ____ and next morning ____.
+- [ ] Stack never used, by morning (after Trends, an import, a CSV download and a Wi-Fi
+      scan have all run): loop ____ of 8192, `[sys] data task:` ____ of 12288. Under
+      ~1500 bytes: raise that stack (see the step 3 symptoms table).
 - [ ] No unexpected resets (`[sys] Aquarium HQ starting` appears only once).
 - [ ] Wi-Fi stayed connected, or came back by itself after any router restart.
 - [ ] Touch still responsive; screen not flickering; time still right.

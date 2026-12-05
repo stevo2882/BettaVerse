@@ -31,11 +31,13 @@ static const char* reset_reason() {
 static void log_status(const char* when) {
   lv_mem_monitor_t m;
   lv_mem_monitor(&m);
-  Serial.printf("[sys] %s: heap %u KB free (min %u), PSRAM %u KB free, LVGL %u/%u KB (peak %u, frag %u%%)\n",
+  Serial.printf("[sys] %s: heap %u KB free (min %u), PSRAM %u KB free, LVGL %u/%u KB (peak %u, frag %u%%), "
+                "loop stack %u bytes never used (of %u)\n",
                 when, (unsigned)(ESP.getFreeHeap() >> 10), (unsigned)(ESP.getMinFreeHeap() >> 10),
                 (unsigned)(ESP.getFreePsram() >> 10),
                 (unsigned)((m.total_size - m.free_size) >> 10), (unsigned)(m.total_size >> 10),
-                (unsigned)(m.max_used >> 10), (unsigned)m.frag_pct);
+                (unsigned)(m.max_used >> 10), (unsigned)m.frag_pct,
+                (unsigned)uxTaskGetStackHighWaterMark(nullptr), (unsigned)CONFIG_ARDUINO_LOOP_STACK_SIZE);
 }
 
 // The AXS15231B panel needs full-frame updates, so LVGL runs in FULL render mode
