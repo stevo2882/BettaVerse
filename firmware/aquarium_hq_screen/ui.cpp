@@ -87,6 +87,15 @@ static void fmt_age(char* out, size_t n, uint32_t s) {
   else                snprintf(out, n, "%u d", (unsigned)(s / 86400));
 }
 
+// Last care event for Home: "3 d ago", "none", or "before restart" (no clock then).
+static void fmt_last(char* out, size_t n, int32_t age_s, bool known, uint32_t extra) {
+  if (age_s < 0) { snprintf(out, n, "none"); return; }
+  if (!known)    { snprintf(out, n, "before restart"); return; }
+  char age[16];
+  fmt_age(age, sizeof age, (uint32_t)age_s + extra);
+  snprintf(out, n, "%s ago", age);
+}
+
 static void status_look(const char* st, lv_color_t* col, const char** txt) {
   if (!strcmp(st, "ok"))           { *col = C_OK;    *txt = LV_SYMBOL_OK " OK"; }
   else if (!strcmp(st, "warning")) { *col = C_WARN;  *txt = LV_SYMBOL_WARNING " Warning"; }
@@ -183,7 +192,9 @@ static void build_home() {
   lv_obj_set_style_pad_column(grid, 8, 0);
   for (int i = M_PH; i < M_COUNT; i++) g_tile[i] = make_tile(grid, metric_spec(i).label);
 
-  g_change = make_label(g_home, "Last water change: --", &lv_font_montserrat_12, C_MUTED);
+  g_change = make_label(g_home, "Water change: --   Fed: --", &lv_font_montserrat_12, C_MUTED);
+  lv_obj_set_width(g_change, LV_PCT(100));
+  lv_label_set_long_mode(g_change, LV_LABEL_LONG_WRAP);   // two "before restart"s wrap
   g_net = make_label(g_home, "", &lv_font_montserrat_12, C_MUTED);   // phone address or setup steps
   lv_obj_set_width(g_net, LV_PCT(100));
   lv_label_set_long_mode(g_net, LV_LABEL_LONG_WRAP);   // long network names wrap
@@ -272,17 +283,11 @@ static void refresh_home(const Snapshot& s) {
   }
   if (strcmp(lv_label_get_text(g_wifi), status)) lv_label_set_text(g_wifi, status);
 
-  char buf[48];
-  if (s.water_change_age_s >= 0 && s.water_change_age_known) {
-    char age[16];
-    fmt_age(age, sizeof age, (uint32_t)s.water_change_age_s + extra);
-    snprintf(buf, sizeof buf, "Last water change: %s ago", age);
-  } else if (s.water_change_age_s >= 0) {
-    snprintf(buf, sizeof buf, "Last water change: before restart");
-  } else {
-    snprintf(buf, sizeof buf, "Last water change: none logged");
-  }
-  lv_label_set_text(g_change, buf);
+  char wc[24], fed[24], buf[72];
+  fmt_last(wc, sizeof wc, s.water_change_age_s, s.water_change_age_known, extra);
+  fmt_last(fed, sizeof fed, s.feeding_age_s, s.feeding_age_known, extra);
+  snprintf(buf, sizeof buf, "Water change: %s   Fed: %s", wc, fed);
+  if (strcmp(lv_label_get_text(g_change), buf)) lv_label_set_text(g_change, buf);
   if (strcmp(lv_label_get_text(g_net), s.net_hint)) lv_label_set_text(g_net, s.net_hint);
   lv_obj_set_style_text_color(g_net, s.ap_active && !s.wifi_ok ? C_WARN : C_MUTED, 0);
 }
@@ -337,17 +342,36 @@ static void step_cb(lv_event_t* e) {
   refresh_log();
 }
 
-static void save_cb(lv_event_t*) {
-  bool queued = api_post_reading(metric_spec(LOGM[g_sel].id).key, g_val);
+// What the last save was, for the result line ("Saved: Feeding").
+static char g_saving[32] = "";
+
+static void show_queued(bool queued, const char* what) {
+  snprintf(g_saving, sizeof g_saving, "%s", what);
   lv_label_set_text(g_result, queued ? "Saving..." : "Busy, try again");
   lv_obj_set_style_text_color(g_result, C_MUTED, 0);
 }
 
+static void save_cb(lv_event_t*) {
+  show_queued(api_post_reading(metric_spec(LOGM[g_sel].id).key, g_val), LOGM[g_sel].name);
+}
+
 static void change_cb(lv_event_t* e) {
-  float pct = (float)(intptr_t)lv_event_get_user_data(e);
-  bool queued = api_post_care("water_change", pct);
-  lv_label_set_text(g_result, queued ? "Saving..." : "Busy, try again");
-  lv_obj_set_style_text_color(g_result, C_MUTED, 0);
+  int pct = (int)(intptr_t)lv_event_get_user_data(e);
+  char what[32];
+  snprintf(what, sizeof what, "Water change %d%%", pct);
+  show_queued(api_post_care("water_change", (float)pct), what);
+}
+
+// Care events without an amount (store.h lists the types).
+struct CareButton { const char* text; const char* type; const char* name; };
+static const CareButton CARE[4] = {
+  {"Fed", "feeding", "Feeding"}, {"Meds", "medication", "Medication"},
+  {"Filter", "filter_maintenance", "Filter maintenance"}, {"Clean", "tank_clean", "Tank clean"},
+};
+
+static void care_cb(lv_event_t* e) {
+  const CareButton& c = CARE[(intptr_t)lv_event_get_user_data(e)];
+  show_queued(api_post_care(c.type, NAN), c.name);
 }
 
 static void back_cb(lv_event_t*) { lv_screen_load(g_home); }
@@ -365,7 +389,7 @@ static void build_log() {
   lv_obj_set_style_pad_column(hdr, 8, 0);
   lv_obj_t* back = make_button(hdr, LV_SYMBOL_LEFT, &lv_font_montserrat_16, C_CHIP, C_TEXT, 44, 36);
   lv_obj_add_event_cb(back, back_cb, LV_EVENT_CLICKED, NULL);
-  make_label(hdr, "Log a reading", &lv_font_montserrat_16, C_TEXT);
+  make_label(hdr, "Log reading or care", &lv_font_montserrat_16, C_TEXT);
 
   // Metric chips
   lv_obj_t* chips = make_row(g_log, 40);
@@ -411,6 +435,15 @@ static void build_log() {
   lv_obj_t* b50 = make_button(wc, "50%", &lv_font_montserrat_12, C_CHIP, C_TEXT, 80, 40);
   lv_obj_add_event_cb(b25, change_cb, LV_EVENT_CLICKED, (void*)(intptr_t)25);
   lv_obj_add_event_cb(b50, change_cb, LV_EVENT_CLICKED, (void*)(intptr_t)50);
+
+  // Other care, one tap each
+  lv_obj_t* care = make_row(g_log, 40);
+  lv_obj_set_style_pad_column(care, 6, 0);
+  for (int i = 0; i < 4; i++) {
+    lv_obj_t* b = make_button(care, CARE[i].text, &lv_font_montserrat_12, C_CHIP, C_TEXT, 10, 40);
+    lv_obj_set_flex_grow(b, 1);
+    lv_obj_add_event_cb(b, care_cb, LV_EVENT_CLICKED, (void*)(intptr_t)i);
+  }
 
   g_result = make_label(g_log, "", &lv_font_montserrat_12, C_MUTED);
 
@@ -814,9 +847,10 @@ static void tick_cb(lv_timer_t*) {
   if (seq != seen) {
     seen = seq;
     bool ok = api_result_ok();
-    lv_label_set_text(g_result, ok ? LV_SYMBOL_OK " Saved"
-                              : !s.storage_ok ? LV_SYMBOL_WARNING " Not saved - storage error"
-                              : LV_SYMBOL_WARNING " Not saved");
+    char msg[72];
+    snprintf(msg, sizeof msg, "%s%s%s%s", ok ? LV_SYMBOL_OK " Saved" : LV_SYMBOL_WARNING " Not saved",
+             g_saving[0] ? ": " : "", g_saving, !ok && !s.storage_ok ? " - storage error" : "");
+    lv_label_set_text(g_result, msg);
     lv_obj_set_style_text_color(g_result, ok ? C_OK : C_ALERT, 0);
   }
 }

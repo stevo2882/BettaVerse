@@ -72,9 +72,9 @@ static void seed(int metric, float v, const char* source, uint32_t age_s) {
   Now n = {true, (int64_t)time(nullptr) - age_s, g_boot, 0};
   g_store.add_reading(n, metric, v, source, strcmp(source, "sensor") ? "touchscreen" : "probe1", nullptr);
 }
-static void seed_water_change(uint32_t age_s) {
+static void seed_care(const char* type, float amount, uint32_t age_s) {
   Now n = {true, (int64_t)time(nullptr) - age_s, g_boot, 0};
-  g_store.add_care(n, "water_change", 25, nullptr);
+  g_store.add_care(n, type, amount, nullptr);
 }
 
 // History for the Trends screen, saved before the latest values (log order is time
@@ -109,7 +109,8 @@ static void seed_scenario() {
       seed(M_NH3, 0.0f, "manual", 2 * 3600);
       seed(M_NO2, 0.0f, "manual", 2 * 3600);
       seed(M_NO3, 10.0f, "manual", 2 * 3600);
-      seed_water_change(3 * 86400);
+      seed_care("water_change", 25, 3 * 86400);
+      seed_care("feeding", NAN, 5 * 3600);
       break;
     case S_WARNING:
       seed_histories(74.5f, 7.8f, 0.25f, 0, 30);
@@ -118,7 +119,8 @@ static void seed_scenario() {
       seed(M_NH3, 0.25f, "manual", 5 * 3600);
       seed(M_NO2, 0.0f, "manual", 5 * 3600);
       seed(M_NO3, 30.0f, "import", 26 * 3600);
-      seed_water_change(9 * 86400);
+      seed_care("water_change", 25, 9 * 86400);
+      seed_care("feeding", NAN, 2 * 86400);
       break;
     case S_ALERT:
       seed_histories(88.1f, 5.6f, 1.0f, 0.5f, 80);
@@ -127,7 +129,8 @@ static void seed_scenario() {
       seed(M_NH3, 1.0f, "manual", 40 * 60);
       seed(M_NO2, 0.5f, "manual", 40 * 60);
       seed(M_NO3, 80.0f, "manual", 40 * 60);
-      seed_water_change(21 * 86400);
+      seed_care("water_change", 25, 21 * 86400);
+      seed_care("feeding", NAN, 26 * 3600);
       break;
     case S_NOCLOCK: {
       // saved during an earlier boot while the clock wasn't set; this boot has no clock either
@@ -135,6 +138,7 @@ static void seed_scenario() {
       g_store.add_reading(earlier, M_PH, 7.0f, "manual", "touchscreen", nullptr);
       g_store.add_reading(earlier, M_NO3, 10.0f, "manual", "touchscreen", nullptr);
       g_store.add_care(earlier, "water_change", 25, nullptr);
+      g_store.add_care(earlier, "feeding", NAN, nullptr);
       g_clock = false;
       break;
     }

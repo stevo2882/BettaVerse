@@ -78,6 +78,9 @@ Values outside "plausible" are rejected as typos or sensor glitches.
 8. **CSV import** (done): restore an export from the phone page (`POST /api/import`, in
    100-line pieces); duplicates skipped, so it's safe to repeat. Imported entries are
    `source_type` `import` and never replace newer readings as the latest.
+9. **Care on the screen** (done): the Log screen saves feeding, medication, filter
+   maintenance and tank clean with one tap; Home and `/api/summary` show the last
+   feeding next to the last water change.
 
 Later: microSD storage, sensors (e.g. a waterproof temperature probe), updates over
 Wi-Fi.
