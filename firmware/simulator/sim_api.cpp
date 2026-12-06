@@ -6,6 +6,9 @@
 // AQUARIUM_SCENARIO = ok | warning | alert | empty | offline | storagefail | noclock | setup:
 //   a fresh temporary folder is seeded with that state, so screenshots are repeatable.
 //   setup: no home network yet, the setup hotspot is on (the page at / is the setup page).
+// AQUARIUM_NOW=<epoch>: the clock starts there (and the boot id is fixed: 1, or
+//   AQUARIUM_BOOT_ID), so ages, the clock and Settings come out the same on every run.
+//   Local time is shown in the device timezone (TZ set from it), as on the board.
 //
 // Saves "finish" ~0.3 s after the tap, like the board's background task.
 // The phone page and API are served at http://localhost:8080 (AQUARIUM_HTTP_PORT), by the
@@ -44,11 +47,22 @@ static bool     g_wifi = true;      // "on the home network"
 static bool     g_hotspot = false;
 static char     g_ssid[33] = "SimNet";
 static char     g_tz[64] = "EST5EDT,M3.2.0,M11.1.0";
+static int64_t  g_fixed_now = 0;   // AQUARIUM_NOW (0 = real clock)
+
+// The clock: AQUARIUM_NOW plus uptime when set (so time still moves, but the same on every
+// run), otherwise the Mac's clock.
+static int64_t clock_epoch() { return g_fixed_now ? g_fixed_now + lv_tick_get() / 1000 : (int64_t)time(nullptr); }
+
+// Local time is shown in the device's timezone, as on the board, not the Mac's.
+static void apply_tz() {
+  setenv("TZ", g_tz, 1);
+  tzset();
+}
 
 static Now now() {
   Now n;
   n.valid = g_clock;
-  n.epoch = g_clock ? (int64_t)time(nullptr) : 0;
+  n.epoch = g_clock ? clock_epoch() : 0;
   n.boot = g_boot;
   n.up_s = lv_tick_get() / 1000;
   return n;
@@ -70,11 +84,11 @@ static Scenario parse_scenario(const char* s) {
 
 // A record saved age_s ago (with the clock set), from the given source.
 static void seed(int metric, float v, const char* source, uint32_t age_s) {
-  Now n = {true, (int64_t)time(nullptr) - age_s, g_boot, 0};
+  Now n = {true, clock_epoch() - age_s, g_boot, 0};
   g_store.add_reading(n, metric, v, source, strcmp(source, "sensor") ? "touchscreen" : "probe1", nullptr);
 }
 static void seed_care(const char* type, float amount, uint32_t age_s) {
-  Now n = {true, (int64_t)time(nullptr) - age_s, g_boot, 0};
+  Now n = {true, clock_epoch() - age_s, g_boot, 0};
   g_store.add_care(n, type, amount, nullptr);
 }
 
@@ -167,7 +181,7 @@ static bool fake_save(const char* ssid, const char* pass, const char* tz, char*,
   else snprintf(g_pass, sizeof g_pass, "%s", pass);
   snprintf(g_ssid, sizeof g_ssid, "%s", ssid);
   g_saved = true;
-  if (*tz) snprintf(g_tz, sizeof g_tz, "%s", tz);
+  if (*tz) { snprintf(g_tz, sizeof g_tz, "%s", tz); apply_tz(); }
   g_wifi = strcmp(pass, "wrongpass") != 0;
   snprintf(g_problem, sizeof g_problem, "%s", g_wifi ? "" : "wrong password?");
   printf("[sim] Wi-Fi saved: '%s', timezone %s\n", g_ssid, g_tz);
@@ -201,8 +215,13 @@ void api_begin() {
   g_scn = parse_scenario(getenv("AQUARIUM_SCENARIO"));
   g_wifi = g_scn != S_OFFLINE && g_scn != S_STORAGEFAIL && g_scn != S_SETUP;
   g_hotspot = g_scn == S_SETUP;
-  srand((unsigned)time(nullptr));
-  g_boot = (uint32_t)rand();
+  const char* fixed = getenv("AQUARIUM_NOW");
+  g_fixed_now = fixed && *fixed ? strtoll(fixed, nullptr, 10) : 0;
+  const char* boot = getenv("AQUARIUM_BOOT_ID");
+  if (boot && *boot) g_boot = (uint32_t)strtoul(boot, nullptr, 10);
+  else if (g_fixed_now) g_boot = 1;   // repeatable runs: a fixed boot too
+  else { srand((unsigned)time(nullptr)); g_boot = (uint32_t)rand(); }
+  apply_tz();
 
   std::string dir;
   if (g_scn == S_STORAGEFAIL) {
@@ -321,7 +340,7 @@ bool api_get_device_info(DeviceInfo* d) {
   d->log_kb = (s.bytes + 1023) / 1024;
   d->fs_used_kb = d->storage_ok ? 8 + d->log_kb : 0;   // like a fresh LittleFS on the board
   d->fs_total_kb = d->storage_ok ? 10048 : 0;
-  snprintf(d->build, sizeof d->build, "%s", __DATE__ " " __TIME__);
+  snprintf(d->build, sizeof d->build, "%s", g_fixed_now ? "simulator" : __DATE__ " " __TIME__);   // a build stamp would change every image
   return true;
 }
 

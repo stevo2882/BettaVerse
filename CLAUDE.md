@@ -15,8 +15,11 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
   Try states with `AQUARIUM_SCENARIO=ok|warning|alert|empty|offline|storagefail|noclock|setup`.
   Without a scenario it keeps data in `build/sim-data` (override with `AQUARIUM_DATA`).
   It also serves the phone page and API at `http://localhost:8080` (`AQUARIUM_HTTP_PORT`).
-  `AQUARIUM_SCREEN=trends|log|settings`, `AQUARIUM_SCREENSHOT=x.bmp`, `AQUARIUM_TAPS="x,y;x,y"` script it;
-  `firmware/simulator/smoke.sh` screenshots every scenario and checks the phone server (CI runs it).
+  `AQUARIUM_SCREEN=trends|log|settings`, `AQUARIUM_SCREENSHOT=x.bmp`, `AQUARIUM_TAPS="Fed;wait;Undo"`
+  (button texts, `x,y` points or `wait`; a missing button exits 2) script it. `AQUARIUM_NOW=<epoch>`
+  fixes the clock and boot id; screenshot runs use virtual time, so frames repeat byte for byte.
+  `firmware/simulator/smoke.sh` screenshots every scenario twice (fails if a frame differs) and
+  checks the phone server (CI runs it). Prefer button texts over `x,y` in new taps.
 - Firmware host tests (portable code, no board needed):
   `cd firmware/tests && cmake -B build && cmake --build build -j && ctest --test-dir build --output-on-failure`
   They use doctest (`TEST_CASE`, `CHECK`; helpers in `tests/support/test_support.h`) and build with
