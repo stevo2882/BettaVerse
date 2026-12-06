@@ -53,6 +53,9 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
 - Imported rows (`source_type` import, `client_ref` `csv:...`) are appended with old times, so log
   order isn't always time order: `recent()` merges them by time, `trend()` doesn't stop on them, and
   they only become a metric's latest if newer. Keep that in mind when reading the log.
+- Undo / remove appends a `V` record (`Store::void_entry`); never delete or rewrite log lines.
+  Entry ids are `segment.line`, so every physical line counts, torn and skipped ones too: keep the
+  numbering in `load_segment`, `read_segment` and `append_line` the same.
 - Changing a JSON format or route means updating `docs/contract/`, `api_json.cpp` / `web_api.cpp`,
   `firmware/tests/` and `docs/api.md` in the same commit (and `web_pages.h` if the pages use it).
 - Adding a metric touches: `api.h` (`MetricId`), `metrics.cpp` (`SPECS`, incl. its label), `ui.cpp`
