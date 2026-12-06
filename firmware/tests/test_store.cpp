@@ -282,7 +282,7 @@ TEST_CASE("store: write failure") {
     s.snapshot(clock_now(5), &snap);
     CHECK(snap.storage_ok);
   }
-  system(("chmod -R 700 '" + d + "'").c_str());
+  if (system(("chmod -R 700 '" + d + "'").c_str()) != 0) printf("warning: could not restore permissions in %s\n", d.c_str());
   rm_rf(d);
 }
 

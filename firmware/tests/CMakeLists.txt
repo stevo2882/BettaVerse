@@ -14,6 +14,11 @@ if(SANITIZE)
   # Everything (doctest's main and the firmware sources too). Any UB report fails the test.
   add_compile_options(-fsanitize=${SANITIZE} -fno-sanitize-recover=all -fno-omit-frame-pointer -g -O1)
   add_link_options(-fsanitize=${SANITIZE})
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    # GCC documents false positives from -Wmaybe-uninitialized with sanitizers; it fires inside
+    # ArduinoJson's headers here. The plain host-test build keeps the warning.
+    add_compile_options(-Wno-maybe-uninitialized)
+  endif()
 endif()
 
 include(FetchContent)
