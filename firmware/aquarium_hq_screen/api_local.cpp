@@ -20,8 +20,9 @@
 
 static const char* DATA_DIR = "/littlefs";   // LittleFS's mount point in the C file system
 
+enum JobKind : uint8_t { JOB_READING, JOB_CARE, JOB_UNDO };
 struct Job {
-  bool  is_care;
+  JobKind kind;
   char  name[24];   // metric key or event type
   float value;      // reading value or water-change percent
 };
@@ -69,13 +70,27 @@ static const char* status_name(AddStatus s) {
   }
 }
 
+static EntryId g_last_saved;   // the screen's last save, for Undo (data task only)
+
 static bool save(const Job& j) {
+  if (j.kind == JOB_UNDO) {
+    char id[24];
+    entry_id_format(g_last_saved, id, sizeof id);
+    local_lock();
+    AddStatus st = g_last_saved.seg ? g_store.void_entry(now(), g_last_saved) : AddStatus::Invalid;
+    local_unlock();
+    Serial.printf("[store] undo %s: %s\n", id, status_name(st));
+    if (st == AddStatus::Stored || st == AddStatus::Duplicate) { g_last_saved = EntryId(); return true; }
+    return false;
+  }
+  EntryId id;
   local_lock();
-  AddStatus st = j.is_care
-      ? g_store.add_care(now(), j.name, j.value, nullptr)
-      : g_store.add_reading(now(), metric_from_key(j.name), j.value, "manual", SOURCE_ID, nullptr);
+  AddStatus st = j.kind == JOB_CARE
+      ? g_store.add_care(now(), j.name, j.value, nullptr, &id)
+      : g_store.add_reading(now(), metric_from_key(j.name), j.value, "manual", SOURCE_ID, nullptr, &id);
   local_unlock();
-  Serial.printf("[store] %s %s=%g: %s\n", j.is_care ? "care" : "reading", j.name, j.value, status_name(st));
+  Serial.printf("[store] %s %s=%g: %s\n", j.kind == JOB_CARE ? "care" : "reading", j.name, j.value, status_name(st));
+  if (st == AddStatus::Stored) g_last_saved = id;
   return st == AddStatus::Stored || st == AddStatus::Duplicate;
 }
 
@@ -245,17 +260,18 @@ bool api_get_snapshot(Snapshot* out) {
   return true;
 }
 
-static bool enqueue(bool care, const char* name, float v) {
+static bool enqueue(JobKind kind, const char* name, float v) {
   Job j;
-  j.is_care = care;
+  j.kind = kind;
   strlcpy(j.name, name, sizeof(j.name));
   j.value = v;
   bool ok = xQueueSend(g_queue, &j, 0) == pdTRUE;
   if (!ok) Serial.printf("[store] queue full, dropped %s=%g\n", name, v);
   return ok;
 }
-bool api_post_reading(const char* metric, float value) { return enqueue(false, metric, value); }
-bool api_post_care(const char* type, float pct)        { return enqueue(true, type, pct); }
+bool api_post_reading(const char* metric, float value) { return enqueue(JOB_READING, metric, value); }
+bool api_post_care(const char* type, float pct)        { return enqueue(JOB_CARE, type, pct); }
+bool api_undo_last()                                   { return enqueue(JOB_UNDO, "undo", 0); }
 uint32_t api_result_seq() { return g_result_seq; }
 bool api_result_ok()      { return g_result_ok; }
 
