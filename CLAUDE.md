@@ -23,6 +23,8 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
   `-Werror`. One binary's matching cases: `./build/test_store -tc="*void*"`. doctest can't decompose
   `a && b` or ArduinoJson values inside `CHECK`: write `CHECK((a && b))`. `test_web` cases share
   one store in file order, so run that binary whole.
+  With ASan + UBSan (CI's `sanitizers` job): `cmake -B build-asan -DSANITIZE=address,undefined`,
+  then build and ctest `build-asan` the same way. Leak checks only run on Linux (CI).
 - ESP32 compile (pinned toolchain in `firmware/.arduino`, same as CI): `firmware/tools/build.sh [sketch]`
 - Flash + serial monitor (needs the board): `firmware/tools/flash.sh [--erase] <sketch> [port]`
   (`--erase` wipes stored readings and the saved Wi-Fi first; never run it unasked)

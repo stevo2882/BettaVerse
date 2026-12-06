@@ -1,11 +1,25 @@
 # Desktop tests for the firmware's portable code (no Arduino, LVGL or Wi-Fi), using doctest.
 #   cmake -B build && cmake --build build -j && ctest --test-dir build --output-on-failure
 #   ./build/test_store -tc="*void*"   (one binary, matching test cases; -ltc lists them)
+# With sanitizers (memory errors, undefined behaviour; CI runs this too):
+#   cmake -B build-asan -DSANITIZE=address,undefined && cmake --build build-asan -j && ctest --test-dir build-asan --output-on-failure
 cmake_minimum_required(VERSION 3.16)
 project(aquarium_fw_tests CXX)
 set(CMAKE_CXX_STANDARD 17)
 
 option(WERROR "Treat compiler warnings as errors" ON)
+set(SANITIZE "" CACHE STRING "Sanitizers to build with, e.g. address,undefined (empty = none)")
+
+if(SANITIZE)
+  # Everything (doctest's main and the firmware sources too). Any UB report fails the test.
+  add_compile_options(-fsanitize=${SANITIZE} -fno-sanitize-recover=all -fno-omit-frame-pointer -g -O1)
+  add_link_options(-fsanitize=${SANITIZE})
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    # GCC documents false positives from -Wmaybe-uninitialized with sanitizers; it fires inside
+    # ArduinoJson's headers here. The plain host-test build keeps the warning.
+    add_compile_options(-Wno-maybe-uninitialized)
+  endif()
+endif()
 
 include(FetchContent)
 # Same ArduinoJson version the firmware pins (firmware/tools/env.sh).
@@ -51,6 +65,12 @@ fw_test(test_web test_web.cpp ${FW_DIR}/web_api.cpp ${FW_DIR}/api_json.cpp ${FW_
   ${FW_DIR}/metrics.cpp)
 target_link_libraries(test_web PRIVATE ArduinoJson)
 add_test(NAME web COMMAND test_web)
+
+if(SANITIZE)
+  # Stack traces for UB reports; leak checks where the platform has them (Linux, not Apple arm64).
+  set_tests_properties(api_json store web PROPERTIES ENVIRONMENT
+    "UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1;ASAN_OPTIONS=strict_string_checks=1:detect_stack_use_after_return=1:check_initialization_order=1")
+endif()
 
 # The web pages' JavaScript (web_pages.h): parses, and every id it looks up exists.
 # Needs node; skipped (with a note) where it isn't installed.

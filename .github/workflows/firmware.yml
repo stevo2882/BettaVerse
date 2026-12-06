@@ -22,6 +22,18 @@ jobs:
           cmake -B build
           cmake --build build -j
           ctest --test-dir build --output-on-failure
+  # Same tests built with AddressSanitizer + UndefinedBehaviorSanitizer (and LeakSanitizer,
+  # on by default with ASan on Linux): memory errors, leaks and UB fail the job.
+  sanitizers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Host tests with ASan + UBSan
+        working-directory: firmware/tests
+        run: |
+          cmake -B build-asan -DSANITIZE=address,undefined
+          cmake --build build-asan -j
+          ctest --test-dir build-asan --output-on-failure
   simulator:
     needs: host-tests   # host tests are fast (~30 s); skip the slow jobs when they fail
     runs-on: ubuntu-latest
