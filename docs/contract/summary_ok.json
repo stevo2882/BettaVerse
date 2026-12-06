@@ -11,6 +11,8 @@
   },
   "last_water_change_logged": true,
   "last_water_change_age_seconds": 259200,
+  "last_feeding_logged": true,
+  "last_feeding_age_seconds": 18000,
   "storage_ok": true,
   "clock_set": true
 }

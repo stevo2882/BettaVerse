@@ -16,6 +16,16 @@ static std::string to_string(const JsonDocument& doc) {
   return out;
 }
 
+// "<name>_logged" and "<name>_age_seconds" (null: none, or saved before a restart without a clock)
+static void put_last(JsonDocument& doc, const char* name, int32_t age_s, bool known) {
+  char key[48];
+  snprintf(key, sizeof key, "%s_logged", name);
+  doc[key] = age_s >= 0;
+  snprintf(key, sizeof key, "%s_age_seconds", name);
+  if (age_s >= 0 && known) doc[key] = age_s;
+  else doc[key] = nullptr;
+}
+
 std::string api_summary_json(const Snapshot& s, const char* tank_name) {
   JsonDocument doc;
   doc["tank_id"] = 1;
@@ -36,11 +46,8 @@ std::string api_summary_json(const Snapshot& s, const char* tank_name) {
     else o["age_seconds"] = nullptr;   // saved before a restart, before the clock was set
   }
   doc["overall_status"] = worst < 0 ? "unknown" : level_name((Level)worst);
-  doc["last_water_change_logged"] = s.water_change_age_s >= 0;
-  if (s.water_change_age_s >= 0 && s.water_change_age_known)
-    doc["last_water_change_age_seconds"] = s.water_change_age_s;
-  else
-    doc["last_water_change_age_seconds"] = nullptr;
+  put_last(doc, "last_water_change", s.water_change_age_s, s.water_change_age_known);
+  put_last(doc, "last_feeding", s.feeding_age_s, s.feeding_age_known);
   doc["storage_ok"] = s.storage_ok;
   doc["clock_set"] = s.clock_ok;
   return to_string(doc);

@@ -5,6 +5,8 @@
   "metrics": {},
   "last_water_change_logged": false,
   "last_water_change_age_seconds": null,
+  "last_feeding_logged": false,
+  "last_feeding_age_seconds": null,
   "storage_ok": true,
   "clock_set": false
 }
