@@ -1,9 +1,15 @@
 name: firmware-build
 on:
+  # Branches get CI through their PR; push runs only for main, so a PR push runs once, not twice.
   push:
+    branches: [main]
     paths: ["firmware/**", "docs/contract/**", ".github/workflows/firmware.yml"]
   pull_request:
     paths: ["firmware/**", "docs/contract/**", ".github/workflows/firmware.yml"]
+# A new push to a PR cancels that PR's older run. Runs on main all finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   host-tests:
     runs-on: ubuntu-latest
@@ -17,6 +23,7 @@ jobs:
           cmake --build build -j
           ctest --test-dir build --output-on-failure
   simulator:
+    needs: host-tests   # host tests are fast (~30 s); skip the slow jobs when they fail
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -35,6 +42,7 @@ jobs:
           name: simulator-screenshots
           path: firmware/simulator/build/smoke
   esp32:
+    needs: host-tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
