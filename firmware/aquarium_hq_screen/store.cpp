@@ -178,7 +178,7 @@ static char parse_line(char* line, Entry* e) {
   char* f[10];
   int n = split(line, f, 10);
   if (n < 4 || !f[0][0] || f[0][1] || !strchr("RCTV", f[0][0])) return 0;
-  memset(e, 0, sizeof *e);
+  *e = Entry{};   // all zero (memset would trip GCC's -Wclass-memaccess: EntryId has initializers)
   e->type = f[0][0];
   e->epoch = strtoll(f[1], nullptr, 10);
   e->boot = (uint32_t)strtoul(f[2], nullptr, 10);
