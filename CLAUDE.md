@@ -19,6 +19,10 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
   `firmware/simulator/smoke.sh` screenshots every scenario and checks the phone server (CI runs it).
 - Firmware host tests (portable code, no board needed):
   `cd firmware/tests && cmake -B build && cmake --build build -j && ctest --test-dir build --output-on-failure`
+  They use doctest (`TEST_CASE`, `CHECK`; helpers in `tests/support/test_support.h`) and build with
+  `-Werror`. One binary's matching cases: `./build/test_store -tc="*void*"`. doctest can't decompose
+  `a && b` or ArduinoJson values inside `CHECK`: write `CHECK((a && b))`. `test_web` cases share
+  one store in file order, so run that binary whole.
 - ESP32 compile (pinned toolchain in `firmware/.arduino`, same as CI): `firmware/tools/build.sh [sketch]`
 - Flash + serial monitor (needs the board): `firmware/tools/flash.sh [--erase] <sketch> [port]`
   (`--erase` wipes stored readings and the saved Wi-Fi first; never run it unasked)

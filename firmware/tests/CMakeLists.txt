@@ -1,41 +1,55 @@
-# Desktop unit tests for the firmware's portable code (no Arduino, LVGL or Wi-Fi).
+# Desktop tests for the firmware's portable code (no Arduino, LVGL or Wi-Fi), using doctest.
 #   cmake -B build && cmake --build build -j && ctest --test-dir build --output-on-failure
+#   ./build/test_store -tc="*void*"   (one binary, matching test cases; -ltc lists them)
 cmake_minimum_required(VERSION 3.16)
 project(aquarium_fw_tests CXX)
 set(CMAKE_CXX_STANDARD 17)
 
-# Same ArduinoJson version the firmware pins (firmware/tools/env.sh).
+option(WERROR "Treat compiler warnings as errors" ON)
+
 include(FetchContent)
+# Same ArduinoJson version the firmware pins (firmware/tools/env.sh).
 FetchContent_Declare(ArduinoJson
   GIT_REPOSITORY https://github.com/bblanchon/ArduinoJson.git
   GIT_TAG        v7.4.3
   GIT_SHALLOW    TRUE)
-FetchContent_MakeAvailable(ArduinoJson)
+FetchContent_Declare(doctest
+  GIT_REPOSITORY https://github.com/doctest/doctest.git
+  GIT_TAG        v2.5.3
+  GIT_SHALLOW    TRUE)
+FetchContent_MakeAvailable(ArduinoJson doctest)
 
 set(FW_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../aquarium_hq_screen")
 enable_testing()
 
+# doctest's main() and the shared helpers (support/test_support.h), built once.
+add_library(test_main STATIC support/test_main.cpp)
+target_include_directories(test_main PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/support)
+target_link_libraries(test_main PUBLIC doctest::doctest)
+
+# A test binary: name, then sources (relative to FW_DIR for firmware files).
+function(fw_test name)
+  add_executable(${name} ${ARGN})
+  target_include_directories(${name} PRIVATE ${FW_DIR})
+  target_link_libraries(${name} PRIVATE test_main)
+  target_compile_options(${name} PRIVATE -Wall -Wextra $<$<BOOL:${WERROR}>:-Werror>)
+endfunction()
+
 # JSON formats (api_json.cpp) against docs/contract/
-add_executable(test_api_json test_api_json.cpp ${FW_DIR}/api_json.cpp ${FW_DIR}/metrics.cpp ${FW_DIR}/store.cpp)
-target_include_directories(test_api_json PRIVATE ${FW_DIR})
+fw_test(test_api_json test_api_json.cpp ${FW_DIR}/api_json.cpp ${FW_DIR}/metrics.cpp ${FW_DIR}/store.cpp)
 target_link_libraries(test_api_json PRIVATE ArduinoJson)
-target_compile_options(test_api_json PRIVATE -Wall -Wextra)
 target_compile_definitions(test_api_json PRIVATE
   CONTRACT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../docs/contract")
 add_test(NAME api_json COMMAND test_api_json)
 
 # Thresholds (metrics.cpp) and the on-device log (store.cpp)
-add_executable(test_store test_store.cpp ${FW_DIR}/store.cpp ${FW_DIR}/metrics.cpp)
-target_include_directories(test_store PRIVATE ${FW_DIR})
-target_compile_options(test_store PRIVATE -Wall -Wextra)
+fw_test(test_store test_store.cpp ${FW_DIR}/store.cpp ${FW_DIR}/metrics.cpp)
 add_test(NAME store COMMAND test_store)
 
 # The phone API routes (web_api.cpp) against a real store
-add_executable(test_web test_web.cpp ${FW_DIR}/web_api.cpp ${FW_DIR}/api_json.cpp ${FW_DIR}/store.cpp
+fw_test(test_web test_web.cpp ${FW_DIR}/web_api.cpp ${FW_DIR}/api_json.cpp ${FW_DIR}/store.cpp
   ${FW_DIR}/metrics.cpp)
-target_include_directories(test_web PRIVATE ${FW_DIR})
 target_link_libraries(test_web PRIVATE ArduinoJson)
-target_compile_options(test_web PRIVATE -Wall -Wextra)
 add_test(NAME web COMMAND test_web)
 
 # The web pages' JavaScript (web_pages.h): parses, and every id it looks up exists.
