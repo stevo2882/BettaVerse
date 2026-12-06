@@ -196,7 +196,8 @@ void Store::apply_line(char* line) {
     if (e.client_ref[0] && !imp) remember_ref(std::string(e.source_id) + "|" + e.client_ref);
   } else {
     bool imp = is_import_ref(e.client_ref);
-    if (!strcmp(e.event_type, "water_change") && (!imp || newer(water_change_, r.epoch))) water_change_ = r;
+    Rec* last = care_rec(e.event_type);
+    if (last && (!imp || newer(*last, r.epoch))) *last = r;
     if (e.client_ref[0] && !imp) remember_ref(std::string("C|") + e.client_ref);
   }
   any_ = true;
@@ -210,6 +211,23 @@ void Store::remember_clock(uint32_t boot, int64_t start) {
   if (clocks_.size() > MAX_CLOCKS) clocks_.erase(clocks_.begin());
   for (Rec& r : latest_) date_record(r);
   date_record(water_change_);
+  date_record(feeding_);
+}
+
+// Care types the snapshot reports a last time for (Home and /api/summary).
+Store::Rec* Store::care_rec(const char* event_type) {
+  if (!strcmp(event_type, "water_change")) return &water_change_;
+  if (!strcmp(event_type, "feeding")) return &feeding_;
+  return nullptr;
+}
+
+void Store::care_age(const Rec& r, const Now& now, int32_t* age_s, bool* known) {
+  *age_s = -1;
+  *known = false;
+  if (!r.valid) return;
+  uint32_t a = 0;
+  *known = age_of(r.epoch, r.boot, r.up_s, now, &a);
+  *age_s = (int32_t)(a > 0x7fffffff ? 0x7fffffff : a);
 }
 
 void Store::date_record(Rec& r) const {
@@ -305,13 +323,13 @@ AddStatus Store::add_care(const Now& now, const char* event_type, float amount, 
            client_ref ? client_ref : "");
   if (!append_line(line)) return AddStatus::IoError;
 
-  if (!strcmp(event_type, "water_change")) {
-    water_change_ = Rec();
-    water_change_.valid = true;
-    water_change_.epoch = epoch;
-    water_change_.boot = now.boot;
-    water_change_.up_s = now.up_s;
-    date_record(water_change_);
+  if (Rec* last = care_rec(event_type)) {
+    *last = Rec();
+    last->valid = true;
+    last->epoch = epoch;
+    last->boot = now.boot;
+    last->up_s = now.up_s;
+    date_record(*last);
   }
   any_ = true;
   if (!key.empty()) remember_ref(key);
@@ -359,13 +377,8 @@ void Store::snapshot(const Now& now, Snapshot* out) const {
     snprintf(m.source, sizeof m.source, "%s", r.source);
     m.age_known = age_of(r.epoch, r.boot, r.up_s, now, &m.age_s);
   }
-  out->water_change_age_s = -1;
-  out->water_change_age_known = false;
-  if (water_change_.valid) {
-    uint32_t a;
-    out->water_change_age_known = age_of(water_change_.epoch, water_change_.boot, water_change_.up_s, now, &a);
-    out->water_change_age_s = (int32_t)(a > 0x7fffffff ? 0x7fffffff : a);
-  }
+  care_age(water_change_, now, &out->water_change_age_s, &out->water_change_age_known);
+  care_age(feeding_, now, &out->feeding_age_s, &out->feeding_age_known);
   out->have_data = any_;
   out->storage_ok = open_ && !io_error_;
   out->clock_ok = now.valid;
@@ -551,8 +564,8 @@ bool Store::import_rows(const std::vector<ImportRow>& rows, std::vector<AddStatu
       rec.value = strtof(val, nullptr);
       snprintf(rec.source, sizeof rec.source, "import");
       if (newer(latest_[r.metric], r.epoch)) latest_[r.metric] = rec;
-    } else if (!strcmp(r.event_type, "water_change") && newer(water_change_, r.epoch)) {
-      water_change_ = rec;
+    } else if (Rec* last = care_rec(r.event_type)) {
+      if (newer(*last, r.epoch)) *last = rec;
     }
   }
   any_ = true;
