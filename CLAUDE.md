@@ -29,9 +29,14 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
 - Flash + serial monitor (needs the board): `firmware/tools/flash.sh [--erase] <sketch> [port]`
   (`--erase` wipes stored readings and the saved Wi-Fi first; never run it unasked)
 - Host tests include `pages` (needs node): `web_pages.h` scripts parse and every `$('id')` exists.
+- Project-rule lint (node, no install; CI runs it first): `node firmware/tools/lint.js`. It checks the
+  rules below that compilers miss: font charset in firmware strings, offline/plain-HTTP pages, one
+  source for thresholds, `#ifndef` defaults for settings, untracked `config.h`, font lists in sync,
+  contract JSON, sketch names. After changing `lint.js`, run `node firmware/tools/lint.test.js`.
+  A PR touching `partitions.csv` also needs the `partitions-change` label (`partitions.yml`).
 - Rebuild the simulator after editing `ui.cpp` or `web_pages.h`, run the host tests after editing
   portable code (`metrics.cpp`, `store.cpp`, `api_json.cpp`, `web_api.cpp`), and run `build.sh`
-  before committing firmware.
+  before committing firmware. Run the lint before committing anything under `firmware/`.
 
 ## Layout
 - `firmware/aquarium_hq_screen/` : `.ino` (display, touch, LVGL setup), `ui.cpp` (screens),
@@ -42,7 +47,7 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
   `web_pages.h` (phone and setup pages), `partitions.csv`, `config.example.h`
 - `firmware/bringup_test/` : standalone panel/touch/Wi-Fi hardware check (no LVGL)
 - `firmware/tests/` : desktop tests for portable code, against `docs/contract/`
-- `firmware/tools/` : `env.sh` (pinned versions, FQBN), `build.sh`, `flash.sh`
+- `firmware/tools/` : `env.sh` (pinned versions, FQBN), `build.sh`, `flash.sh`, `lint.js` (+ `lint.test.js`)
 - `firmware/lv_conf.board.h` : the board's LVGL config; `firmware/BRINGUP.md` : day-one checklist
 - `firmware/simulator/` : desktop harness, own `lv_conf.h`; `sim_api.cpp` runs the real store on a Mac folder,
   `sim_http.cpp` serves the real `web_api.cpp` on localhost
