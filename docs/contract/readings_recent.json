@@ -1,6 +1,6 @@
 {
   "readings": [
-    {"metric": "ph", "value": 7.2, "unit": "pH", "status": "ok", "source_type": "manual", "source_id": "phone", "time": 1733300000, "age_seconds": 600},
-    {"metric": "ammonia_ppm", "value": 0.25, "unit": "ppm", "status": "warning", "source_type": "manual", "source_id": "touchscreen", "time": null, "age_seconds": null}
+    {"id": "3.120", "metric": "ph", "value": 7.2, "unit": "pH", "status": "ok", "source_type": "manual", "source_id": "phone", "time": 1733300000, "age_seconds": 600},
+    {"id": "2.41", "metric": "ammonia_ppm", "value": 0.25, "unit": "ppm", "status": "warning", "source_type": "manual", "source_id": "touchscreen", "time": null, "age_seconds": null}
   ]
 }
