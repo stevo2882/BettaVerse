@@ -3,7 +3,8 @@
 **Board just arrived?** Follow [BRINGUP.md](BRINGUP.md).
 
 Home screen (temperature hero + pH / ammonia / nitrite / nitrate tiles) and a Log
-screen (manual readings, water changes and other care: feeding, medication, filter, tank clean). Aquarium HQ runs entirely on this board;
+screen (manual readings, water changes and other care: feeding, medication, filter, tank clean;
+Undo removes a mistaken save). Aquarium HQ runs entirely on this board;
 see [docs/architecture.md](../docs/architecture.md) for the design and roadmap.
 
 Readings and water changes are stored on the board's flash (LittleFS) and survive

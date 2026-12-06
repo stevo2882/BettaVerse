@@ -102,6 +102,8 @@ static Entry care(const char* type, float amount, int64_t epoch, uint32_t boot, 
   return e;
 }
 
+static EntryId at(uint32_t seg, uint32_t line) { EntryId i; i.seg = seg; i.line = line; return i; }
+
 static void test_trend() {
   Trend t = {};
   t.metric = M_PH;
@@ -189,8 +191,12 @@ static void test_history() {
   Now now = {true, 1733300600, 9, 1000};
   std::vector<Entry> r = {reading(M_PH, 7.2f, "phone", 1733300000, 3, 120, "m3k9x2-7f"),
                           reading(M_NH3, 0.25f, "touchscreen", 0, 7, 45)};
+  r[0].id = at(3, 120);
+  r[1].id = at(2, 41);
   CHECK(same_json(api_readings_json(r, now), read_fixture("readings_recent.json")));
   std::vector<Entry> c = {care("water_change", 25, 1733300000, 3, 120), care("feeding", NAN, 1733290000, 3, 50)};
+  c[0].id = at(3, 118);
+  c[1].id = at(3, 97);
   CHECK(same_json(api_care_json(c, now), read_fixture("care_recent.json")));
   CHECK(api_readings_json({}, now) == "{\"readings\":[]}");
 
@@ -279,6 +285,17 @@ static void test_parse_care() {
   CHECK(parse_care(R"({"event_type":"dance"})", &c, err));
 }
 
+static void test_parse_void() {
+  EntryId id;
+  char err[96];
+  std::string j = read_fixture("void_post.json");
+  CHECK(api_parse_void(j.data(), j.size(), &id, err, sizeof err) && id.seg == 3 && id.line == 120);
+  for (const char* bad : {"{}", R"({"id":3.12})", R"({"id":"3"})", R"({"id":"x.1"})", "[]", "nope"}) {
+    CHECK(!api_parse_void(bad, strlen(bad), &id, err, sizeof err));
+    CHECK(err[0]);
+  }
+}
+
 static void test_csv() {
   CHECK(read_fixture("export.csv").find(api_csv_header()) == 0);
   std::string csv = api_csv_header();
@@ -298,6 +315,7 @@ static void test_csv() {
 
 int main() {
   test_summary();
+  test_parse_void();
   test_history();
   test_trend();
   test_import_csv();

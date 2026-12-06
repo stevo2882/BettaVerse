@@ -75,6 +75,7 @@ void     api_begin();                                         // storage + backg
 bool     api_get_snapshot(Snapshot* out);                     // thread-safe copy
 bool     api_post_reading(const char* metric, float value);   // queued, non-blocking
 bool     api_post_care(const char* event_type, float percent);
+bool     api_undo_last();   // queued: removes the last reading or care event saved from the screen
 uint32_t api_result_seq();                                    // bumps after each queued save finishes
 bool     api_result_ok();
 bool     api_get_device_info(DeviceInfo* out);                // thread-safe copy

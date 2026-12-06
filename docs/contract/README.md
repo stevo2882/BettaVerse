@@ -13,6 +13,7 @@ format fails a test.
 | `care_recent.json` | `GET /api/care-events` | `api_care_json()` builds the same JSON |
 | `reading_post.json` | `POST /api/readings` body | `api_parse_reading()` reads it |
 | `care_post.json` | `POST /api/care-events` body | `api_parse_care()` reads it |
+| `void_post.json` | `POST /api/void` body (undo / remove an entry) | `api_parse_void()` reads it |
 | `saved.json` / `error.json` | replies to a POST | `api_saved_json()` / `api_error_json()` |
 | `export.csv` | `GET /api/export.csv` | header and rows from `api_csv_row()` match exactly |
 | `export.csv` | `POST /api/import` body | `api_csv_import_row()` reads its rows (the two without a time are skipped) |

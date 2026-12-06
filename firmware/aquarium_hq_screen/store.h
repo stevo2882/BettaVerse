@@ -25,10 +25,19 @@ struct Now {
 
 enum class AddStatus { Stored, Duplicate, Invalid, IoError };
 
+// Where an entry is in the log: segment number and line in it (1 = first record). The
+// log is append-only, so this never changes. As text (clients, V records): "<seg>.<line>".
+struct EntryId {
+  uint32_t seg = 0, line = 0;   // seg 0 = none
+};
+bool entry_id_parse(const char* s, EntryId* out);
+void entry_id_format(const EntryId& id, char* buf, size_t n);   // n >= 24
+
 // One reading or care event as stored, for history and export. epoch is already dated
 // from the boot's clock record where possible (0 = unknown).
 struct Entry {
   char     type;            // 'R' reading or 'C' care event
+  EntryId  id;
   int64_t  epoch;
   uint32_t boot, up_s;
   int      metric;          // readings: MetricId
@@ -70,11 +79,19 @@ class Store {
 
   // source_id and client_ref: 1-40 chars of [A-Za-z0-9._:-]. client_ref may be null
   // or empty; when given, a repeat (same source_id + client_ref) stores nothing.
+  // id (optional) gets where it was stored.
   AddStatus add_reading(const Now& now, int metric, float value, const char* source_type,
-                        const char* source_id, const char* client_ref);
+                        const char* source_id, const char* client_ref, EntryId* id = nullptr);
   // event_type: water_change, feeding, medication, filter_maintenance, tank_clean,
   // water_test or note. amount: percent 0-100 for water changes, NaN when not relevant.
-  AddStatus add_care(const Now& now, const char* event_type, float amount, const char* client_ref);
+  AddStatus add_care(const Now& now, const char* event_type, float amount, const char* client_ref,
+                     EntryId* id = nullptr);
+  // Undo / remove: appends a void record for a reading or care event (the line itself is
+  // never changed). It then no longer counts as a latest value or last care event and is
+  // left out of history, trends and the export; it still counts as a duplicate for CSV
+  // import, so an old export can't bring it back. Duplicate if already voided, Invalid if
+  // there's no reading or care event at that id.
+  AddStatus void_entry(const Now& now, const EntryId& id);
   // Call once the clock is set (now.valid). Writes a clock record for this boot, so
   // records saved earlier in the boot without a clock get real times, now and after
   // restarts. Once per boot: a repeat returns Duplicate and writes nothing.
@@ -99,14 +116,16 @@ class Store {
   // value if it's newer than what's there.
   bool import_rows(const std::vector<ImportRow>& rows, std::vector<AddStatus>* status);
   void import_end();   // frees the duplicate index (rebuilt by the next import)
-  // Every reading and care event, oldest first; fn returns false to stop early.
-  // Reads the whole log twice (once for clock records), for CSV export.
-  bool for_each(bool (*fn)(const Entry& e, void* ctx), void* ctx) const;
+  // Every reading and care event, oldest first; fn returns false to stop early. Voided
+  // ones only with include_voided. Reads the whole log twice (once for clock records).
+  bool for_each(bool (*fn)(const Entry& e, void* ctx), void* ctx, bool include_voided = false) const;
+  bool is_voided(const EntryId& id) const;
 
   // Age of a stored time, if it can be known (from the clock, or uptime in this boot).
   static bool age_of(int64_t epoch, uint32_t boot, uint32_t up_s, const Now& now, uint32_t* age);
 
-  struct Stats { uint32_t records, segments, bytes, skipped_lines, skipped_segments; };
+  // records: readings and care events, voided ones included.
+  struct Stats { uint32_t records, voided, segments, bytes, skipped_lines, skipped_segments; };
   Stats stats() const { return stats_; }
 
  private:
@@ -116,15 +135,22 @@ class Store {
     uint32_t boot = 0, up_s = 0;
     float    value = 0;
     char     source[10] = "";
+    uint64_t id = 0;         // key(EntryId) of the line it came from
   };
 
   struct BootClock { uint32_t boot; int64_t start; };   // epoch when that boot began
 
-  bool load_segment(const std::string& path);
-  void apply_line(char* line);
-  // Reads one segment's complete lines; false if it's missing or another version.
-  bool read_segment(uint32_t n, void (*fn)(char* line, void* ctx), void* ctx) const;
-  bool append_line(const std::string& line, uint32_t records = 1);
+  bool load_segment(uint32_t n);
+  void apply_line(char* line, const EntryId& id);
+  // Reads one segment's complete lines with their line numbers (header = 0); false if
+  // it's missing or another version.
+  bool read_segment(uint32_t n, void (*fn)(char* line, uint32_t line_no, void* ctx), void* ctx) const;
+  // first (optional): id of the first line written.
+  bool append_line(const std::string& line, uint32_t records = 1, EntryId* first = nullptr);
+  void resync_current();
+  void remember_void(const EntryId& id);
+  void rebuild_rec(char type, int metric, const char* event_type, Rec* out) const;
+  void rebuild_voided();
   void build_keys();
   bool has_key(uint64_t k) const;
   void remember_clock(uint32_t boot, int64_t start);
@@ -144,6 +170,8 @@ class Store {
   uint32_t    cur_size_ = 0;
   bool        cur_writable_ = false;
   bool        needs_newline_ = false;
+  uint32_t    cur_lines_ = 0;      // last line number in the current segment (0 = header only)
+  std::vector<uint64_t> voided_;   // key(EntryId) of voided entries, sorted
   Rec         latest_[M_COUNT];
   Rec         water_change_;
   Rec         feeding_;

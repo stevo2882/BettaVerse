@@ -238,6 +238,31 @@ static void test_query() {
   CHECK(web_query_value("", "a").empty() && web_query_value("a", "a").empty());
 }
 
+static void test_void() {
+  WebEnv later = env(1733400000);
+  CHECK(call("POST", "/api/readings", R"({"metric":"ph","value":6.1})", later).status == 201);
+  JsonDocument d = parse(call("GET", "/api/readings?metric=ph&limit=1", "", later));
+  std::string id = d["readings"][0]["id"] | "";
+  CHECK(d["readings"][0]["value"] == 6.1f && !id.empty());
+  CHECK(parse(call("GET", "/api/summary", "", later))["metrics"]["ph"]["value"] == 6.1f);
+  std::string body = "{\"id\":\"" + id + "\"}";
+  WebResponse r = call("POST", "/api/void", body, later);
+  CHECK(r.status == 201 && parse(r)["duplicate"] == false);
+  r = call("POST", "/api/void", body, later);                       // a retry
+  CHECK(r.status == 200 && parse(r)["duplicate"] == true);
+  d = parse(call("GET", "/api/readings?metric=ph&limit=1", "", later));
+  CHECK(strcmp(d["readings"][0]["id"] | "", id.c_str()) != 0);       // gone from the history
+  CHECK(parse(call("GET", "/api/summary", "", later))["metrics"]["ph"]["value"] != 6.1f);
+  CHECK(call("POST", "/api/void", R"({"id":"1.99999"})", later).status == 404);
+  CHECK(call("POST", "/api/void", R"({"id":"99.1"})", later).status == 404);
+  CHECK(call("POST", "/api/void", R"({"id":"x"})", later).status == 400);
+  CHECK(call("POST", "/api/void", "{}", later).status == 400);
+  CHECK(call("GET", "/api/void", "", later).status == 405);
+  // care events have ids too
+  d = parse(call("GET", "/api/care-events?limit=1", "", later));
+  CHECK(strchr(d["care_events"][0]["id"] | "", '.') != nullptr);
+}
+
 int main() {
   char tmpl[] = "/tmp/aqhq-web-XXXXXX";
   g_dir = mkdtemp(tmpl);
@@ -251,6 +276,7 @@ int main() {
   test_csv();
   test_import();
   test_query();
+  test_void();
   std::string cmd = "rm -rf '" + g_dir + "'";
   if (system(cmd.c_str()) != 0) printf("warning: could not remove %s\n", g_dir.c_str());
   printf("%d checks, %d failed\n", g_checks, g_fail);

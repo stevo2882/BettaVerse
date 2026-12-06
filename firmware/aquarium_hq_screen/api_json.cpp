@@ -53,6 +53,13 @@ std::string api_summary_json(const Snapshot& s, const char* tank_name) {
   return to_string(doc);
 }
 
+// "id": where the entry is in the log, for POST /api/void.
+static void put_id(JsonObject o, const Entry& e) {
+  char id[24];
+  entry_id_format(e.id, id, sizeof id);
+  o["id"] = id;   // copied: a char array, not a literal
+}
+
 static void put_time(JsonObject o, const Entry& e, const Now& now) {
   if (e.epoch > 0) o["time"] = e.epoch;
   else o["time"] = nullptr;
@@ -66,6 +73,7 @@ std::string api_readings_json(const std::vector<Entry>& v, const Now& now) {
   JsonArray a = doc["readings"].to<JsonArray>();
   for (const Entry& e : v) {
     JsonObject o = a.add<JsonObject>();
+    put_id(o, e);
     o["metric"] = metric_spec(e.metric).key;
     o["value"] = e.value;
     o["unit"] = metric_spec(e.metric).unit;
@@ -112,6 +120,7 @@ std::string api_care_json(const std::vector<Entry>& v, const Now& now) {
   JsonArray a = doc["care_events"].to<JsonArray>();
   for (const Entry& e : v) {
     JsonObject o = a.add<JsonObject>();
+    put_id(o, e);
     o["event_type"] = e.event_type;
     if (e.value == e.value) o["amount_percent"] = e.value;
     else o["amount_percent"] = nullptr;
@@ -204,6 +213,18 @@ bool api_parse_care(const char* json, size_t len, CareIn* out, char* err, size_t
   else if (a.is<float>()) out->amount = a.as<float>();
   else { copy_str(err, err_len, "amount_percent must be a number"); return false; }
   return get_str(o, "client_ref", out->client_ref, sizeof out->client_ref, "", err, err_len);
+}
+
+bool api_parse_void(const char* json, size_t len, EntryId* out, char* err, size_t err_len) {
+  *out = EntryId();
+  JsonDocument doc;
+  if (!parse_object(json, len, doc, err, err_len)) return false;
+  JsonVariantConst v = doc["id"];
+  if (!v.is<const char*>() || !entry_id_parse(v.as<const char*>(), out)) {
+    copy_str(err, err_len, "id is required: an entry's \"id\" from /api/readings or /api/care-events");
+    return false;
+  }
+  return true;
 }
 
 const char* api_csv_header() {

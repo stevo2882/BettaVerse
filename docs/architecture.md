@@ -31,6 +31,7 @@ year) plus manual tests is roughly 1 MB a year, so years of history fit.
 R,<epoch>,<boot>,<up_s>,<metric>,<value>,<source_type>,<source_id>,<client_ref>
 C,<epoch>,<boot>,<up_s>,<event_type>,<amount>,<client_ref>
 T,<epoch>,<boot>,<up_s>
+V,<epoch>,<boot>,<up_s>,<seg>.<line>
 ```
 - Append-only, flushed and synced per record; a line torn by a power cut is skipped.
 - `epoch` is 0 until the clock is set. `boot` (random per boot) and `up_s` give ages
@@ -40,6 +41,14 @@ T,<epoch>,<boot>,<up_s>
   `boot start + up_s` when read; the old line itself is never rewritten. Records from a
   boot that never got the clock stay undated ("before restart" on screen). Phase 2
   firmware skips `T` lines as an unknown type.
+- An entry's id is `<seg>.<line>`: its segment and line number (header = 0). Every line
+  counts, also skipped or torn ones, so ids never change; `load_segment`, `read_segment`
+  and `append_line` number lines the same way.
+- `V` (void, added with Undo): the entry at `<seg>.<line>` is removed. Its line stays;
+  it no longer counts as a latest value or last care event (the one before it does, found
+  by reading back from the newest segment), and history, trends and the export skip it.
+  It still counts for the import duplicate check. Firmware from before Undo skips `V`
+  lines, so it would show removed entries again.
 - Unknown record types and segments with another version line are skipped and never
   appended to, so newer firmware can extend the format without breaking older data.
 - Status is computed from the thresholds when read, not stored.
@@ -81,6 +90,9 @@ Values outside "plausible" are rejected as typos or sensor glitches.
 9. **Care on the screen** (done): the Log screen saves feeding, medication, filter
    maintenance and tank clean with one tap; Home and `/api/summary` show the last
    feeding next to the last water change.
+10. **Undo** (done): the Log screen offers Undo for 15 s after each save; the phone page
+   removes any recent entry (`POST /api/void`). A `V` record marks the entry removed; the
+   log is never rewritten.
 
 Later: microSD storage, sensors (e.g. a waterproof temperature probe), updates over
 Wi-Fi.

@@ -113,6 +113,9 @@ or, with it:
 - [ ] Fed: `Saved: Feeding`; Home shows `Fed: 0 s ago`. Meds, Filter and Clean each say
       `Saved: ...`; serial shows e.g. `[store] care tank_clean=nan: stored` (nan: no
       amount). They appear in the phone page's recent list (step 5).
+- [ ] Undo: save NO3 25, then tap **Undo** within 15 s: `Undone: Nitrate`; serial shows
+      `[store] undo <seg>.<line>: stored`; the NO3 tile goes back to its value before
+      (or `No data`). Undo disappears 15 s after a save and when you save again.
 
 ## 4. Wi-Fi with the setup hotspot
 Without Wi-Fi in `config.h` the hotspot is already on. With it: Settings, **Forget
@@ -163,6 +166,9 @@ and `config.h`'s network isn't used again (until an `--erase`).
 - [ ] Log a water change and a feeding on the phone; the screen's "Water change" and
       "Fed" reset. The phone's "Last fed" matches the screen.
 - [ ] Log one on the screen; the phone shows it after a refresh (or within 30 s).
+- [ ] Remove it on the phone (the x in Recent, then OK): it leaves the list, and the
+      screen's tile or "Fed" falls back to the entry before within a second; serial shows
+      `[web] POST /api/void -> 201`.
 - [ ] Typo check: enter pH 15 on the phone: the page refuses it (`Must be 0-14`), nothing
       stored.
 - [ ] Recent list on the phone matches what you logged, newest first.
@@ -183,8 +189,8 @@ and `config.h`'s network isn't used again (until an `--erase`).
 - [ ] **Offline**: turn the router off. Header **Offline** straight away; saving on the
       screen still works. After 5 minutes the setup hotspot comes on (header **Setup**).
       Router back on: **Wi-Fi** again within ~30 s, hotspot off 2 minutes later.
-- [ ] **Restart** (RST): `loaded N records` matches what you logged; Home shows the same
-      values with real ages.
+- [ ] **Restart** (RST): `loaded N records` matches what you logged (removed entries
+      included); Home shows the same values with real ages, and removed entries stay removed.
 - [ ] **Power cut while saving**: tap Save and pull the USB within a second, several
       times. Every boot still loads and saving still works; `skipped N lines` counts the
       lines torn by those cuts (at most one per cut, and it stays in the count).

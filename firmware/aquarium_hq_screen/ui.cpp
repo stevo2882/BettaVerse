@@ -306,7 +306,12 @@ static const LogMetric LOGM[4] = {
 };
 static int   g_sel = 3;
 static float g_val = 20.0f;
-static lv_obj_t *g_chip[4], *g_name, *g_valLabel, *g_level, *g_result;
+static lv_obj_t *g_chip[4], *g_name, *g_valLabel, *g_level, *g_result, *g_undo;
+static const uint32_t UNDO_MS = 15000;   // how long Undo stays offered after a save
+static uint32_t g_undo_at = 0;           // tick when it was offered
+static bool     g_undoing = false;       // the result being waited for is an undo
+
+static void undo_hide() { lv_obj_add_flag(g_undo, LV_OBJ_FLAG_HIDDEN); }
 
 static void refresh_log() {
   const LogMetric& m = LOGM[g_sel];
@@ -328,6 +333,7 @@ static void chip_cb(lv_event_t* e) {
   g_sel = (int)(intptr_t)lv_event_get_user_data(e);
   g_val = LOGM[g_sel].vdef;
   lv_label_set_text(g_result, "");
+  undo_hide();
   refresh_log();
 }
 
@@ -348,6 +354,17 @@ static char g_saving[32] = "";
 static void show_queued(bool queued, const char* what) {
   snprintf(g_saving, sizeof g_saving, "%s", what);
   lv_label_set_text(g_result, queued ? "Saving..." : "Busy, try again");
+  lv_obj_set_style_text_color(g_result, C_MUTED, 0);
+  undo_hide();   // it would undo this save, not the one it was offered for
+  g_undoing = false;
+}
+
+// Removes the last save (the log keeps it, with a void record after it).
+static void undo_cb(lv_event_t*) {
+  bool queued = api_undo_last();
+  undo_hide();
+  g_undoing = queued;
+  lv_label_set_text(g_result, queued ? "Undoing..." : "Busy, try again");
   lv_obj_set_style_text_color(g_result, C_MUTED, 0);
 }
 
@@ -445,7 +462,12 @@ static void build_log() {
     lv_obj_add_event_cb(b, care_cb, LV_EVENT_CLICKED, (void*)(intptr_t)i);
   }
 
-  g_result = make_label(g_log, "", &lv_font_montserrat_12, C_MUTED);
+  lv_obj_t* res = make_row(g_log, 32);
+  g_result = make_label(res, "", &lv_font_montserrat_12, C_MUTED);
+  lv_obj_set_flex_grow(g_result, 1);
+  g_undo = make_button(res, LV_SYMBOL_LOOP " Undo", &lv_font_montserrat_12, C_CHIP, C_TEXT, 84, 32);
+  lv_obj_add_event_cb(g_undo, undo_cb, LV_EVENT_CLICKED, NULL);
+  undo_hide();
 
   lv_obj_t* save = make_button(g_log, "Save reading", &lv_font_montserrat_16, C_ACCENT, lv_color_white(), LV_PCT(100), 48);
   lv_obj_add_event_cb(save, save_cb, LV_EVENT_CLICKED, NULL);
@@ -848,11 +870,19 @@ static void tick_cb(lv_timer_t*) {
     seen = seq;
     bool ok = api_result_ok();
     char msg[72];
-    snprintf(msg, sizeof msg, "%s%s%s%s", ok ? LV_SYMBOL_OK " Saved" : LV_SYMBOL_WARNING " Not saved",
-             g_saving[0] ? ": " : "", g_saving, !ok && !s.storage_ok ? " - storage error" : "");
+    const char* head = g_undoing ? (ok ? "Undone" : LV_SYMBOL_WARNING " Not undone")
+                                 : (ok ? LV_SYMBOL_OK " Saved" : LV_SYMBOL_WARNING " Not saved");
+    snprintf(msg, sizeof msg, "%s%s%s%s", head, g_saving[0] ? ": " : "", g_saving,
+             !ok && !s.storage_ok ? " - storage error" : "");
     lv_label_set_text(g_result, msg);
-    lv_obj_set_style_text_color(g_result, ok ? C_OK : C_ALERT, 0);
+    lv_obj_set_style_text_color(g_result, !ok ? C_ALERT : g_undoing ? C_MUTED : C_OK, 0);
+    if (ok && !g_undoing) {   // offer Undo for a while
+      lv_obj_remove_flag(g_undo, LV_OBJ_FLAG_HIDDEN);
+      g_undo_at = lv_tick_get();
+    }
+    g_undoing = false;
   }
+  if (!lv_obj_has_flag(g_undo, LV_OBJ_FLAG_HIDDEN) && lv_tick_elaps(g_undo_at) > UNDO_MS) undo_hide();
 }
 
 void ui_init() {

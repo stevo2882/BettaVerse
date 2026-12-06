@@ -16,6 +16,7 @@ simulator serves the same routes at `http://localhost:8080`.
 | GET | `/api/care-events?limit=50` | water changes, feedings etc., newest first | `care_recent.json` |
 | POST | `/api/readings` | add a reading | body `reading_post.json`, reply `saved.json` |
 | POST | `/api/care-events` | log a care event | body `care_post.json`, reply `saved.json` |
+| POST | `/api/void` | undo / remove a reading or care event by its `id`: 201, or 200 with `duplicate` if already removed, 404 if there's no such entry | body `void_post.json`, reply `saved.json` |
 | GET | `/api/export.csv` | everything, oldest first, for a spreadsheet or Python on the Mac | `export.csv` |
 | POST | `/api/import?line=2&done=1` | restore from a CSV (`Content-Type: text/csv`): the header line, then at most 500 rows. Columns are found by name (`type`, `metric_or_event`, `value`, and `epoch` or `time_utc`; `unit` is checked if given). Rows already on the device (same type, metric or event, time and value) are counted as `duplicates`, rows without a time as `undated`; bad rows as `rejected`, with the first 5 reasons by file line (`line`: the first row's line in the file). `done=1` on the last piece frees the duplicate index | body `export.csv`, reply `import_result.json` |
 | GET | `/api/metrics` | metric keys, labels, units and ranges (from `metrics.cpp`), care event types | |
@@ -39,6 +40,11 @@ Errors are `{"ok": false, "error": "..."}` (`error.json`) with status 400 (bad i
   sending the same `client_ref` again (from the same `source_id`, for readings) stores
   nothing and replies `{"ok": true, "duplicate": true}` (200 instead of 201). The device
   remembers the last 128 refs, across restarts.
+- Readings and care events carry an `id` (`"<segment>.<line>"`, where the entry is in the
+  device's log; it never changes). `POST /api/void` with it removes the entry: the log
+  line stays, a void record is added after it. A removed entry no longer counts as the
+  latest value or last care event (the one before it does), and is left out of the
+  history, trends and the CSV export. Importing an old export doesn't bring it back.
 - The CSV's `unit` column is UTF-8 (`°F`); `status` is computed with today's thresholds.
 - Imported readings get `source_type` `import` (their `source_id` is kept) and a
   `client_ref` starting `csv:`. An imported entry only becomes a metric's latest value

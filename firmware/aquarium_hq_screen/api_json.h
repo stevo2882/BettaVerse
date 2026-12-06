@@ -38,6 +38,8 @@ struct CareIn {
 };
 bool api_parse_reading(const char* json, size_t len, ReadingIn* out, char* err, size_t err_len);
 bool api_parse_care(const char* json, size_t len, CareIn* out, char* err, size_t err_len);
+// POST /api/void: {"id": "3.120"}
+bool api_parse_void(const char* json, size_t len, EntryId* out, char* err, size_t err_len);
 
 // POST /api/import: CSV in the export's format (columns found by name, so a file
 // re-saved by a spreadsheet works: quotes, CRLF, a BOM, "2024-12-04 08:13:20" times).

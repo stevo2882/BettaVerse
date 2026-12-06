@@ -29,6 +29,7 @@ button:disabled{opacity:.5}
 .hint{font-size:13px;min-height:18px;width:100%}
 ul{list-style:none;margin:0;padding:0}li{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--line);font-size:14px}
 li span:last-child{color:var(--muted)}
+li button.x{padding:0 4px 0 12px;background:none;border:none;color:var(--muted);font-weight:400}
 footer{margin:20px 0;display:flex;gap:16px;font-size:14px}a{color:var(--accent)}
 .err{color:var(--alert);font-size:13px}
 svg{display:block;width:100%;height:auto;border-radius:6px;margin-top:8px}
@@ -103,10 +104,10 @@ async function refresh(){try{
  $('change').textContent='Last water change: '+(s.last_water_change_logged?age(s.last_water_change_age_seconds):'none logged')+'. Last fed: '+(s.last_feeding_logged?age(s.last_feeding_age_seconds):'none logged');
  $('warn').textContent=s.storage_ok?'':'Storage error on the device: saving may fail.';
  const [r,c]=await Promise.all([getJSON('/api/readings?limit=15'),getJSON('/api/care-events?limit=10')]);
- const rows=r.readings.map(e=>{const m=METRICS.find(x=>x.key==e.metric);return{a:e.age_seconds,t:`${m.label} ${fmt(e.value,m)}${m.unit=='pH'?'':' '+m.unit}`,c:e.status}})
-  .concat(c.care_events.map(e=>({a:e.age_seconds,t:(LABEL[e.event_type]||e.event_type)+(e.amount_percent!=null?' '+e.amount_percent+'%':''),c:''})))
+ const rows=r.readings.map(e=>{const m=METRICS.find(x=>x.key==e.metric);return{id:e.id,a:e.age_seconds,t:`${m.label} ${fmt(e.value,m)}${m.unit=='pH'?'':' '+m.unit}`,c:e.status}})
+  .concat(c.care_events.map(e=>({id:e.id,a:e.age_seconds,t:(LABEL[e.event_type]||e.event_type)+(e.amount_percent!=null?' '+e.amount_percent+'%':''),c:''})))
   .sort((x,y)=>(x.a==null?1e12:x.a)-(y.a==null?1e12:y.a)).slice(0,15);
- $('recent').innerHTML=rows.length?rows.map(x=>`<li><span class="${x.c}">${x.t}</span><span>${age(x.a)}</span></li>`).join(''):'<li><span>Nothing logged yet</span></li>';
+ $('recent').innerHTML=rows.length?rows.map(x=>`<li><span class="${x.c}">${x.t}</span><span>${age(x.a)}<button class="x" data-id="${x.id}" data-t="${x.t.replace(/"/g,'&quot;')}" title="Remove" aria-label="Remove">&times;</button></span></li>`).join(''):'<li><span>Nothing logged yet</span></li>';
 }catch(e){$('overall').textContent='Offline';$('overall').className='pill alert'}trend()}
 // Trends: the device averages long histories (GET /api/trend); bands are the ok / warning
 // ranges from /api/metrics, the rest is alert. Same colours as the screen.
@@ -136,6 +137,11 @@ async function submit(ev,form,hintId,path,body){ev.preventDefault();const b=form
  try{const j=await post(path,body);h.textContent=j.duplicate?'Already saved':'Saved';h.className='hint ok';refresh()}
  catch(e){h.textContent='Not saved: '+e.message;h.className='hint alert'}b.disabled=false}
 $('rform').onsubmit=ev=>submit(ev,$('rform'),'rhint','/api/readings',{metric:LOGM[$('metric').selectedIndex].key,value:parseFloat($('value').value),source_type:'manual',source_id:'phone'});
+// Remove a mistaken entry: the device keeps the line and adds a void record (POST /api/void).
+$('recent').onclick=async ev=>{const b=ev.target.closest('button[data-id]');if(!b)return;
+ if(!confirm('Remove "'+b.dataset.t+'"? It is left out of the history, trends and export.'))return;
+ b.disabled=true;try{await post('/api/void',{id:b.dataset.id});$('warn').textContent='';refresh()}
+ catch(e){b.disabled=false;$('warn').textContent='Not removed: '+e.message}};
 $('cform').onsubmit=ev=>{const t=$('ctype').value,b={event_type:t};if(t=='water_change')b.amount_percent=parseFloat($('amount').value);
  submit(ev,$('cform'),'chint','/api/care-events',b)};
 $('ctype').onchange=()=>{$('amount').style.display=$('ctype').value=='water_change'?'':'none'};

@@ -16,10 +16,14 @@
 // Care:     C,<epoch>,<boot>,<up_s>,<event_type>,<amount>,<client_ref>
 // Clock:    T,<epoch>,<boot>,<up_s>   (the clock read <epoch> at <up_s> into <boot>; added
 //           in phase 3, once per boot when the clock is first set)
+// Void:     V,<epoch>,<boot>,<up_s>,<seg>.<line>   (undo / remove: the reading or care
+//           event at that segment and line no longer counts; added with undo, so older
+//           firmware skips V lines and would show voided entries again)
 // epoch is 0 when the clock wasn't set; amount and client_ref may be empty. A record
 // with epoch 0 is dated from its boot's clock record if there is one: start + up_s.
 // Unknown record types are skipped, so later versions can add lines older code ignores
-// (phase 2 firmware skips T lines).
+// (phase 2 firmware skips T lines). Lines are numbered from the header (0); every line
+// counts, also ones that are skipped, so an entry's id (segment.line) never changes.
 static const char* HEADER = "#aquarium-hq log v1";
 static const size_t MAX_LINE = 256;
 static const size_t MAX_REFS = 128;
@@ -47,6 +51,26 @@ static bool valid_id(const char* s, bool allow_empty) {
     if (!ok) return false;
   }
   return true;
+}
+
+static uint64_t id_key(const EntryId& id) { return ((uint64_t)id.seg << 32) | id.line; }
+
+bool entry_id_parse(const char* s, EntryId* out) {
+  if (!s) return false;
+  char* end;
+  unsigned long seg = strtoul(s, &end, 10);
+  if (end == s || *end != '.' || !(s[0] >= '0' && s[0] <= '9')) return false;
+  const char* l = end + 1;
+  unsigned long line = strtoul(l, &end, 10);
+  if (end == l || *end || !(l[0] >= '0' && l[0] <= '9')) return false;
+  if (seg < 1 || seg > 99999999UL || line < 1 || line > 0xffffffffUL) return false;
+  out->seg = (uint32_t)seg;
+  out->line = (uint32_t)line;
+  return true;
+}
+
+void entry_id_format(const EntryId& id, char* buf, size_t n) {
+  snprintf(buf, n, "%lu.%lu", (unsigned long)id.seg, (unsigned long)id.line);
 }
 
 static int split(char* line, char** f, int max) {
@@ -89,21 +113,23 @@ bool Store::open(const char* base_dir) {
   segs_ = segs;
 
   for (uint32_t n : segs) {
-    bool ok = load_segment(segment_path(n));
+    bool ok = load_segment(n);
     if (pause_) pause_();
     cur_seg_ = n;
     cur_writable_ = ok;   // never append to a segment we couldn't read (other version)
   }
   open_ = true;
+  rebuild_voided();   // a latest value that was voided later: find the one before it
   return true;
 }
 
-bool Store::load_segment(const std::string& path) {
-  FILE* f = fopen(path.c_str(), "r");
+bool Store::load_segment(uint32_t n) {
+  FILE* f = fopen(segment_path(n).c_str(), "r");
+  cur_lines_ = 0;
   if (!f) { stats_.skipped_segments++; return false; }
   char buf[MAX_LINE + 2];
   bool first = true, header_ok = false;
-  uint32_t size = 0;
+  uint32_t size = 0, next_line = 0;
   needs_newline_ = false;
   while (fgets(buf, sizeof buf, f)) {
     size_t len = strlen(buf);
@@ -116,6 +142,7 @@ bool Store::load_segment(const std::string& path) {
         if (c == '\n') size++;
         stats_.skipped_lines++;
         first = false;
+        next_line++;
         continue;
       }
       needs_newline_ = true;             // torn last line from a power cut
@@ -123,15 +150,20 @@ bool Store::load_segment(const std::string& path) {
       break;
     }
     buf[len - 1] = 0;
+    uint32_t line_no = next_line++;
     if (first) {
       first = false;
       header_ok = !strcmp(buf, HEADER);
       if (!header_ok) break;   // another format version: leave it alone
       continue;
     }
-    apply_line(buf);
+    EntryId id;
+    id.seg = n;
+    id.line = line_no;
+    apply_line(buf, id);
   }
   fclose(f);
+  cur_lines_ = next_line ? next_line - 1 : 0;
   cur_size_ = size;
   stats_.bytes += size;
   if (header_ok) stats_.segments++;
@@ -140,17 +172,19 @@ bool Store::load_segment(const std::string& path) {
 }
 
 // Parses one complete line (no newline) into e. Returns 'R', 'C', 'T' (clock record:
-// epoch, boot and up_s set) or 0 for anything this version doesn't understand.
+// epoch, boot and up_s set), 'V' (void: e->id is the voided entry) or 0 for anything
+// this version doesn't understand. e->id is left 0 for the caller to fill.
 static char parse_line(char* line, Entry* e) {
   char* f[10];
   int n = split(line, f, 10);
-  if (n < 4 || !f[0][0] || f[0][1] || !strchr("RCT", f[0][0])) return 0;
+  if (n < 4 || !f[0][0] || f[0][1] || !strchr("RCTV", f[0][0])) return 0;
   memset(e, 0, sizeof *e);
   e->type = f[0][0];
   e->epoch = strtoll(f[1], nullptr, 10);
   e->boot = (uint32_t)strtoul(f[2], nullptr, 10);
   e->up_s = (uint32_t)strtoul(f[3], nullptr, 10);
   if (e->type == 'T') return n == 4 && e->epoch > 0 ? 'T' : 0;
+  if (e->type == 'V') return n == 5 && entry_id_parse(f[4], &e->id) ? 'V' : 0;
   if (e->type == 'R' && n == 9) {
     e->metric = metric_from_key(f[4]);
     if (e->metric < 0) return 0;
@@ -176,16 +210,18 @@ template <class R> static bool newer(const R& cur, int64_t epoch) {
   return !cur.valid || (cur.epoch > 0 && epoch > cur.epoch);
 }
 
-void Store::apply_line(char* line) {
+void Store::apply_line(char* line, const EntryId& id) {
   Entry e;
   char t = parse_line(line, &e);
   if (!t) { stats_.skipped_lines++; return; }   // unknown type or field count: newer version
   if (t == 'T') { remember_clock(e.boot, e.epoch - e.up_s); return; }
+  if (t == 'V') { remember_void(e.id); return; }   // open() then fixes latest values
   Rec r;
   r.valid = true;
   r.epoch = e.epoch;
   r.boot = e.boot;
   r.up_s = e.up_s;
+  r.id = id_key(id);
   date_record(r);
   if (t == 'R') {
     r.value = e.value;
@@ -245,12 +281,114 @@ bool Store::seen_ref(const std::string& key) const {
   return std::find(refs_.begin(), refs_.end(), key) != refs_.end();
 }
 
-bool Store::append_line(const std::string& line, uint32_t records) {
+void Store::remember_void(const EntryId& id) {
+  uint64_t k = id_key(id);
+  auto it = std::lower_bound(voided_.begin(), voided_.end(), k);
+  if (it != voided_.end() && *it == k) return;
+  voided_.insert(it, k);
+  stats_.voided++;
+}
+
+bool Store::is_voided(const EntryId& id) const {
+  return std::binary_search(voided_.begin(), voided_.end(), id_key(id));
+}
+
+// Recomputes one latest value (or last care event) without the voided entries, as
+// loading the log would have: the last of the device's own records, unless an import
+// after it in the log is newer. Reads segments newest first and stops at the first
+// record of the device's own, so undoing the latest save costs one segment read.
+void Store::rebuild_rec(char type, int metric, const char* event_type, Rec* out) const {
+  struct Ctx { const Store* s; char type; int metric; const char* event; uint32_t seg; std::vector<Entry> seg_entries; } c;
+  c.s = this;
+  c.type = type;
+  c.metric = metric;
+  c.event = event_type;
+  std::vector<Entry> chain;   // newest first, ending with the device's own record if found
+  bool own = false;
+  for (size_t i = segs_.size(); i-- > 0 && !own;) {
+    c.seg = segs_[i];
+    c.seg_entries.clear();
+    read_segment(segs_[i], [](char* line, uint32_t line_no, void* p) {
+      Ctx& c = *(Ctx*)p;
+      Entry e;
+      if (parse_line(line, &e) != c.type) return;
+      if (c.type == 'R' ? e.metric != c.metric : strcmp(e.event_type, c.event)) return;
+      e.id.seg = c.seg;
+      e.id.line = line_no;
+      if (!c.s->is_voided(e.id)) c.seg_entries.push_back(e);
+    }, &c);
+    for (size_t j = c.seg_entries.size(); j-- > 0 && !own;) {
+      chain.push_back(c.seg_entries[j]);
+      own = !is_import_ref(c.seg_entries[j].client_ref);
+    }
+  }
+  *out = Rec();
+  for (size_t j = chain.size(); j-- > 0;) {   // log order, as when loading
+    const Entry& e = chain[j];
+    Rec r;
+    r.valid = true;
+    r.epoch = e.epoch;
+    r.boot = e.boot;
+    r.up_s = e.up_s;
+    r.id = id_key(e.id);
+    if (type == 'R') { r.value = e.value; snprintf(r.source, sizeof r.source, "%s", e.source_type); }
+    date_record(r);
+    if (!is_import_ref(e.client_ref) || newer(*out, r.epoch)) *out = r;
+  }
+}
+
+// Every latest value (and last care event) that is voided: find the one before it.
+void Store::rebuild_voided() {
+  if (voided_.empty()) return;
+  for (int m = 0; m < M_COUNT; m++) {
+    EntryId id;
+    id.seg = (uint32_t)(latest_[m].id >> 32);
+    id.line = (uint32_t)latest_[m].id;
+    if (latest_[m].valid && is_voided(id)) rebuild_rec('R', m, nullptr, &latest_[m]);
+  }
+  for (const char* t : {"water_change", "feeding"}) {
+    Rec* r = care_rec(t);
+    EntryId id;
+    id.seg = (uint32_t)(r->id >> 32);
+    id.line = (uint32_t)r->id;
+    if (r->valid && is_voided(id)) rebuild_rec('C', -1, t, r);
+  }
+}
+
+AddStatus Store::void_entry(const Now& now, const EntryId& id) {
+  if (!open_) return AddStatus::IoError;
+  if (!id.seg || !id.line || !std::binary_search(segs_.begin(), segs_.end(), id.seg)) return AddStatus::Invalid;
+  if (is_voided(id)) return AddStatus::Duplicate;
+  struct Ctx { uint32_t line; char type; } c = {id.line, 0};
+  read_segment(id.seg, [](char* line, uint32_t line_no, void* p) {
+    Ctx& c = *(Ctx*)p;
+    Entry e;
+    if (line_no == c.line) {
+      char t = parse_line(line, &e);
+      if (t == 'R' || t == 'C') c.type = t;
+    }
+  }, &c);
+  if (!c.type) return AddStatus::Invalid;   // no such line, or a clock / void record
+  char line[MAX_LINE], ref[24];
+  entry_id_format(id, ref, sizeof ref);
+  snprintf(line, sizeof line, "V,%lld,%lu,%lu,%s\n", (long long)(now.valid ? now.epoch : 0),
+           (unsigned long)now.boot, (unsigned long)now.up_s, ref);
+  if (!append_line(line)) return AddStatus::IoError;
+  stats_.records--;   // append_line counts every line; voids aren't readings
+  remember_void(id);
+  rebuild_voided();
+  return AddStatus::Stored;
+}
+
+bool Store::append_line(const std::string& line, uint32_t records, EntryId* first) {
   bool new_seg = cur_seg_ == 0 || !cur_writable_ || cur_size_ + line.size() > SEGMENT_BYTES;
-  if (new_seg) { cur_seg_++; cur_size_ = 0; needs_newline_ = false; }
+  if (new_seg) { cur_seg_++; cur_size_ = 0; cur_lines_ = 0; needs_newline_ = false; }
   std::string out;
   if (new_seg) out = std::string(HEADER) + "\n";
-  if (needs_newline_) out += "\n";   // close off a torn line so this record stands alone
+  uint32_t lines = cur_lines_;
+  if (needs_newline_) { out += "\n"; lines++; }   // close off a torn line so this record stands alone
+  if (first) { first->seg = cur_seg_; first->line = lines + 1; }
+  for (char c : line) lines += c == '\n';
   out += line;
 
   std::string path = segment_path(cur_seg_);
@@ -262,18 +400,43 @@ bool Store::append_line(const std::string& line, uint32_t records) {
     ok = fclose(f) == 0 && ok;
   }
   io_error_ = !ok;
-  if (!ok) return false;
+  if (!ok) { resync_current(); return false; }
   if (new_seg) { stats_.segments++; segs_.push_back(cur_seg_); }
   cur_writable_ = true;
   needs_newline_ = false;
+  cur_lines_ = lines;
   cur_size_ += out.size();
   stats_.bytes += out.size();
   stats_.records += records;
   return true;
 }
 
+// After a failed write part of it may be in the file: count what's there, so the next
+// line gets the right number and a torn end is closed off first.
+void Store::resync_current() {
+  FILE* f = fopen(segment_path(cur_seg_).c_str(), "r");
+  if (!f) return;   // nothing was written
+  uint32_t nl = 0, size = 0;
+  int c, last = '\n';
+  std::string head;
+  while ((c = fgetc(f)) != EOF) {
+    if (!nl && head.size() < 64) head += (char)c;
+    size++;
+    if (c == '\n') nl++;
+    last = c;
+  }
+  fclose(f);
+  if (!size) return;
+  if (head != std::string(HEADER) + "\n") { cur_writable_ = false; return; }   // torn header: next write starts a new segment
+  if (std::find(segs_.begin(), segs_.end(), cur_seg_) == segs_.end()) { segs_.push_back(cur_seg_); stats_.segments++; }
+  cur_writable_ = true;
+  cur_size_ = size;
+  needs_newline_ = last != '\n';
+  cur_lines_ = nl - 1;   // complete lines 0 (header) .. nl - 1; a torn end becomes line nl
+}
+
 AddStatus Store::add_reading(const Now& now, int metric, float value, const char* source_type,
-                             const char* source_id, const char* client_ref) {
+                             const char* source_id, const char* client_ref, EntryId* id) {
   if (!open_) return AddStatus::IoError;
   if (metric < 0 || metric >= M_COUNT || !metric_plausible(metric, value) ||
       !one_of(source_type, SOURCE_TYPES) || !valid_id(source_id, false) ||
@@ -289,9 +452,12 @@ AddStatus Store::add_reading(const Now& now, int metric, float value, const char
   snprintf(line, sizeof line, "R,%lld,%lu,%lu,%s,%s,%s,%s,%s\n", (long long)epoch,
            (unsigned long)now.boot, (unsigned long)now.up_s, metric_spec(metric).key, val,
            source_type, source_id, client_ref ? client_ref : "");
-  if (!append_line(line)) return AddStatus::IoError;
+  EntryId at;
+  if (!append_line(line, 1, &at)) return AddStatus::IoError;
+  if (id) *id = at;
 
   Rec r;
+  r.id = id_key(at);
   r.valid = true;
   r.epoch = epoch;
   r.boot = now.boot;
@@ -305,7 +471,8 @@ AddStatus Store::add_reading(const Now& now, int metric, float value, const char
   return AddStatus::Stored;
 }
 
-AddStatus Store::add_care(const Now& now, const char* event_type, float amount, const char* client_ref) {
+AddStatus Store::add_care(const Now& now, const char* event_type, float amount, const char* client_ref,
+                          EntryId* id) {
   if (!open_) return AddStatus::IoError;
   bool has_amount = amount == amount;   // not NaN
   if (!one_of(event_type, STORE_CARE_TYPES) || !valid_id(client_ref, true) ||
@@ -321,10 +488,13 @@ AddStatus Store::add_care(const Now& now, const char* event_type, float amount, 
   snprintf(line, sizeof line, "C,%lld,%lu,%lu,%s,%s,%s\n", (long long)epoch,
            (unsigned long)now.boot, (unsigned long)now.up_s, event_type, amt,
            client_ref ? client_ref : "");
-  if (!append_line(line)) return AddStatus::IoError;
+  EntryId at;
+  if (!append_line(line, 1, &at)) return AddStatus::IoError;
+  if (id) *id = at;
 
   if (Rec* last = care_rec(event_type)) {
     *last = Rec();
+    last->id = id_key(at);
     last->valid = true;
     last->epoch = epoch;
     last->boot = now.boot;
@@ -389,11 +559,12 @@ void Store::snapshot(const Now& now, Snapshot* out) const {
 
 void (*Store::pause_)() = nullptr;
 
-bool Store::read_segment(uint32_t n, void (*fn)(char* line, void* ctx), void* ctx) const {
+bool Store::read_segment(uint32_t n, void (*fn)(char* line, uint32_t line_no, void* ctx), void* ctx) const {
   FILE* f = fopen(segment_path(n).c_str(), "r");
   if (!f) return false;
   char buf[MAX_LINE + 2];
   bool first = true;
+  uint32_t next_line = 0;   // numbered as in load_segment
   while (fgets(buf, sizeof buf, f)) {
     size_t len = strlen(buf);
     if (!len || buf[len - 1] != '\n') {
@@ -401,17 +572,19 @@ bool Store::read_segment(uint32_t n, void (*fn)(char* line, void* ctx), void* ct
         int c;
         while ((c = fgetc(f)) != EOF && c != '\n') {}
         first = false;
+        next_line++;
         continue;
       }
       break;                              // torn last line
     }
     buf[len - 1] = 0;
+    uint32_t line_no = next_line++;
     if (first) {
       first = false;
       if (strcmp(buf, HEADER)) { fclose(f); return false; }   // another version
       continue;
     }
-    fn(buf, ctx);
+    fn(buf, line_no, ctx);
   }
   fclose(f);
   if (pause_) pause_();
@@ -437,7 +610,8 @@ void Store::recent(char type, int metric, size_t limit, std::vector<Entry>* out)
   if (!open_ || !limit) return;
   // Newest segment first. A clockless record's clock record comes after it in the log,
   // so it's in the same segment or a newer one, which has been read by then.
-  struct Ctx { char type; int metric; BootStarts clocks; std::vector<Entry> seg; } c;
+  struct Ctx { const Store* s; char type; int metric; uint32_t n; BootStarts clocks; std::vector<Entry> seg; } c;
+  c.s = this;
   c.type = type;
   c.metric = metric;
   for (const BootClock& b : clocks_) c.clocks.add(b.boot, b.start);
@@ -448,12 +622,16 @@ void Store::recent(char type, int metric, size_t limit, std::vector<Entry>* out)
   auto by_time = [](const Entry& a, const Entry& b) { return a.epoch > b.epoch; };
   for (size_t i = segs_.size(); i-- > 0 && out->size() < limit;) {
     c.seg.clear();
-    read_segment(segs_[i], [](char* line, void* p) {
+    c.n = segs_[i];
+    read_segment(segs_[i], [](char* line, uint32_t line_no, void* p) {
       Ctx& c = *(Ctx*)p;
       Entry e;
       char t = parse_line(line, &e);
-      if (t == 'T') c.clocks.add(e.boot, e.epoch - e.up_s);
-      else if (t && t == c.type && (c.metric < 0 || e.metric == c.metric)) c.seg.push_back(e);
+      if (t == 'T') { c.clocks.add(e.boot, e.epoch - e.up_s); return; }
+      if (!t || t != c.type || (c.metric >= 0 && e.metric != c.metric)) return;
+      e.id.seg = c.n;
+      e.id.line = line_no;
+      if (!c.s->is_voided(e.id)) c.seg.push_back(e);
     }, &c);
     for (size_t j = c.seg.size(); j-- > 0 && out->size() < limit;) {
       c.clocks.date(c.seg[j]);
@@ -502,7 +680,7 @@ void Store::build_keys() {
       ((std::vector<uint64_t>*)p)->push_back(
           record_key(e.type, e.type == 'R' ? metric_spec(e.metric).key : e.event_type, e.epoch, e.value));
     return true;
-  }, &keys_);
+  }, &keys_, true);   // voided ones too: re-importing an old export mustn't bring them back
   std::sort(keys_.begin(), keys_.end());
   keys_ok_ = true;
   keys_records_ = stats_.records;
@@ -548,16 +726,21 @@ bool Store::import_rows(const std::vector<ImportRow>& rows, std::vector<AddStatu
     stored.push_back(i);
   }
   if (stored.empty()) return true;
-  if (!append_line(out, (uint32_t)stored.size())) {
+  EntryId at;
+  if (!append_line(out, (uint32_t)stored.size(), &at)) {
     for (size_t i : stored) (*status)[i] = AddStatus::IoError;
     return false;
   }
-  for (size_t i : stored) {
+  for (size_t k = 0; k < stored.size(); k++) {
+    size_t i = stored[k];
     const ImportRow& r = rows[i];
     (*status)[i] = AddStatus::Stored;
     Rec rec;
     rec.valid = true;
     rec.epoch = r.epoch;
+    EntryId id = at;
+    id.line += (uint32_t)k;   // one line each, in order
+    rec.id = id_key(id);
     if (r.type == 'R') {
       char val[24];
       snprintf(val, sizeof val, "%.6g", r.value);
@@ -590,19 +773,24 @@ void Store::trend(const Now& now, int metric, uint32_t window_s, Trend* out) con
   out->metric = metric;
   out->window_s = window_s;
   if (!open_ || metric < 0 || metric >= M_COUNT || !window_s) return;
-  struct Ctx { int metric; BootStarts clocks; std::vector<Entry> seg; } c;
+  struct Ctx { const Store* s; int metric; uint32_t n; BootStarts clocks; std::vector<Entry> seg; } c;
+  c.s = this;
   c.metric = metric;
   for (const BootClock& b : clocks_) c.clocks.add(b.boot, b.start);
   std::vector<TrendPoint> pts;   // newest first
   bool older = false;            // reached readings older than the window
   for (size_t i = segs_.size(); i-- > 0 && !older;) {
     c.seg.clear();
-    read_segment(segs_[i], [](char* line, void* p) {
+    c.n = segs_[i];
+    read_segment(segs_[i], [](char* line, uint32_t line_no, void* p) {
       Ctx& c = *(Ctx*)p;
       Entry e;
       char t = parse_line(line, &e);
-      if (t == 'T') c.clocks.add(e.boot, e.epoch - e.up_s);
-      else if (t == 'R' && e.metric == c.metric) c.seg.push_back(e);
+      if (t == 'T') { c.clocks.add(e.boot, e.epoch - e.up_s); return; }
+      if (t != 'R' || e.metric != c.metric) return;
+      e.id.seg = c.n;
+      e.id.line = line_no;
+      if (!c.s->is_voided(e.id)) c.seg.push_back(e);
     }, &c);
     for (size_t j = c.seg.size(); j-- > 0;) {
       Entry& e = c.seg[j];
@@ -648,23 +836,29 @@ void Store::trend(const Now& now, int metric, uint32_t window_s, Trend* out) con
     if (cnt[b]) out->p[out->n++] = {(uint32_t)(sum_a[b] / cnt[b]), (float)(sum_v[b] / cnt[b])};
 }
 
-bool Store::for_each(bool (*fn)(const Entry& e, void* ctx), void* ctx) const {
+bool Store::for_each(bool (*fn)(const Entry& e, void* ctx), void* ctx, bool include_voided) const {
   if (!open_) return false;
-  struct Ctx { BootStarts clocks; bool (*fn)(const Entry&, void*); void* ctx; bool go; } c;
+  struct Ctx { const Store* s; bool all; uint32_t n; BootStarts clocks; bool (*fn)(const Entry&, void*); void* ctx; bool go; } c;
+  c.s = this;
+  c.all = include_voided;
   c.fn = fn;
   c.ctx = ctx;
   c.go = true;
   for (uint32_t n : segs_)   // pass 1: when each boot began
-    read_segment(n, [](char* line, void* p) {
+    read_segment(n, [](char* line, uint32_t, void* p) {
       Entry e;
       if (parse_line(line, &e) == 'T') ((Ctx*)p)->clocks.add(e.boot, e.epoch - e.up_s);
     }, &c);
   for (uint32_t n : segs_) {   // pass 2: the records, dated
-    read_segment(n, [](char* line, void* p) {
+    c.n = n;
+    read_segment(n, [](char* line, uint32_t line_no, void* p) {
       Ctx& c = *(Ctx*)p;
       Entry e;
       char t = parse_line(line, &e);
-      if (!c.go || !t || t == 'T') return;
+      if (!c.go || (t != 'R' && t != 'C')) return;
+      e.id.seg = c.n;
+      e.id.line = line_no;
+      if (!c.all && c.s->is_voided(e.id)) return;
       c.clocks.date(e);
       c.go = c.fn(e, c.ctx);
     }, &c);

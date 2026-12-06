@@ -87,6 +87,19 @@ static void post_care(const WebRequest& req, WebEnv& env, WebResponse* res) {
   save_result(res, st, "unknown event_type, amount_percent outside 0-100, or a bad client_ref");
 }
 
+// Undo / remove: the entry stays in the log with a void record after it (Store::void_entry).
+static void post_void(const WebRequest& req, WebEnv& env, WebResponse* res) {
+  EntryId id;
+  char err[96];
+  if (!api_parse_void(req.body.data(), req.body.size(), &id, err, sizeof err)) return error(res, 400, err);
+  switch (env.store->void_entry(env.now, id)) {
+    case AddStatus::Stored:    return json(res, 201, api_saved_json(false));
+    case AddStatus::Duplicate: return json(res, 200, api_saved_json(true));   // already removed
+    case AddStatus::Invalid:   return error(res, 404, "no reading or care event with that id");
+    default:                   return error(res, 503, "storage error: not removed");
+  }
+}
+
 // POST /api/import?line=N&done=1: a CSV header line, then up to MAX_IMPORT rows (the
 // phone page sends a file in pieces). line: the file line of the first row, for error
 // messages. done: the last piece, so the duplicate index can be freed.
@@ -242,6 +255,7 @@ void web_handle(const WebRequest& req, WebEnv& env, WebResponse* res) {
   if (p == "/api/readings" && post) return post_reading(req, env, res);
   if (p == "/api/import" && post) return post_import(req, env, res);
   if (p == "/api/care-events" && post) return post_care(req, env, res);
+  if (p == "/api/void" && post) return post_void(req, env, res);
   if (p == "/api/export.csv" && get) {
     res->type = "text/csv; charset=utf-8";
     res->attachment = "aquarium-hq.csv";
@@ -255,7 +269,7 @@ void web_handle(const WebRequest& req, WebEnv& env, WebResponse* res) {
   if (p == "/api/wifi" && post) return post_wifi(req, env, res);
 
   static const char* known[] = {"/api/summary", "/api/metrics", "/api/status", "/api/readings", "/api/trend", "/api/import",
-                                "/api/care-events", "/api/export.csv", "/api/wifi/scan", "/api/wifi"};
+                                "/api/care-events", "/api/void", "/api/export.csv", "/api/wifi/scan", "/api/wifi"};
   for (const char* k : known)
     if (p == k) return error(res, 405, "method not allowed");
   // Captive portal: on the setup hotspot, any other page (phones probe a few) opens setup.

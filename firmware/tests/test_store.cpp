@@ -674,6 +674,153 @@ static void test_import() {
   rm_rf(dir);
 }
 
+static std::string idstr(const EntryId& id) {
+  char b[24];
+  entry_id_format(id, b, sizeof b);
+  return b;
+}
+static EntryId mkid(uint32_t seg, uint32_t line) { EntryId i; i.seg = seg; i.line = line; return i; }
+
+static void test_entry_ids() {
+  EntryId id;
+  CHECK(entry_id_parse("3.142", &id) && id.seg == 3 && id.line == 142);
+  CHECK(idstr(id) == "3.142");
+  for (const char* bad : {"", "3", "3.", ".4", "0.1", "1.0", "a.1", "1.2x", "-1.2", "1.-2", " 1.2", "1.2.3"})
+    CHECK(!entry_id_parse(bad, &id));
+  CHECK(!entry_id_parse(nullptr, &id));
+
+  std::string d = temp_dir();
+  Store s;
+  s.open(d.c_str());
+  EntryId a, b, c;
+  CHECK(s.add_reading(no_clock(1, 5), M_PH, 7.0f, "manual", "screen", nullptr, &a) == AddStatus::Stored);
+  CHECK(s.note_clock(clock_now(1000, 1, 10)) == AddStatus::Stored);   // line 2: clock records count
+  CHECK(s.add_care(clock_now(1001, 1, 11), "feeding", NO_AMOUNT, nullptr, &b) == AddStatus::Stored);
+  CHECK(idstr(a) == "1.1" && idstr(b) == "1.3");
+  std::vector<ImportRow> rows = {irow('R', M_NO3, "", 10, 500), irow('R', M_NO3, "", 15, 600)};
+  std::vector<AddStatus> st;
+  CHECK(s.import_rows(rows, &st));
+  // a power cut tore the next line; it becomes line 6 when closed off, the next record line 7
+  write_file(d + "/log/00000001.log", "R,1100,1,2", "ab");
+  Store s2;
+  s2.open(d.c_str());
+  CHECK(s2.add_reading(clock_now(1200, 2, 5), M_PH, 7.2f, "manual", "screen", nullptr, &c) == AddStatus::Stored);
+  CHECK(idstr(c) == "1.7");
+  // the ids read back from the log are the same as the ones handed out
+  Store s3;
+  s3.open(d.c_str());
+  std::vector<Entry> v;
+  s3.recent('R', -1, 10, &v);
+  CHECK(v.size() == 4 && idstr(v[0].id) == "1.7" && idstr(v[1].id) == "1.1");   // dated by the clock: 995
+  CHECK(idstr(v[2].id) == "1.5" && idstr(v[3].id) == "1.4");   // the older imports, by time
+  s3.recent('C', -1, 10, &v);
+  CHECK(v.size() == 1 && idstr(v[0].id) == "1.3");
+  rm_rf(d);
+}
+
+static void test_void() {
+  const int64_t T = 1733300000;
+  const uint32_t DAY = 86400;
+  std::string d = temp_dir();
+  std::string seg = d + "/log/00000001.log";
+  Snapshot snap;
+  EntryId ph1, ph2, fed1, fed2, temp;
+  {
+    Store s;
+    s.open(d.c_str());
+    s.add_reading(clock_now(T - 2 * DAY), M_PH, 7.0f, "manual", "screen", nullptr, &ph1);
+    s.add_reading(clock_now(T - DAY), M_PH, 8.4f, "manual", "screen", nullptr, &ph2);   // typo
+    s.add_care(clock_now(T - 3 * DAY), "feeding", NO_AMOUNT, nullptr, &fed1);
+    s.add_care(clock_now(T - 60), "feeding", NO_AMOUNT, nullptr, &fed2);                // mis-tap
+    s.add_reading(clock_now(T - 30), M_TEMP, 78, "sensor", "probe1", nullptr, &temp);
+
+    // undo the typo: pH falls back to the one before
+    CHECK(s.void_entry(clock_now(T), ph2) == AddStatus::Stored);
+    CHECK(read_file(seg).find("V," + std::to_string(T) + ",1,100,1.2\n") != std::string::npos);
+    CHECK(read_file(seg).find("R," + std::to_string(T - DAY) + ",1,100,ph,8.4,") != std::string::npos);   // never rewritten
+    s.snapshot(clock_now(T + 60), &snap);
+    CHECK(snap.m[M_PH].valid && snap.m[M_PH].value == 7.0f && snap.m[M_PH].age_s == 2 * DAY + 60);
+    CHECK(s.void_entry(clock_now(T), ph2) == AddStatus::Duplicate);   // a retry stores nothing
+    CHECK(s.stats().records == 5 && s.stats().voided == 1);
+
+    // undo the mis-tapped feeding, then the other one: none left
+    CHECK(s.void_entry(no_clock(1, 200), fed2) == AddStatus::Stored);   // works without a clock
+    s.snapshot(clock_now(T + 60), &snap);
+    CHECK(snap.feeding_age_s == (int32_t)(3 * DAY + 60));
+    CHECK(s.void_entry(clock_now(T), fed1) == AddStatus::Stored);
+    s.snapshot(clock_now(T + 60), &snap);
+    CHECK(snap.feeding_age_s == -1);
+
+    // voiding something that isn't the latest leaves the latest alone
+    CHECK(s.void_entry(clock_now(T), ph1) == AddStatus::Stored);
+    s.snapshot(clock_now(T + 60), &snap);
+    CHECK(!snap.m[M_PH].valid && snap.m[M_TEMP].value == 78.0f);
+
+    // only readings and care events can be voided
+    CHECK(s.void_entry(clock_now(T), mkid(1, 99)) == AddStatus::Invalid);   // no such line
+    CHECK(s.void_entry(clock_now(T), mkid(2, 1)) == AddStatus::Invalid);    // no such segment
+    CHECK(s.void_entry(clock_now(T), mkid(1, 6)) == AddStatus::Invalid);    // a V line
+    CHECK(s.void_entry(clock_now(T), EntryId()) == AddStatus::Invalid);
+
+    // history, trends and the export leave them out
+    std::vector<Entry> v;
+    s.recent('R', -1, 10, &v);
+    CHECK(v.size() == 1 && v[0].metric == M_TEMP);
+    s.recent('C', -1, 10, &v);
+    CHECK(v.empty());
+    Trend t;
+    s.trend(clock_now(T + 60), M_PH, 30 * DAY, &t);
+    CHECK(t.readings == 0);
+    int n = 0, all = 0;
+    s.for_each([](const Entry&, void* p) { ++*(int*)p; return true; }, &n);
+    s.for_each([](const Entry&, void* p) { ++*(int*)p; return true; }, &all, true);
+    CHECK(n == 1 && all == 5);
+  }
+  // after a restart: the same
+  Store s;
+  CHECK(s.open(d.c_str()));
+  CHECK(s.stats().records == 5 && s.stats().voided == 4 && s.stats().skipped_lines == 0);
+  s.snapshot(clock_now(T + 60), &snap);
+  CHECK(!snap.m[M_PH].valid && snap.feeding_age_s == -1 && snap.m[M_TEMP].value == 78.0f);
+  CHECK(s.void_entry(clock_now(T), ph2) == AddStatus::Duplicate);
+  // re-importing an old export doesn't bring a voided entry back
+  std::vector<AddStatus> st;
+  CHECK(s.import_rows({irow('R', M_PH, "", 8.4f, T - DAY)}, &st) && st[0] == AddStatus::Duplicate);
+  rm_rf(d);
+}
+
+// Undoing the latest when an import is involved gives what loading the log would.
+static void test_void_with_imports() {
+  const int64_t T = 1733300000;
+  const uint32_t DAY = 86400;
+  std::string d = temp_dir();
+  Store s;
+  s.open(d.c_str());
+  EntryId own_old, own_new;
+  s.add_reading(clock_now(T - 10 * DAY), M_PH, 7.2f, "manual", "screen", nullptr, &own_old);
+  s.add_reading(clock_now(T), M_PH, 7.0f, "manual", "screen", nullptr, &own_new);
+  std::vector<AddStatus> st;
+  CHECK(s.import_rows({irow('R', M_PH, "", 6.8f, T - 5 * DAY)}, &st) && st[0] == AddStatus::Stored);
+  Snapshot snap;
+  s.snapshot(clock_now(T + 1), &snap);
+  CHECK(snap.m[M_PH].value == 7.0f);                 // the import is older
+  CHECK(s.void_entry(clock_now(T + 1), own_new) == AddStatus::Stored);
+  s.snapshot(clock_now(T + 1), &snap);
+  CHECK(snap.m[M_PH].value == 6.8f && !strcmp(snap.m[M_PH].source, "import"));   // newer than 7.2
+  Store s2;
+  s2.open(d.c_str());
+  s2.snapshot(clock_now(T + 1), &snap);
+  CHECK(snap.m[M_PH].value == 6.8f);
+  // void the import too: back to the old reading of the device's own
+  std::vector<Entry> v;
+  s2.recent('R', M_PH, 5, &v);
+  CHECK(v.size() == 2 && v[0].value == 6.8f);
+  CHECK(s2.void_entry(clock_now(T + 2), v[0].id) == AddStatus::Stored);
+  s2.snapshot(clock_now(T + 2), &snap);
+  CHECK(snap.m[M_PH].value == 7.2f && !strcmp(snap.m[M_PH].source, "manual"));
+  rm_rf(d);
+}
+
 int main() {
   test_metrics();
   test_empty_store();
@@ -685,6 +832,9 @@ int main() {
   test_care_types_list();
   test_trend();
   test_import();
+  test_entry_ids();
+  test_void();
+  test_void_with_imports();
   test_file_format();
   test_client_ref();
   test_validation();

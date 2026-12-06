@@ -35,7 +35,8 @@ static uint32_t g_seq = 0;
 static bool     g_ok = true;
 static bool     g_pending = false;
 static uint32_t g_pending_since = 0;
-static bool     g_pending_care = false;
+static int      g_pending_kind = 0;   // 0 reading, 1 care, 2 undo
+static EntryId  g_last_saved;         // the screen's last save, for Undo
 static char     g_pending_name[24];
 static float    g_pending_value = 0;
 static int      g_http_port = 0;    // 0 = not serving
@@ -241,9 +242,21 @@ void api_begin() {
 static void finish_pending() {
   if (!g_pending || lv_tick_elaps(g_pending_since) < 300) return;
   g_pending = false;
-  AddStatus st = g_pending_care
-      ? g_store.add_care(now(), g_pending_name, g_pending_value, nullptr)
-      : g_store.add_reading(now(), metric_from_key(g_pending_name), g_pending_value, "manual", "touchscreen", nullptr);
+  if (g_pending_kind == 2) {
+    char id[24];
+    entry_id_format(g_last_saved, id, sizeof id);
+    AddStatus st = g_last_saved.seg ? g_store.void_entry(now(), g_last_saved) : AddStatus::Invalid;
+    g_ok = st == AddStatus::Stored || st == AddStatus::Duplicate;
+    if (g_ok) g_last_saved = EntryId();
+    printf("[sim] undo %s: %s\n", id, g_ok ? "removed" : "FAILED");
+    g_seq++;
+    return;
+  }
+  EntryId id;
+  AddStatus st = g_pending_kind == 1
+      ? g_store.add_care(now(), g_pending_name, g_pending_value, nullptr, &id)
+      : g_store.add_reading(now(), metric_from_key(g_pending_name), g_pending_value, "manual", "touchscreen", nullptr, &id);
+  if (st == AddStatus::Stored) g_last_saved = id;
   g_ok = st == AddStatus::Stored || st == AddStatus::Duplicate;
   printf("[sim] save %s=%g: %s\n", g_pending_name, g_pending_value, g_ok ? "stored" : "FAILED");
   g_seq++;
@@ -267,18 +280,19 @@ bool api_get_snapshot(Snapshot* out) {
   return true;
 }
 
-static bool enqueue(bool care, const char* name, float v) {
+static bool enqueue(int kind, const char* name, float v) {
   if (g_pending) return false;   // one at a time keeps "Busy, try again" reachable
   g_pending = true;
   g_pending_since = lv_tick_get();
-  g_pending_care = care;
+  g_pending_kind = kind;
   snprintf(g_pending_name, sizeof g_pending_name, "%s", name);
   g_pending_value = v;
   return true;
 }
 
-bool api_post_reading(const char* metric, float value) { return enqueue(false, metric, value); }
-bool api_post_care(const char* type, float pct)        { return enqueue(true, type, pct); }
+bool api_post_reading(const char* metric, float value) { return enqueue(0, metric, value); }
+bool api_post_care(const char* type, float pct)        { return enqueue(1, type, pct); }
+bool api_undo_last()                                   { return enqueue(2, "undo", 0); }
 uint32_t api_result_seq() { finish_pending(); return g_seq; }
 bool api_result_ok()      { return g_ok; }
 
