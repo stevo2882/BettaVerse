@@ -54,12 +54,15 @@ static void test_summary() {
   snprintf(s.m[M_PH].status, sizeof s.m[M_PH].status, "ok");   // ignored: recomputed
   s.water_change_age_s = 259200;
   s.water_change_age_known = true;
+  s.feeding_age_s = 18000;
+  s.feeding_age_known = true;
   s.have_data = s.storage_ok = s.clock_ok = true;
   CHECK(same_json(api_summary_json(s, "Betta tank"), read_fixture("summary_ok.json")));
   CHECK(api_summary_json(s, "Betta tank").find("\"value\":79.2,") != std::string::npos);
 
   Snapshot e = {};
   e.water_change_age_s = -1;
+  e.feeding_age_s = -1;
   e.storage_ok = true;
   CHECK(same_json(api_summary_json(e, "Betta tank"), read_fixture("summary_empty.json")));
 
@@ -70,6 +73,7 @@ static void test_summary() {
   deserializeJson(d, api_summary_json(s, "x"));
   CHECK(!strcmp(d["overall_status"] | "", "alert"));
   CHECK(d["last_water_change_logged"] == true && d["last_water_change_age_seconds"].isNull());
+  CHECK(d["last_feeding_logged"] == true && d["last_feeding_age_seconds"] == 18000);
 }
 
 static Entry reading(int metric, float v, const char* source_id, int64_t epoch, uint32_t boot, uint32_t up,

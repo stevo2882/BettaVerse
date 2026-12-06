@@ -237,6 +237,7 @@ bool api_get_snapshot(Snapshot* out) {
   } else {
     memset(out, 0, sizeof *out);
     out->water_change_age_s = -1;
+    out->feeding_age_s = -1;
     out->storage_ok = true;
     out->fetched_ms = millis();
   }

@@ -130,6 +130,7 @@ static void test_save_and_read() {
 
   d = parse(call("GET", "/api/summary"));
   CHECK(d["last_water_change_logged"] == true && d["last_water_change_age_seconds"] == 0);
+  CHECK(d["last_feeding_logged"] == true && d["last_feeding_age_seconds"] == 0);
 }
 
 static void test_bad_input() {

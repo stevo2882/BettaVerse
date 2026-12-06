@@ -85,7 +85,7 @@ static void test_empty_store() {
   s.snapshot(clock_now(1000), &snap);
   CHECK(!snap.have_data && snap.storage_ok);
   for (int i = 0; i < M_COUNT; i++) CHECK(!snap.m[i].valid);
-  CHECK(snap.water_change_age_s == -1);
+  CHECK(snap.water_change_age_s == -1 && snap.feeding_age_s == -1);
   CHECK(count_segments(d) == 0);   // nothing written until the first record
   rm_rf(d);
 }
@@ -109,6 +109,7 @@ static void test_add_and_snapshot() {
   CHECK(!strcmp(snap.m[M_NO3].status, "warning"));
   CHECK(!snap.m[M_PH].valid);
   CHECK(snap.water_change_age_known && snap.water_change_age_s == 300);   // feeding doesn't count
+  CHECK(snap.feeding_age_known && snap.feeding_age_s == 200);
   // the newest reading for a metric wins
   s.add_reading(clock_now(1600), M_TEMP, 88, "sensor", "probe1", nullptr);
   s.snapshot(clock_now(1600), &snap);
@@ -125,6 +126,8 @@ static void test_survives_restart() {
     s.open(d.c_str());
     s.add_reading(clock_now(1000), M_PH, 7.1f, "manual", "screen", "r1");
     s.add_care(clock_now(1000), "water_change", 50, nullptr);
+    s.add_care(clock_now(2000), "feeding", NO_AMOUNT, nullptr);
+    s.add_care(clock_now(2100), "medication", NO_AMOUNT, nullptr);   // not a feeding
   }
   Store s2;
   CHECK(s2.open(d.c_str()));
@@ -134,7 +137,8 @@ static void test_survives_restart() {
   CHECK_NEAR(snap.m[M_PH].value, 7.1);
   CHECK(snap.m[M_PH].age_known && snap.m[M_PH].age_s == 3600);
   CHECK(snap.water_change_age_s == 3600);
-  CHECK(s2.stats().records == 2);
+  CHECK(snap.feeding_age_known && snap.feeding_age_s == 2600);
+  CHECK(s2.stats().records == 4);
   // client_refs remembered from the log, so a retry after a reboot is still a no-op
   CHECK(s2.add_reading(clock_now(4700, 2, 6), M_PH, 7.1f, "manual", "screen", "r1") == AddStatus::Duplicate);
   rm_rf(d);
@@ -322,6 +326,7 @@ static void test_clock_correction() {
     // boot 7 starts without a clock
     s.add_reading(no_clock(7, 100), M_NH3, 0, "manual", "screen", nullptr);
     s.add_care(no_clock(7, 120), "water_change", 25, nullptr);
+    s.add_care(no_clock(7, 130), "feeding", NO_AMOUNT, nullptr);
     CHECK(s.note_clock(no_clock(7, 150)) == AddStatus::Invalid);
     Snapshot snap = {};
     s.snapshot(no_clock(7, 160), &snap);
@@ -331,7 +336,7 @@ static void test_clock_correction() {
     // NTP sets the clock 200 s into the boot: the boot began at 1733300000 - 200
     CHECK(s.note_clock(clock_now(1733300000, 7, 200)) == AddStatus::Stored);
     CHECK(s.note_clock(clock_now(1733300500, 7, 700)) == AddStatus::Duplicate);
-    CHECK(s.stats().records == 2);
+    CHECK(s.stats().records == 3);
     std::string f = read_file(seg);
     CHECK(f.find("T,1733300000,7,200\n") != std::string::npos);
     CHECK(f.find("T,1733300500") == std::string::npos);
@@ -342,6 +347,7 @@ static void test_clock_correction() {
     CHECK(snap.clock_ok && snap.now_epoch == 1733300060);
     CHECK(snap.m[M_NH3].age_known && snap.m[M_NH3].age_s == 160);
     CHECK(snap.water_change_age_known && snap.water_change_age_s == 140);
+    CHECK(snap.feeding_age_known && snap.feeding_age_s == 130);
 
     // boot 9: saved without a clock, and the clock never got set in that boot
     s.add_reading(no_clock(9, 50), M_PH, 7.2f, "manual", "screen", nullptr);
@@ -349,11 +355,12 @@ static void test_clock_correction() {
   // after a restart the boot 7 records are still dated; boot 9's stay unknown
   Store s;
   CHECK(s.open(d.c_str()));
-  CHECK(s.stats().records == 3 && s.stats().skipped_lines == 0);
+  CHECK(s.stats().records == 4 && s.stats().skipped_lines == 0);
   Snapshot snap = {};
   s.snapshot(clock_now(1733400000, 10, 10), &snap);
   CHECK(snap.m[M_NH3].age_known && snap.m[M_NH3].age_s == 1733400000 - (1733299800 + 100));
   CHECK(snap.water_change_age_known && snap.water_change_age_s == 1733400000 - (1733299800 + 120));
+  CHECK(snap.feeding_age_known && snap.feeding_age_s == 1733400000 - (1733299800 + 130));
   CHECK(snap.m[M_PH].valid && !snap.m[M_PH].age_known);
   rm_rf(d);
 
@@ -621,6 +628,7 @@ static void test_import() {
   CHECK_NEAR(snap.m[M_NO3].value, 15);                  // nothing newer: the import shows
   CHECK(!strcmp(snap.m[M_NO3].source, "import"));
   CHECK(snap.water_change_age_s == (int32_t)(DAY + 60)); // not the older imported one
+  CHECK(snap.feeding_age_s == (int32_t)(3 * DAY + 60));  // none on the device: the import shows
 
   // a newer import does become the latest
   CHECK(s.import_rows({irow('R', M_PH, "", 7.4f, T + 30)}, &st) && st[0] == S);
@@ -643,6 +651,7 @@ static void test_import() {
   CHECK_NEAR(snap2.m[M_PH].value, 7.4f);
   CHECK_NEAR(snap2.m[M_NO3].value, 15);
   CHECK(snap2.water_change_age_s == (int32_t)(DAY + 60));
+  CHECK(snap2.feeding_age_s == (int32_t)(3 * DAY + 60));
   CHECK(s2.import_rows(rows, &st));
   int dups = 0;
   for (AddStatus a : st) dups += a == D;

@@ -99,7 +99,7 @@ or, with it:
 | `reset: watchdog`, `task_wdt` in the log | Something on core 0 ran > 5 s without a break: note the last `[web]` / `[trend]` line before it |
 
 **Screen** (no Wi-Fi needed): compare against the simulator
-- [ ] Home starts empty ("No data", "Last water change: none logged").
+- [ ] Home starts empty ("No data", "Water change: none   Fed: none").
 - [ ] Nav: Trends, Log and Settings open, Home returns.
 - [ ] Settings: Storage shows `0 entries` and flash use close to the `[store] LittleFS`
       line; Device shows the uptime counting and today's build time.
@@ -109,7 +109,10 @@ or, with it:
 - [ ] Trends, NO3: one dot at the right edge and `1 reading`; save a second value and
       it shows within a minute (or tap another metric and back). Switching metrics and
       ranges redraws within about a second.
-- [ ] Water change 25%: `Saved`; Home shows `Last water change: 0 s ago`.
+- [ ] Water change 25%: `Saved: Water change 25%`; Home shows `Water change: 0 s ago`.
+- [ ] Fed: `Saved: Feeding`; Home shows `Fed: 0 s ago`. Meds, Filter and Clean each say
+      `Saved: ...`; serial shows e.g. `[store] care tank_clean=nan: stored` (nan: no
+      amount). They appear in the phone page's recent list (step 5).
 
 ## 4. Wi-Fi with the setup hotspot
 Without Wi-Fi in `config.h` the hotspot is already on. With it: Settings, **Forget
@@ -157,7 +160,8 @@ and `config.h`'s network isn't used again (until an `--erase`).
       the IP: ____). It shows the same values as the screen.
 - [ ] Log a reading on the phone: `Saved`; the screen's tile updates within a second;
       serial shows `[web] POST /api/readings -> 201` (only POSTs and errors are logged).
-- [ ] Log a water change on the phone; the screen's "Last water change" resets.
+- [ ] Log a water change and a feeding on the phone; the screen's "Water change" and
+      "Fed" reset. The phone's "Last fed" matches the screen.
 - [ ] Log one on the screen; the phone shows it after a refresh (or within 30 s).
 - [ ] Typo check: enter pH 15 on the phone: the page refuses it (`Must be 0-14`), nothing
       stored.

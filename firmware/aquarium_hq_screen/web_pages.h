@@ -100,7 +100,7 @@ async function refresh(){try{
   if(!d)return`<div class="card tile ${i?'':'wide'}"><div class="l">${m.label}</div><div class="v">--</div><div class="m">No data</div></div>`;
   return`<div class="card tile ${d.status} ${i?'':'wide'}"><div class="l">${m.label} <span class="${d.status}">${d.status.toUpperCase()}</span></div>
   <div class="v">${fmt(d.value,m)} <small>${m.unit=='pH'?'':m.unit}</small></div><div class="m">${SRC[d.source_type]||d.source_type} - ${age(d.age_seconds)}</div></div>`}).join('');
- $('change').textContent='Last water change: '+(s.last_water_change_logged?age(s.last_water_change_age_seconds):'none logged');
+ $('change').textContent='Last water change: '+(s.last_water_change_logged?age(s.last_water_change_age_seconds):'none logged')+'. Last fed: '+(s.last_feeding_logged?age(s.last_feeding_age_seconds):'none logged');
  $('warn').textContent=s.storage_ok?'':'Storage error on the device: saving may fail.';
  const [r,c]=await Promise.all([getJSON('/api/readings?limit=15'),getJSON('/api/care-events?limit=10')]);
  const rows=r.readings.map(e=>{const m=METRICS.find(x=>x.key==e.metric);return{a:e.age_seconds,t:`${m.label} ${fmt(e.value,m)}${m.unit=='pH'?'':' '+m.unit}`,c:e.status}})

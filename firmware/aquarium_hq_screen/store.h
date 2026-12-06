@@ -129,6 +129,8 @@ class Store {
   bool has_key(uint64_t k) const;
   void remember_clock(uint32_t boot, int64_t start);
   void date_record(Rec& r) const;
+  Rec* care_rec(const char* event_type);   // the care types whose last time is kept, else null
+  static void care_age(const Rec& r, const Now& now, int32_t* age_s, bool* known);
   void remember_ref(const std::string& key);
   bool seen_ref(const std::string& key) const;
   std::string segment_path(uint32_t n) const;
@@ -144,6 +146,7 @@ class Store {
   bool        needs_newline_ = false;
   Rec         latest_[M_COUNT];
   Rec         water_change_;
+  Rec         feeding_;
   bool        any_ = false;
   std::vector<std::string> refs_;  // recent client_ref keys, oldest first
   std::vector<BootClock> clocks_;  // recent boots whose start time is known, oldest first

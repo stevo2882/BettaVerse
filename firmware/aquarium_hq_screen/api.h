@@ -18,6 +18,8 @@ struct Snapshot {
   MetricData m[M_COUNT];
   int32_t    water_change_age_s;     // -1 = none logged
   bool       water_change_age_known;
+  int32_t    feeding_age_s;          // -1 = none logged
+  bool       feeding_age_known;
   bool       have_data;              // anything stored at all
   bool       wifi_ok;                // on the home network
   bool       ap_active;              // setup hotspot is on
