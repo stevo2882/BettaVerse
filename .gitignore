@@ -20,3 +20,4 @@ firmware/bringup_test/build/
 firmware/simulator/build/
 # Firmware host-test build output
 firmware/tests/build/
+firmware/tests/build-*/
