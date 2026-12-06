@@ -11,6 +11,15 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
+  # Project rules from CLAUDE.md (firmware/tools/lint.js) and the lint's own self-test. Seconds, no build.
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Project-rule lint
+        run: node firmware/tools/lint.js
+      - name: Lint self-test (each rule still catches its violation)
+        run: node firmware/tools/lint.test.js
   host-tests:
     runs-on: ubuntu-latest
     steps:
@@ -35,7 +44,7 @@ jobs:
           cmake --build build-asan -j
           ctest --test-dir build-asan --output-on-failure
   simulator:
-    needs: host-tests   # host tests are fast (~30 s); skip the slow jobs when they fail
+    needs: [lint, host-tests]   # both fast (~30 s); skip the slow jobs when either fails
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -54,7 +63,7 @@ jobs:
           name: simulator-screenshots
           path: firmware/simulator/build/smoke
   esp32:
-    needs: host-tests
+    needs: [lint, host-tests]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

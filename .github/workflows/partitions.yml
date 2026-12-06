@@ -1,0 +1,19 @@
+name: partitions-guard
+# Changing partitions.csv offsets or sizes erases every board's stored readings (CLAUDE.md).
+# A PR that touches it fails here until it carries the "partitions-change" label, so the
+# change is deliberate. Labelling re-runs this check (labeled/unlabeled events).
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+    paths: ["firmware/aquarium_hq_screen/partitions.csv"]
+jobs:
+  partitions:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require the partitions-change label
+        if: ${{ !contains(github.event.pull_request.labels.*.name, 'partitions-change') }}
+        run: |
+          echo "::error file=firmware/aquarium_hq_screen/partitions.csv::partitions.csv changed: flashing this erases boards' data. Add the 'partitions-change' label if that's intended."
+          exit 1
+      - name: Label present
+        run: echo "partitions-change label present; partition change acknowledged."
