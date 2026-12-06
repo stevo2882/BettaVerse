@@ -29,13 +29,22 @@ Rebuild after every edit to `ui.cpp` (`cmake --build build -j`).
 | `AQUARIUM_DATA` | folder (default `build/sim-data`) | Where data persists when no scenario is set |
 | `AQUARIUM_SCREEN` | `home` (default), `trends`, `log`, `settings` | Screen to open on |
 | `AQUARIUM_SCREENSHOT` | `path.bmp` | Render, save the frame as a BMP, and exit |
-| `AQUARIUM_TAPS` | `x,y;x,y` | Tap these points first, 300 ms apart (the screenshot waits for them) |
+| `AQUARIUM_TAPS` | `Fed;wait;Undo` | Steps first, 300 ms apart (the screenshot waits for them): a button's text (icon left out), `x,y` (a point) or `wait`. A text that matches no visible, enabled button, or more than one, exits with code 2 |
+| `AQUARIUM_NOW` | epoch seconds | Fixed clock (time still moves with uptime) and boot id `1`; Settings shows `Built simulator` |
+| `AQUARIUM_BOOT_ID` | number | Fixed boot id |
 
 ```
 AQUARIUM_SCENARIO=alert ./build/aquarium_sim
 AQUARIUM_SCREEN=log AQUARIUM_SCREENSHOT=log.bmp ./build/aquarium_sim
-AQUARIUM_SCREEN=settings AQUARIUM_TAPS="160,375" AQUARIUM_SCREENSHOT=armed.bmp ./build/aquarium_sim
+AQUARIUM_SCREEN=settings AQUARIUM_TAPS="Forget Wi-Fi and start setup" AQUARIUM_SCREENSHOT=armed.bmp ./build/aquarium_sim
+AQUARIUM_NOW=1767283200 AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=log AQUARIUM_TAPS="Fed;wait;wait;Undo" AQUARIUM_SCREENSHOT=undone.bmp ./build/aquarium_sim
 ```
+Repeatable screenshots: a screenshot run uses virtual time (each loop step is exactly 5 ms of
+LVGL time, with no waiting), so taps, the 0.3 s save and the capture land on the same frame on
+any machine, and it finishes in well under a second. With a scenario and `AQUARIUM_NOW`, the
+same settings give the same BMP byte for byte. Local times are shown in the device timezone
+(`TZ` is set from it, as on the board), not the Mac's.
+
 The `ok`, `warning` and `alert` scenarios include 90 days of history for Trends (a
 reading every 2 days, temperature every 3 h, drifting to the scenario's values).
 
@@ -43,7 +52,8 @@ Settings: **Forget Wi-Fi** (two taps) clears the fake saved network and turns th
 hotspot on, as the board does.
 
 Smoke test (what CI runs, under `xvfb-run`): `./smoke.sh [out_dir]` screenshots every
-scenario plus Trends, Log, Settings and the armed Forget button into `build/smoke`, then checks
+scenario plus Trends, Log, Settings and the armed Forget button into `build/smoke` (fixed clock),
+renders them all again and fails if any frame differs, then checks
 the phone server (page, a POST, the summary and trend, a CSV import round trip, a
 refused pH 15).
 Saving on the Log screen writes to the store after about 0.3 s and updates the Home

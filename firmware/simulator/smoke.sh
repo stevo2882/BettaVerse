@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Smoke test for the simulator (CI runs it under xvfb-run; on a Mac it runs as is):
 #   1. screenshots every scenario, plus the Trends, Log and Settings screens, a tap on "Fed"
-#      (and on Undo after it) and the armed "Forget Wi-Fi" button, into OUT_DIR. A crash or a missing frame fails it.
-#   2. starts the phone server and checks the page, a POST and the summary.
+#      (and on Undo after it) and the armed "Forget Wi-Fi" button, into OUT_DIR. A crash, a
+#      missing frame or a tap that finds no button fails it.
+#   2. renders them all again and checks each is byte-identical (fixed clock and boot id,
+#      virtual time: see main.cpp), so they can serve as golden images.
+#   3. starts the phone server and checks the page, a POST and the summary.
 # Usage: firmware/simulator/smoke.sh [OUT_DIR]   (after building the simulator)
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -13,35 +16,54 @@ mkdir -p "$out"
 fails=0
 limit=""; command -v timeout >/dev/null && limit="timeout 30"   # a hung run fails, not hangs
 
+# Fixed clock for every frame: Thu 1 Jan 2026 16:00 UTC (11:00 AM in the simulator's
+# default timezone, US Eastern), and a fixed boot id.
+NOW=1767283200
+pass=first
+
 # BMP of 320x480 at 32 bits: 54-byte header + 614400 bytes of pixels.
 shot() {   # name, then VAR=value settings
   local name="$1"; shift
   local f="$out/$name.bmp"
+  [ $pass = repeat ] && f="$out/repeat/$name.bmp"
   rm -f "$f"
-  if env "$@" AQUARIUM_SCREENSHOT="$f" $limit "$sim" >/dev/null && [ -f "$f" ] &&
-     [ "$(wc -c < "$f" | tr -d ' ')" -eq 614454 ]; then
-    echo "ok    $name"
+  if env AQUARIUM_NOW=$NOW AQUARIUM_BOOT_ID=7 "$@" AQUARIUM_SCREENSHOT="$f" $limit "$sim" >/dev/null 2>"$f.err" &&
+     [ -f "$f" ] && [ "$(wc -c < "$f" | tr -d ' ')" -eq 614454 ]; then
+    rm -f "$f.err"
+    if [ $pass = first ]; then
+      echo "ok    $name"
+    elif cmp -s "$f" "$out/$name.bmp"; then
+      rm -f "$f"; echo "ok    $name repeats"
+    else
+      echo "FAIL  $name differs between two runs (kept as $f)"; fails=$((fails + 1))
+    fi
   else
-    echo "FAIL  $name"; fails=$((fails + 1))
+    echo "FAIL  $name: $(head -1 "$f.err" 2>/dev/null)"; fails=$((fails + 1))
   fi
 }
 
-for s in ok warning alert empty offline storagefail noclock setup; do
-  shot "home_$s" AQUARIUM_SCENARIO=$s
-done
-shot log_ok          AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=log
-shot log_fed         AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=log AQUARIUM_TAPS="43,356"
-# Fed, five taps on a blank spot while the save finishes and Undo shows, then Undo
-shot log_undone      AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=log \
-  AQUARIUM_TAPS="43,356;160,133;160,133;160,133;160,133;160,133;270,400"
-shot trends_ok       AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=trends
-shot trends_temp_90d AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=trends AQUARIUM_TAPS="36,58;264,394"
-shot trends_warning  AQUARIUM_SCENARIO=warning AQUARIUM_SCREEN=trends AQUARIUM_TAPS="284,58"
-shot trends_empty    AQUARIUM_SCENARIO=empty AQUARIUM_SCREEN=trends
-shot settings_ok     AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=settings
-shot settings_setup  AQUARIUM_SCENARIO=setup AQUARIUM_SCREEN=settings
-shot settings_armed  AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=settings AQUARIUM_TAPS="160,375"
+all_shots() {
+  for s in ok warning alert empty offline storagefail noclock setup; do
+    shot "home_$s" AQUARIUM_SCENARIO=$s
+  done
+  shot log_ok          AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=log
+  shot log_fed         AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=log AQUARIUM_TAPS="Fed"
+  # Fed, two steps while the save finishes and Undo appears (the UI checks once a second), then Undo
+  shot log_undone      AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=log AQUARIUM_TAPS="Fed;wait;wait;Undo"
+  shot trends_ok       AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=trends
+  shot trends_temp_90d AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=trends AQUARIUM_TAPS="Temp;90 days"
+  shot trends_warning  AQUARIUM_SCENARIO=warning AQUARIUM_SCREEN=trends AQUARIUM_TAPS="NO3"
+  shot trends_empty    AQUARIUM_SCENARIO=empty AQUARIUM_SCREEN=trends
+  shot settings_ok     AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=settings
+  shot settings_setup  AQUARIUM_SCENARIO=setup AQUARIUM_SCREEN=settings
+  shot settings_armed  AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=settings AQUARIUM_TAPS="Forget Wi-Fi and start setup"
+}
 
+all_shots
+pass=repeat
+mkdir -p "$out/repeat"
+all_shots
+rmdir "$out/repeat" 2>/dev/null || true
 # Phone server on a spare port with an empty data folder.
 port=18080
 data="$(mktemp -d)"
