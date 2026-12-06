@@ -2,6 +2,7 @@
 // Each test uses a fresh temp directory, standing in for the board's /littlefs.
 #include "metrics.h"
 #include "store.h"
+#include "test_support.h"
 #include <dirent.h>
 #include <math.h>
 #include <stdio.h>
@@ -11,32 +12,9 @@
 #include <vector>
 #include <unistd.h>
 
-static int g_fail = 0, g_checks = 0;
-#define CHECK(cond) do { g_checks++; if (!(cond)) { g_fail++; \
-  printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); } } while (0)
-#define CHECK_NEAR(a, b) CHECK(fabs((double)(a) - (double)(b)) < 1e-4)
-
-static std::string temp_dir() {
-  char tmpl[] = "/tmp/aqhq-store-XXXXXX";
-  char* d = mkdtemp(tmpl);
-  return d ? d : "";
-}
-
-static void rm_rf(const std::string& dir) {
-  std::string cmd = "rm -rf '" + dir + "'";
-  if (system(cmd.c_str()) != 0) printf("warning: could not remove %s\n", dir.c_str());
-}
-
-static std::string read_file(const std::string& path) {
-  FILE* f = fopen(path.c_str(), "rb");
-  if (!f) return "";
-  std::string s;
-  char buf[512];
-  size_t n;
-  while ((n = fread(buf, 1, sizeof buf, f)) > 0) s.append(buf, n);
-  fclose(f);
-  return s;
-}
+using test::read_file;
+using test::rm_rf;
+static std::string temp_dir() { return test::temp_dir("aqhq-store"); }
 
 static void write_file(const std::string& path, const std::string& data, const char* mode = "wb") {
   FILE* f = fopen(path.c_str(), mode);
@@ -57,40 +35,40 @@ static Now no_clock(uint32_t boot, uint32_t up) { return {false, 0, boot, up}; }
 static const float NO_AMOUNT = NAN;
 
 // ---------------- metrics ----------------
-static void test_metrics() {
+TEST_CASE("store: metrics") {
   CHECK(metric_from_key("ph") == M_PH);
   CHECK(metric_from_key("tds_ppm") == -1);
   CHECK(metric_from_key(nullptr) == -1);
   CHECK(!strcmp(metric_spec(M_TEMP).unit, "°F"));
   // boundaries are inclusive, like the old backend
-  CHECK(metric_level(M_TEMP, 76) == L_OK && metric_level(M_TEMP, 82) == L_OK);
-  CHECK(metric_level(M_TEMP, 75.9f) == L_WARNING && metric_level(M_TEMP, 72) == L_WARNING);
-  CHECK(metric_level(M_TEMP, 71.9f) == L_ALERT && metric_level(M_TEMP, 86.1f) == L_ALERT);
+  CHECK((metric_level(M_TEMP, 76) == L_OK && metric_level(M_TEMP, 82) == L_OK));
+  CHECK((metric_level(M_TEMP, 75.9f) == L_WARNING && metric_level(M_TEMP, 72) == L_WARNING));
+  CHECK((metric_level(M_TEMP, 71.9f) == L_ALERT && metric_level(M_TEMP, 86.1f) == L_ALERT));
   CHECK(metric_level(M_NH3, 0) == L_OK);
   CHECK(metric_level(M_NH3, 0.25f) == L_WARNING);   // any detectable ammonia is not ok
   CHECK(metric_level(M_NH3, 0.5f) == L_ALERT);
-  CHECK(metric_level(M_NO3, 20) == L_OK && metric_level(M_NO3, 40) == L_WARNING &&
-        metric_level(M_NO3, 41) == L_ALERT);
-  CHECK(metric_plausible(M_PH, 14) && !metric_plausible(M_PH, 14.1f) && !metric_plausible(M_PH, -1));
+  CHECK((metric_level(M_NO3, 20) == L_OK && metric_level(M_NO3, 40) == L_WARNING &&
+        metric_level(M_NO3, 41) == L_ALERT));
+  CHECK((metric_plausible(M_PH, 14) && !metric_plausible(M_PH, 14.1f) && !metric_plausible(M_PH, -1)));
   CHECK(!metric_plausible(M_TEMP, NAN));
   CHECK(!strcmp(level_name(L_WARNING), "warning"));
 }
 
 // ---------------- store ----------------
-static void test_empty_store() {
+TEST_CASE("store: empty store") {
   std::string d = temp_dir();
   Store s;
   CHECK(s.open(d.c_str()));
   Snapshot snap = {};
   s.snapshot(clock_now(1000), &snap);
-  CHECK(!snap.have_data && snap.storage_ok);
+  CHECK((!snap.have_data && snap.storage_ok));
   for (int i = 0; i < M_COUNT; i++) CHECK(!snap.m[i].valid);
-  CHECK(snap.water_change_age_s == -1 && snap.feeding_age_s == -1);
+  CHECK((snap.water_change_age_s == -1 && snap.feeding_age_s == -1));
   CHECK(count_segments(d) == 0);   // nothing written until the first record
   rm_rf(d);
 }
 
-static void test_add_and_snapshot() {
+TEST_CASE("store: add and snapshot") {
   std::string d = temp_dir();
   Store s;
   s.open(d.c_str());
@@ -100,26 +78,26 @@ static void test_add_and_snapshot() {
   CHECK(s.add_care(clock_now(1300), "feeding", NO_AMOUNT, nullptr) == AddStatus::Stored);
   Snapshot snap = {};
   s.snapshot(clock_now(1500), &snap);
-  CHECK(snap.have_data && snap.storage_ok);
+  CHECK((snap.have_data && snap.storage_ok));
   CHECK(snap.m[M_TEMP].valid);
   CHECK_NEAR(snap.m[M_TEMP].value, 79.2);
   CHECK(!strcmp(snap.m[M_TEMP].status, "ok"));
   CHECK(!strcmp(snap.m[M_TEMP].source, "manual"));
-  CHECK(snap.m[M_TEMP].age_known && snap.m[M_TEMP].age_s == 500);
+  CHECK((snap.m[M_TEMP].age_known && snap.m[M_TEMP].age_s == 500));
   CHECK(!strcmp(snap.m[M_NO3].status, "warning"));
   CHECK(!snap.m[M_PH].valid);
-  CHECK(snap.water_change_age_known && snap.water_change_age_s == 300);   // feeding doesn't count
-  CHECK(snap.feeding_age_known && snap.feeding_age_s == 200);
+  CHECK((snap.water_change_age_known && snap.water_change_age_s == 300));   // feeding doesn't count
+  CHECK((snap.feeding_age_known && snap.feeding_age_s == 200));
   // the newest reading for a metric wins
   s.add_reading(clock_now(1600), M_TEMP, 88, "sensor", "probe1", nullptr);
   s.snapshot(clock_now(1600), &snap);
   CHECK_NEAR(snap.m[M_TEMP].value, 88);
   CHECK(!strcmp(snap.m[M_TEMP].status, "alert"));
-  CHECK(s.stats().records == 5 && s.stats().segments == 1);
+  CHECK((s.stats().records == 5 && s.stats().segments == 1));
   rm_rf(d);
 }
 
-static void test_survives_restart() {
+TEST_CASE("store: survives restart") {
   std::string d = temp_dir();
   {
     Store s;
@@ -135,32 +113,32 @@ static void test_survives_restart() {
   s2.snapshot(clock_now(4600, 2, 5), &snap);   // later boot, clock set
   CHECK(snap.m[M_PH].valid);
   CHECK_NEAR(snap.m[M_PH].value, 7.1);
-  CHECK(snap.m[M_PH].age_known && snap.m[M_PH].age_s == 3600);
+  CHECK((snap.m[M_PH].age_known && snap.m[M_PH].age_s == 3600));
   CHECK(snap.water_change_age_s == 3600);
-  CHECK(snap.feeding_age_known && snap.feeding_age_s == 2600);
+  CHECK((snap.feeding_age_known && snap.feeding_age_s == 2600));
   CHECK(s2.stats().records == 4);
   // client_refs remembered from the log, so a retry after a reboot is still a no-op
   CHECK(s2.add_reading(clock_now(4700, 2, 6), M_PH, 7.1f, "manual", "screen", "r1") == AddStatus::Duplicate);
   rm_rf(d);
 }
 
-static void test_ages_without_clock() {
+TEST_CASE("store: ages without clock") {
   std::string d = temp_dir();
   Store s;
   s.open(d.c_str());
   s.add_reading(no_clock(7, 100), M_NH3, 0, "manual", "screen", nullptr);
   Snapshot snap = {};
   s.snapshot(no_clock(7, 160), &snap);                 // same boot: uptime gives the age
-  CHECK(snap.m[M_NH3].age_known && snap.m[M_NH3].age_s == 60);
+  CHECK((snap.m[M_NH3].age_known && snap.m[M_NH3].age_s == 60));
   s.snapshot(no_clock(8, 10), &snap);                  // after a restart, no clock: unknown
-  CHECK(snap.m[M_NH3].valid && !snap.m[M_NH3].age_known);
+  CHECK((snap.m[M_NH3].valid && !snap.m[M_NH3].age_known));
   s.snapshot(clock_now(999999, 8, 10), &snap);         // clock now set, but the record has none
   CHECK(!snap.m[M_NH3].age_known);
   CHECK(read_file(d + "/log/00000001.log").find("R,0,7,100,ammonia_ppm,0,manual,screen,\n") != std::string::npos);
   rm_rf(d);
 }
 
-static void test_file_format() {
+TEST_CASE("store: file format") {
   std::string d = temp_dir();
   Store s;
   s.open(d.c_str());
@@ -173,7 +151,7 @@ static void test_file_format() {
   rm_rf(d);
 }
 
-static void test_client_ref() {
+TEST_CASE("store: client ref") {
   std::string d = temp_dir();
   Store s;
   s.open(d.c_str());
@@ -189,7 +167,7 @@ static void test_client_ref() {
   rm_rf(d);
 }
 
-static void test_validation() {
+TEST_CASE("store: validation") {
   std::string d = temp_dir();
   Store s;
   s.open(d.c_str());
@@ -205,13 +183,13 @@ static void test_validation() {
   CHECK(s.add_care(clock_now(1), "party", NO_AMOUNT, nullptr) == AddStatus::Invalid);
   CHECK(s.add_care(clock_now(1), "water_change", 150, nullptr) == AddStatus::Invalid);
   CHECK(s.add_care(clock_now(1), "water_change", -1, nullptr) == AddStatus::Invalid);
-  CHECK(s.stats().records == 0 && count_segments(d) == 0);
+  CHECK((s.stats().records == 0 && count_segments(d) == 0));
   Store closed;
   CHECK(closed.add_reading(clock_now(1), M_PH, 7, "manual", "screen", nullptr) == AddStatus::IoError);
   rm_rf(d);
 }
 
-static void test_torn_last_line() {
+TEST_CASE("store: torn last line") {
   std::string d = temp_dir();
   {
     Store s;
@@ -222,7 +200,7 @@ static void test_torn_last_line() {
   write_file(d + "/log/00000001.log", "R,1100,1,200,ph,6.", "ab");
   Store s2;
   CHECK(s2.open(d.c_str()));
-  CHECK(s2.stats().records == 1 && s2.stats().skipped_lines == 1);
+  CHECK((s2.stats().records == 1 && s2.stats().skipped_lines == 1));
   Snapshot snap = {};
   s2.snapshot(clock_now(1200), &snap);
   CHECK_NEAR(snap.m[M_PH].value, 7.0);           // the torn reading is ignored
@@ -231,11 +209,11 @@ static void test_torn_last_line() {
   s3.open(d.c_str());                              // the new record starts on its own line
   s3.snapshot(clock_now(1400), &snap);
   CHECK_NEAR(snap.m[M_PH].value, 7.2);
-  CHECK(s3.stats().records == 2 && s3.stats().skipped_lines == 1);
+  CHECK((s3.stats().records == 2 && s3.stats().skipped_lines == 1));
   rm_rf(d);
 }
 
-static void test_unknown_lines_and_versions() {
+TEST_CASE("store: unknown lines and versions") {
   std::string d = temp_dir();
   std::string log = d + "/log";
   Store tmp;
@@ -252,7 +230,7 @@ static void test_unknown_lines_and_versions() {
   CHECK(s.open(d.c_str()));
   CHECK(s.stats().records == 1);
   CHECK(s.stats().skipped_lines == 4);
-  CHECK(s.stats().segments == 1 && s.stats().skipped_segments == 1);
+  CHECK((s.stats().segments == 1 && s.stats().skipped_segments == 1));
   // never appends to a segment in a format it doesn't understand
   CHECK(s.add_reading(clock_now(2000), M_PH, 7.4f, "manual", "screen", nullptr) == AddStatus::Stored);
   CHECK(read_file(log + "/00000002.log") == "#aquarium-hq log v2\nZ,new,stuff\n");
@@ -260,7 +238,7 @@ static void test_unknown_lines_and_versions() {
   rm_rf(d);
 }
 
-static void test_segment_rollover() {
+TEST_CASE("store: segment rollover") {
   std::string d = temp_dir();
   Store s;
   s.open(d.c_str());
@@ -276,14 +254,14 @@ static void test_segment_rollover() {
   CHECK(read_file(d + "/log/00000002.log").find("#aquarium-hq log v1\n") == 0);
   Store s2;
   s2.open(d.c_str());
-  CHECK(s2.stats().records == 6000 && s2.stats().segments == 2 && s2.stats().skipped_lines == 0);
+  CHECK((s2.stats().records == 6000 && s2.stats().segments == 2 && s2.stats().skipped_lines == 0));
   Snapshot snap = {};
   s2.snapshot(clock_now(7000), &snap);
   CHECK_NEAR(snap.m[M_TEMP].value, 78.9);   // record 5999
   rm_rf(d);
 }
 
-static void test_write_failure() {
+TEST_CASE("store: write failure") {
   std::string d = temp_dir();
   Store s;
   s.open(d.c_str());
@@ -308,16 +286,16 @@ static void test_write_failure() {
   rm_rf(d);
 }
 
-static void test_open_failure() {
+TEST_CASE("store: open failure") {
   Store s;
   CHECK(!s.open("/nonexistent-dir-for-aqhq/sub"));
   CHECK(!s.is_open());
   Snapshot snap = {};
   s.snapshot(clock_now(1), &snap);
-  CHECK(!snap.storage_ok && !snap.have_data);
+  CHECK((!snap.storage_ok && !snap.have_data));
 }
 
-static void test_clock_correction() {
+TEST_CASE("store: clock correction") {
   std::string d = temp_dir();
   std::string seg = d + "/log/00000001.log";
   {
@@ -330,8 +308,8 @@ static void test_clock_correction() {
     CHECK(s.note_clock(no_clock(7, 150)) == AddStatus::Invalid);
     Snapshot snap = {};
     s.snapshot(no_clock(7, 160), &snap);
-    CHECK(!snap.clock_ok && snap.now_epoch == 0);
-    CHECK(snap.m[M_NH3].age_known && snap.m[M_NH3].age_s == 60);
+    CHECK((!snap.clock_ok && snap.now_epoch == 0));
+    CHECK((snap.m[M_NH3].age_known && snap.m[M_NH3].age_s == 60));
 
     // NTP sets the clock 200 s into the boot: the boot began at 1733300000 - 200
     CHECK(s.note_clock(clock_now(1733300000, 7, 200)) == AddStatus::Stored);
@@ -344,10 +322,10 @@ static void test_clock_correction() {
     CHECK(f.find("R,0,7,100,ammonia_ppm,0,manual,screen,\n") != std::string::npos);
 
     s.snapshot(clock_now(1733300060, 7, 260), &snap);
-    CHECK(snap.clock_ok && snap.now_epoch == 1733300060);
-    CHECK(snap.m[M_NH3].age_known && snap.m[M_NH3].age_s == 160);
-    CHECK(snap.water_change_age_known && snap.water_change_age_s == 140);
-    CHECK(snap.feeding_age_known && snap.feeding_age_s == 130);
+    CHECK((snap.clock_ok && snap.now_epoch == 1733300060));
+    CHECK((snap.m[M_NH3].age_known && snap.m[M_NH3].age_s == 160));
+    CHECK((snap.water_change_age_known && snap.water_change_age_s == 140));
+    CHECK((snap.feeding_age_known && snap.feeding_age_s == 130));
 
     // boot 9: saved without a clock, and the clock never got set in that boot
     s.add_reading(no_clock(9, 50), M_PH, 7.2f, "manual", "screen", nullptr);
@@ -355,13 +333,13 @@ static void test_clock_correction() {
   // after a restart the boot 7 records are still dated; boot 9's stay unknown
   Store s;
   CHECK(s.open(d.c_str()));
-  CHECK(s.stats().records == 4 && s.stats().skipped_lines == 0);
+  CHECK((s.stats().records == 4 && s.stats().skipped_lines == 0));
   Snapshot snap = {};
   s.snapshot(clock_now(1733400000, 10, 10), &snap);
-  CHECK(snap.m[M_NH3].age_known && snap.m[M_NH3].age_s == 1733400000 - (1733299800 + 100));
-  CHECK(snap.water_change_age_known && snap.water_change_age_s == 1733400000 - (1733299800 + 120));
-  CHECK(snap.feeding_age_known && snap.feeding_age_s == 1733400000 - (1733299800 + 130));
-  CHECK(snap.m[M_PH].valid && !snap.m[M_PH].age_known);
+  CHECK((snap.m[M_NH3].age_known && snap.m[M_NH3].age_s == 1733400000 - (1733299800 + 100)));
+  CHECK((snap.water_change_age_known && snap.water_change_age_s == 1733400000 - (1733299800 + 120)));
+  CHECK((snap.feeding_age_known && snap.feeding_age_s == 1733400000 - (1733299800 + 130)));
+  CHECK((snap.m[M_PH].valid && !snap.m[M_PH].age_known));
   rm_rf(d);
 
   // a clock line before the records it dates also works; malformed ones are skipped
@@ -377,19 +355,19 @@ static void test_clock_correction() {
              "R,0,4,20,nitrate_ppm,10,manual,screen,\n");
   Store s2;
   CHECK(s2.open(d.c_str()));
-  CHECK(s2.stats().records == 2 && s2.stats().skipped_lines == 2);
+  CHECK((s2.stats().records == 2 && s2.stats().skipped_lines == 2));
   s2.snapshot(clock_now(5060, 11, 1), &snap);
-  CHECK(snap.m[M_PH].age_known && snap.m[M_PH].age_s == 10);
-  CHECK(snap.m[M_NO3].valid && !snap.m[M_NO3].age_known);
+  CHECK((snap.m[M_PH].age_known && snap.m[M_PH].age_s == 10));
+  CHECK((snap.m[M_NO3].valid && !snap.m[M_NO3].age_known));
   // records saved later in a boot that has a clock record are dated in memory too
   CHECK(s2.note_clock(clock_now(9000, 11, 100)) == AddStatus::Stored);
   s2.add_reading(no_clock(11, 50), M_NO2, 0, "manual", "screen", nullptr);
   s2.snapshot(clock_now(9100, 12, 1), &snap);
-  CHECK(snap.m[M_NO2].age_known && snap.m[M_NO2].age_s == 150);
+  CHECK((snap.m[M_NO2].age_known && snap.m[M_NO2].age_s == 150));
   rm_rf(d);
 }
 
-static void test_history_and_export() {
+TEST_CASE("store: history and export") {
   std::string d = temp_dir();
   Store s;
   s.open(d.c_str());
@@ -407,18 +385,18 @@ static void test_history_and_export() {
 
   s.recent('R', -1, 10, &out);
   CHECK(out.size() == 3);
-  CHECK(out[0].metric == M_PH && out[0].epoch == 5100 && !strcmp(out[0].source_type, "sensor"));
-  CHECK(out[1].metric == M_NO3 && out[1].epoch == 4930 && !strcmp(out[1].client_ref, "r1") &&
-        !strcmp(out[1].source_id, "phone"));
-  CHECK(out[2].metric == M_PH && out[2].epoch == 4910);
+  CHECK((out[0].metric == M_PH && out[0].epoch == 5100 && !strcmp(out[0].source_type, "sensor")));
+  CHECK((out[1].metric == M_NO3 && out[1].epoch == 4930 && !strcmp(out[1].client_ref, "r1") &&
+        !strcmp(out[1].source_id, "phone")));
+  CHECK((out[2].metric == M_PH && out[2].epoch == 4910));
   s.recent('R', M_PH, 10, &out);
-  CHECK(out.size() == 2 && out[0].epoch == 5100 && out[1].epoch == 4910);
+  CHECK((out.size() == 2 && out[0].epoch == 5100 && out[1].epoch == 4910));
   s.recent('R', -1, 1, &out);
-  CHECK(out.size() == 1 && out[0].epoch == 5100);
+  CHECK((out.size() == 1 && out[0].epoch == 5100));
   s.recent('C', -1, 10, &out);
   CHECK(out.size() == 2);
-  CHECK(!strcmp(out[0].event_type, "water_change") && out[0].value == 30.0f);
-  CHECK(!strcmp(out[1].event_type, "feeding") && out[1].value != out[1].value && out[1].epoch == 4920);
+  CHECK((!strcmp(out[0].event_type, "water_change") && out[0].value == 30.0f));
+  CHECK((!strcmp(out[1].event_type, "feeding") && out[1].value != out[1].value && out[1].epoch == 4920));
 
   // export: oldest first, dated, clock records left out
   struct Rows { std::vector<Entry> v; size_t stop_at; } rows{{}, 99};
@@ -429,9 +407,9 @@ static void test_history_and_export() {
   };
   CHECK(s.for_each(collect, &rows));
   CHECK(rows.v.size() == 5);
-  CHECK(rows.v[0].type == 'R' && rows.v[0].epoch == 4910);
-  CHECK(rows.v[1].type == 'C' && rows.v[1].epoch == 4920);
-  CHECK(rows.v[4].type == 'C' && rows.v[4].epoch == 5200);
+  CHECK((rows.v[0].type == 'R' && rows.v[0].epoch == 4910));
+  CHECK((rows.v[1].type == 'C' && rows.v[1].epoch == 4920));
+  CHECK((rows.v[4].type == 'C' && rows.v[4].epoch == 5200));
   rows = {{}, 2};
   s.for_each(collect, &rows);
   CHECK(rows.v.size() == 2);   // stopped early
@@ -449,16 +427,16 @@ static void test_history_and_export() {
   }
   big.note_clock(clock_now(100000, 4, 1000));                // boot 4 began at 99000
   big.recent('R', -1, 5, &out);
-  CHECK(out.size() == 1 && out[0].epoch == 99001);
+  CHECK((out.size() == 1 && out[0].epoch == 99001));
   Store reopened;
   reopened.open(d.c_str());
   reopened.recent('R', -1, 5, &out);
-  CHECK(out.size() == 1 && out[0].epoch == 99001);
+  CHECK((out.size() == 1 && out[0].epoch == 99001));
   reopened.recent('C', -1, 3, &out);
-  CHECK(out.size() == 3 && out[0].epoch == 99002);
+  CHECK((out.size() == 3 && out[0].epoch == 99002));
   rows = {{}, 1};
   reopened.for_each(collect, &rows);
-  CHECK(rows.v.size() == 1 && rows.v[0].metric == M_NH3 && rows.v[0].epoch == 99001);
+  CHECK((rows.v.size() == 1 && rows.v[0].metric == M_NH3 && rows.v[0].epoch == 99001));
   // records from another format version are never returned
   write_file(d + "/log/00000099.log", "#aquarium-hq log v2\nR,1,1,1,ph,7,manual,screen,\n");
   Store v2;
@@ -469,7 +447,7 @@ static void test_history_and_export() {
   rm_rf(d);
 }
 
-static void test_care_types_list() {
+TEST_CASE("store: care types list") {
   CHECK(STORE_CARE_TYPE_COUNT == 7);
   std::string d = temp_dir();
   Store s;
@@ -480,7 +458,7 @@ static void test_care_types_list() {
 }
 
 // ---------------- trends ----------------
-static void test_trend() {
+TEST_CASE("store: trend") {
   const int64_t T = 1765000000;   // "now"
   const uint32_t DAY = 86400;
   std::string dir = temp_dir();
@@ -488,7 +466,7 @@ static void test_trend() {
   CHECK(s.open(dir.c_str()));
   Trend t;
   s.trend(clock_now(T), M_PH, 30 * DAY, &t);
-  CHECK(t.n == 0 && t.readings == 0 && t.metric == M_PH && t.window_s == 30 * DAY);
+  CHECK((t.n == 0 && t.readings == 0 && t.metric == M_PH && t.window_s == 30 * DAY));
 
   // pH at 40, 20, 10, 2 and 1 days ago; nitrate in between must not show up
   const int ages[] = {40, 20, 10, 2, 1};
@@ -498,8 +476,8 @@ static void test_trend() {
     CHECK(s.add_reading(clock_now(T - ages[i] * DAY + 60), M_NO3, 99, "manual", "t", nullptr) == AddStatus::Stored);
   }
   s.trend(clock_now(T), M_PH, 30 * DAY, &t);
-  CHECK(t.readings == 4 && t.n == 4 && !t.averaged && t.undated == 0);
-  CHECK(t.p[0].age_s == 20 * DAY && t.p[3].age_s == 1 * DAY);    // oldest first
+  CHECK((t.readings == 4 && t.n == 4 && !t.averaged && t.undated == 0));
+  CHECK((t.p[0].age_s == 20 * DAY && t.p[3].age_s == 1 * DAY));    // oldest first
   CHECK_NEAR(t.p[0].value, 6.8f);
   CHECK_NEAR(t.latest, 7.2f);
   CHECK(t.latest_age_s == 1 * DAY);
@@ -509,7 +487,7 @@ static void test_trend() {
   CHECK(t.readings == 5);
   CHECK_NEAR(t.min, 6.6f);
   s.trend(clock_now(T), M_PH, 12 * 3600, &t);   // nothing in the last 12 h
-  CHECK(t.n == 0 && t.readings == 0);
+  CHECK((t.n == 0 && t.readings == 0));
   s.trend(clock_now(T), -1, 30 * DAY, &t);      // bad metric: empty, no crash
   CHECK(t.n == 0);
 
@@ -519,7 +497,7 @@ static void test_trend() {
   CHECK(s.add_reading(no_clock(8, 100), M_PH, 7.1f, "manual", "t", nullptr) == AddStatus::Stored);
   s.trend(no_clock(8, 400), M_PH, 30 * DAY, &t);
   CHECK(t.undated == 1 + 5);     // without a clock now, the dated ones can't be aged either
-  CHECK(t.readings == 1 && t.latest_age_s == 300);
+  CHECK((t.readings == 1 && t.latest_age_s == 300));
   CHECK_NEAR(t.latest, 7.1f);
   rm_rf(dir);
 
@@ -532,8 +510,8 @@ static void test_trend() {
     m.add_reading(clock_now(T - (int64_t)(N - i) * 300), M_TEMP, 78 + (i % 10) * 0.1f, "sensor", "probe1", nullptr);
   CHECK(count_segments(dir) >= 2);
   m.trend(clock_now(T), M_TEMP, 30 * DAY, &t);
-  CHECK(t.readings == (uint32_t)N && t.averaged);
-  CHECK(t.n >= 66 && t.n <= 68);   // ~21 days of a 30-day window: ~67 of the 96 slices
+  CHECK((t.readings == (uint32_t)N && t.averaged));
+  CHECK((t.n >= 66 && t.n <= 68));   // ~21 days of a 30-day window: ~67 of the 96 slices
   CHECK_NEAR(t.min, 78.0f);
   CHECK_NEAR(t.max, 78.9f);
   bool ordered = true, inside = true;
@@ -541,7 +519,7 @@ static void test_trend() {
     if (i && t.p[i].age_s >= t.p[i - 1].age_s) ordered = false;
     if (t.p[i].value < 78.0f - 1e-3f || t.p[i].value > 78.9f + 1e-3f) inside = false;
   }
-  CHECK(ordered && inside);
+  CHECK((ordered && inside));
   // The board's pause hook runs once per segment read (open, history, the import check)
   static int pauses;
   pauses = 0;
@@ -552,7 +530,7 @@ static void test_trend() {
   CHECK(pauses == segs);
   pauses = 0;
   reopened.trend(clock_now(T), M_TEMP, 30 * DAY, &t);
-  CHECK(pauses == segs && t.readings == (uint32_t)N);
+  CHECK((pauses == segs && t.readings == (uint32_t)N));
   Store::set_pause(nullptr);
   m.trend(clock_now(T), M_TEMP, 1 * DAY, &t);    // newest segment only
   CHECK(t.readings == DAY / 300);
@@ -568,7 +546,7 @@ static void test_trend() {
     old.push_back(r);
   }
   std::vector<AddStatus> st;
-  CHECK(m.import_rows(old, &st) && st[0] == AddStatus::Stored);
+  CHECK((m.import_rows(old, &st) && st[0] == AddStatus::Stored));
   m.trend(clock_now(T), M_TEMP, 30 * DAY, &t);
   CHECK(t.readings == (uint32_t)N);
   CHECK_NEAR(t.min, 78.0f);
@@ -576,7 +554,7 @@ static void test_trend() {
   CHECK(t.readings == (uint32_t)N + 50);
   std::vector<Entry> v;
   m.recent('R', M_TEMP, 5, &v);
-  CHECK(v.size() == 5 && v[0].epoch == T - 300 && v[4].epoch == T - 5 * 300);
+  CHECK((v.size() == 5 && v[0].epoch == T - 300 && v[4].epoch == T - 5 * 300));
   rm_rf(dir);
 }
 
@@ -592,7 +570,7 @@ static ImportRow irow(char type, int metric, const char* event, float v, int64_t
   return r;
 }
 
-static void test_import() {
+TEST_CASE("store: import") {
   const int64_t T = 1765000000;
   const uint32_t DAY = 86400;
   std::string dir = temp_dir();
@@ -631,7 +609,7 @@ static void test_import() {
   CHECK(snap.feeding_age_s == (int32_t)(3 * DAY + 60));  // none on the device: the import shows
 
   // a newer import does become the latest
-  CHECK(s.import_rows({irow('R', M_PH, "", 7.4f, T + 30)}, &st) && st[0] == S);
+  CHECK((s.import_rows({irow('R', M_PH, "", 7.4f, T + 30)}, &st) && st[0] == S));
   s.snapshot(clock_now(T + 60), &snap);
   CHECK_NEAR(snap.m[M_PH].value, 7.4f);
 
@@ -657,20 +635,20 @@ static void test_import() {
   for (AddStatus a : st) dups += a == D;
   CHECK(dups == 6);   // 4 stored before + the 2 duplicates; the invalid ones stay invalid
   s2.import_end();
-  CHECK(s2.import_rows(many, &st) && st[0] == D && st[299] == D);
+  CHECK((s2.import_rows(many, &st) && st[0] == D && st[299] == D));
 
   // Recent: newest by time, so the old imports don't push the device's own readings out
   std::vector<Entry> v;
   s2.recent('R', -1, 3, &v);
   CHECK(v.size() == 3);
-  CHECK(v[0].epoch == T + 30 && v[1].epoch == T && v[2].epoch == T - 2 * DAY);
+  CHECK((v[0].epoch == T + 30 && v[1].epoch == T && v[2].epoch == T - 2 * DAY));
   s2.recent('R', M_NO2, 2, &v);
-  CHECK(v.size() == 2 && v[0].epoch == T - 40 * DAY + 299 * 60 && v[1].epoch == T - 40 * DAY + 298 * 60);
+  CHECK((v.size() == 2 && v[0].epoch == T - 40 * DAY + 299 * 60 && v[1].epoch == T - 40 * DAY + 298 * 60));
 
   // exported rows of the imported data carry source_type import and a csv: ref
   s2.recent('R', M_NO3, 5, &v);
-  CHECK(v.size() == 1 && !strcmp(v[0].source_type, "import") && !strcmp(v[0].source_id, "csv"));
-  CHECK(!strncmp(v[0].client_ref, "csv:", 4) && v[0].epoch == T - 2 * DAY);
+  CHECK((v.size() == 1 && !strcmp(v[0].source_type, "import") && !strcmp(v[0].source_id, "csv")));
+  CHECK((!strncmp(v[0].client_ref, "csv:", 4) && v[0].epoch == T - 2 * DAY));
   rm_rf(dir);
 }
 
@@ -681,9 +659,9 @@ static std::string idstr(const EntryId& id) {
 }
 static EntryId mkid(uint32_t seg, uint32_t line) { EntryId i; i.seg = seg; i.line = line; return i; }
 
-static void test_entry_ids() {
+TEST_CASE("store: entry ids") {
   EntryId id;
-  CHECK(entry_id_parse("3.142", &id) && id.seg == 3 && id.line == 142);
+  CHECK((entry_id_parse("3.142", &id) && id.seg == 3 && id.line == 142));
   CHECK(idstr(id) == "3.142");
   for (const char* bad : {"", "3", "3.", ".4", "0.1", "1.0", "a.1", "1.2x", "-1.2", "1.-2", " 1.2", "1.2.3"})
     CHECK(!entry_id_parse(bad, &id));
@@ -696,7 +674,7 @@ static void test_entry_ids() {
   CHECK(s.add_reading(no_clock(1, 5), M_PH, 7.0f, "manual", "screen", nullptr, &a) == AddStatus::Stored);
   CHECK(s.note_clock(clock_now(1000, 1, 10)) == AddStatus::Stored);   // line 2: clock records count
   CHECK(s.add_care(clock_now(1001, 1, 11), "feeding", NO_AMOUNT, nullptr, &b) == AddStatus::Stored);
-  CHECK(idstr(a) == "1.1" && idstr(b) == "1.3");
+  CHECK((idstr(a) == "1.1" && idstr(b) == "1.3"));
   std::vector<ImportRow> rows = {irow('R', M_NO3, "", 10, 500), irow('R', M_NO3, "", 15, 600)};
   std::vector<AddStatus> st;
   CHECK(s.import_rows(rows, &st));
@@ -711,14 +689,14 @@ static void test_entry_ids() {
   s3.open(d.c_str());
   std::vector<Entry> v;
   s3.recent('R', -1, 10, &v);
-  CHECK(v.size() == 4 && idstr(v[0].id) == "1.7" && idstr(v[1].id) == "1.1");   // dated by the clock: 995
-  CHECK(idstr(v[2].id) == "1.5" && idstr(v[3].id) == "1.4");   // the older imports, by time
+  CHECK((v.size() == 4 && idstr(v[0].id) == "1.7" && idstr(v[1].id) == "1.1"));   // dated by the clock: 995
+  CHECK((idstr(v[2].id) == "1.5" && idstr(v[3].id) == "1.4"));   // the older imports, by time
   s3.recent('C', -1, 10, &v);
-  CHECK(v.size() == 1 && idstr(v[0].id) == "1.3");
+  CHECK((v.size() == 1 && idstr(v[0].id) == "1.3"));
   rm_rf(d);
 }
 
-static void test_void() {
+TEST_CASE("store: void") {
   const int64_t T = 1733300000;
   const uint32_t DAY = 86400;
   std::string d = temp_dir();
@@ -739,9 +717,9 @@ static void test_void() {
     CHECK(read_file(seg).find("V," + std::to_string(T) + ",1,100,1.2\n") != std::string::npos);
     CHECK(read_file(seg).find("R," + std::to_string(T - DAY) + ",1,100,ph,8.4,") != std::string::npos);   // never rewritten
     s.snapshot(clock_now(T + 60), &snap);
-    CHECK(snap.m[M_PH].valid && snap.m[M_PH].value == 7.0f && snap.m[M_PH].age_s == 2 * DAY + 60);
+    CHECK((snap.m[M_PH].valid && snap.m[M_PH].value == 7.0f && snap.m[M_PH].age_s == 2 * DAY + 60));
     CHECK(s.void_entry(clock_now(T), ph2) == AddStatus::Duplicate);   // a retry stores nothing
-    CHECK(s.stats().records == 5 && s.stats().voided == 1);
+    CHECK((s.stats().records == 5 && s.stats().voided == 1));
 
     // undo the mis-tapped feeding, then the other one: none left
     CHECK(s.void_entry(no_clock(1, 200), fed2) == AddStatus::Stored);   // works without a clock
@@ -754,7 +732,7 @@ static void test_void() {
     // voiding something that isn't the latest leaves the latest alone
     CHECK(s.void_entry(clock_now(T), ph1) == AddStatus::Stored);
     s.snapshot(clock_now(T + 60), &snap);
-    CHECK(!snap.m[M_PH].valid && snap.m[M_TEMP].value == 78.0f);
+    CHECK((!snap.m[M_PH].valid && snap.m[M_TEMP].value == 78.0f));
 
     // only readings and care events can be voided
     CHECK(s.void_entry(clock_now(T), mkid(1, 99)) == AddStatus::Invalid);   // no such line
@@ -765,7 +743,7 @@ static void test_void() {
     // history, trends and the export leave them out
     std::vector<Entry> v;
     s.recent('R', -1, 10, &v);
-    CHECK(v.size() == 1 && v[0].metric == M_TEMP);
+    CHECK((v.size() == 1 && v[0].metric == M_TEMP));
     s.recent('C', -1, 10, &v);
     CHECK(v.empty());
     Trend t;
@@ -774,23 +752,23 @@ static void test_void() {
     int n = 0, all = 0;
     s.for_each([](const Entry&, void* p) { ++*(int*)p; return true; }, &n);
     s.for_each([](const Entry&, void* p) { ++*(int*)p; return true; }, &all, true);
-    CHECK(n == 1 && all == 5);
+    CHECK((n == 1 && all == 5));
   }
   // after a restart: the same
   Store s;
   CHECK(s.open(d.c_str()));
-  CHECK(s.stats().records == 5 && s.stats().voided == 4 && s.stats().skipped_lines == 0);
+  CHECK((s.stats().records == 5 && s.stats().voided == 4 && s.stats().skipped_lines == 0));
   s.snapshot(clock_now(T + 60), &snap);
-  CHECK(!snap.m[M_PH].valid && snap.feeding_age_s == -1 && snap.m[M_TEMP].value == 78.0f);
+  CHECK((!snap.m[M_PH].valid && snap.feeding_age_s == -1 && snap.m[M_TEMP].value == 78.0f));
   CHECK(s.void_entry(clock_now(T), ph2) == AddStatus::Duplicate);
   // re-importing an old export doesn't bring a voided entry back
   std::vector<AddStatus> st;
-  CHECK(s.import_rows({irow('R', M_PH, "", 8.4f, T - DAY)}, &st) && st[0] == AddStatus::Duplicate);
+  CHECK((s.import_rows({irow('R', M_PH, "", 8.4f, T - DAY)}, &st) && st[0] == AddStatus::Duplicate));
   rm_rf(d);
 }
 
 // Undoing the latest when an import is involved gives what loading the log would.
-static void test_void_with_imports() {
+TEST_CASE("store: void with imports") {
   const int64_t T = 1733300000;
   const uint32_t DAY = 86400;
   std::string d = temp_dir();
@@ -800,13 +778,13 @@ static void test_void_with_imports() {
   s.add_reading(clock_now(T - 10 * DAY), M_PH, 7.2f, "manual", "screen", nullptr, &own_old);
   s.add_reading(clock_now(T), M_PH, 7.0f, "manual", "screen", nullptr, &own_new);
   std::vector<AddStatus> st;
-  CHECK(s.import_rows({irow('R', M_PH, "", 6.8f, T - 5 * DAY)}, &st) && st[0] == AddStatus::Stored);
+  CHECK((s.import_rows({irow('R', M_PH, "", 6.8f, T - 5 * DAY)}, &st) && st[0] == AddStatus::Stored));
   Snapshot snap;
   s.snapshot(clock_now(T + 1), &snap);
   CHECK(snap.m[M_PH].value == 7.0f);                 // the import is older
   CHECK(s.void_entry(clock_now(T + 1), own_new) == AddStatus::Stored);
   s.snapshot(clock_now(T + 1), &snap);
-  CHECK(snap.m[M_PH].value == 6.8f && !strcmp(snap.m[M_PH].source, "import"));   // newer than 7.2
+  CHECK((snap.m[M_PH].value == 6.8f && !strcmp(snap.m[M_PH].source, "import")));   // newer than 7.2
   Store s2;
   s2.open(d.c_str());
   s2.snapshot(clock_now(T + 1), &snap);
@@ -814,35 +792,10 @@ static void test_void_with_imports() {
   // void the import too: back to the old reading of the device's own
   std::vector<Entry> v;
   s2.recent('R', M_PH, 5, &v);
-  CHECK(v.size() == 2 && v[0].value == 6.8f);
+  CHECK((v.size() == 2 && v[0].value == 6.8f));
   CHECK(s2.void_entry(clock_now(T + 2), v[0].id) == AddStatus::Stored);
   s2.snapshot(clock_now(T + 2), &snap);
-  CHECK(snap.m[M_PH].value == 7.2f && !strcmp(snap.m[M_PH].source, "manual"));
+  CHECK((snap.m[M_PH].value == 7.2f && !strcmp(snap.m[M_PH].source, "manual")));
   rm_rf(d);
 }
 
-int main() {
-  test_metrics();
-  test_empty_store();
-  test_add_and_snapshot();
-  test_survives_restart();
-  test_ages_without_clock();
-  test_clock_correction();
-  test_history_and_export();
-  test_care_types_list();
-  test_trend();
-  test_import();
-  test_entry_ids();
-  test_void();
-  test_void_with_imports();
-  test_file_format();
-  test_client_ref();
-  test_validation();
-  test_torn_last_line();
-  test_unknown_lines_and_versions();
-  test_segment_rollover();
-  test_write_failure();
-  test_open_failure();
-  printf("%d checks, %d failed\n", g_checks, g_fail);
-  return g_fail ? 1 : 0;
-}
