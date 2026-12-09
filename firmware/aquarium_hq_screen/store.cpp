@@ -63,12 +63,14 @@ static uint64_t id_key(const EntryId& id) { return ((uint64_t)id.seg << 32) | id
 bool entry_id_parse(const char* s, EntryId* out) {
   if (!s) return false;
   char* end;
-  unsigned long seg = strtoul(s, &end, 10);
+  // 64-bit parsing: on the board unsigned long is 32 bits, so strtoul would turn a too-big
+  // line ("1.4294967296") into a valid-looking 4294967295
+  unsigned long long seg = strtoull(s, &end, 10);
   if (end == s || *end != '.' || !(s[0] >= '0' && s[0] <= '9')) return false;
   const char* l = end + 1;
-  unsigned long line = strtoul(l, &end, 10);
+  unsigned long long line = strtoull(l, &end, 10);
   if (end == l || *end || !(l[0] >= '0' && l[0] <= '9')) return false;
-  if (seg < 1 || seg > 99999999UL || line < 1 || line > 0xffffffffUL) return false;
+  if (seg < 1 || seg > 99999999ULL || line < 1 || line > 0xffffffffULL) return false;
   out->seg = (uint32_t)seg;
   out->line = (uint32_t)line;
   return true;

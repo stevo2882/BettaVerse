@@ -325,13 +325,33 @@ static int64_t days_from_civil(int y, int m, int d) {
   return era * 146097 + doe - 719468;
 }
 
-// "2024-12-04T08:13:20Z" or "2024-12-04 08:13:20" (UTC). 0 if it isn't one.
+static bool leap_year(int y) { return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0; }
+
+// "2024-12-04T08:13:20Z", "2024-12-04 08:13:20" (UTC), optionally with fractional
+// seconds (".000", as JavaScript's toISOString writes) and a UTC offset ("+05:00",
+// "-0330", applied). 0 if it isn't one: a day the month doesn't have, or anything else
+// after the time, rather than a wrong time.
 static int64_t parse_utc(const char* s) {
-  int y, mo, d, h, mi, se;
+  int y, mo, d, h, mi, se, used = 0;
   char sep;
-  if (sscanf(s, "%4d-%2d-%2d%c%2d:%2d:%2d", &y, &mo, &d, &sep, &h, &mi, &se) != 7) return 0;
-  if ((sep != 'T' && sep != ' ') || mo < 1 || mo > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || se > 60) return 0;
-  return days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + se;
+  if (sscanf(s, "%4d-%2d-%2d%c%2d:%2d:%2d%n", &y, &mo, &d, &sep, &h, &mi, &se, &used) != 7 || !used) return 0;
+  static const int DAYS[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+  if ((sep != 'T' && sep != ' ') || mo < 1 || mo > 12 || d < 1 ||
+      d > DAYS[mo - 1] + (mo == 2 && leap_year(y)) || h < 0 || h > 23 || mi < 0 || mi > 59 || se < 0 || se > 60)
+    return 0;
+  const char* p = s + used;
+  if (*p == '.') do p++; while (*p >= '0' && *p <= '9');
+  int offset = 0;   // seconds east of UTC
+  if (*p == 'Z') p++;
+  else if (*p == '+' || *p == '-') {
+    int sign = *p++ == '-' ? -1 : 1, oh, om, n = 0;
+    if (sscanf(p, "%2d:%2d%n", &oh, &om, &n) != 2 && sscanf(p, "%2d%2d%n", &oh, &om, &n) != 2) return 0;
+    if (oh < 0 || oh > 14 || om < 0 || om > 59) return 0;
+    offset = sign * (oh * 3600 + om * 60);
+    p += n;
+  }
+  if (*p) return 0;
+  return days_from_civil(y, mo, d) * 86400 + h * 3600 + mi * 60 + se - offset;
 }
 
 int api_csv_import_row(char* line, const CsvColumns& c, ImportRow* out, char* err, size_t err_len) {
