@@ -2,6 +2,10 @@
 //   const { test, expect } = require('../fixtures');
 //   test('...', async ({ api, sim }) => { ... });          empty store
 //   test.use({ scenario: 'ok' });                            a seeded scenario (sim_api.cpp)
+//   test('...', async ({ page }) => { await page.goto('/'); });   browser tests (pages/, journeys/)
+// In browser tests, page's baseURL is the simulator, and every page fails the test if it
+// requests any other host (the pages must work offline), throws, or logs a console error
+// (other than the browser's own "failed to load resource" line for an HTTP error reply).
 // The simulator runs with SDL's dummy video driver (no window, no xvfb), a fixed clock
 // (AQUARIUM_NOW) and its own temp data folder. AQUARIUM_SIM overrides the binary.
 'use strict';
@@ -83,6 +87,22 @@ const test = base.extend({
     await use(sim);
     if (testInfo.status !== testInfo.expectedStatus) await testInfo.attach('simulator log', { body: sim.log() });
     await sim.stop();
+  },
+  baseURL: async ({ sim }, use) => { await use(sim.baseURL); },
+  page: async ({ page, sim }, use) => {
+    const problems = [];
+    const host = new URL(sim.baseURL).host;
+    page.on('request', (r) => {
+      const u = new URL(r.url());
+      if (/^https?:$/.test(u.protocol) && u.host !== host) problems.push(`request to another host: ${r.url()}`);
+    });
+    page.on('pageerror', (e) => problems.push(`page error: ${e.message}`));
+    page.on('console', (m) => {
+      if (m.type() === 'error' && !/failed to load resource/i.test(m.text())) problems.push(`console error: ${m.text()}`);
+    });
+    page.on('dialog', (d) => d.accept());   // the remove button's confirm()
+    await use(page);
+    expect(problems, 'offline rule and clean console').toEqual([]);
   },
   api: async ({ sim }, use) => {
     const ctx = await request.newContext({ baseURL: sim.baseURL });

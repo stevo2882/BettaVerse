@@ -1,4 +1,4 @@
-// ESLint for the phone and setup pages' scripts (extracted from web_pages.h by lint-pages.js).
+// ESLint for the phone and setup pages' scripts (extracted from web_pages.h by lint-pages.js as web_pages/NAME-N.js).
 // ES2017 keeps them working on older phone browsers: newer syntax (optional chaining,
 // object spread, ...) is a parse error here. Browser globals only; no modules.
 'use strict';
@@ -7,7 +7,7 @@ const globals = require('globals');
 
 module.exports = [
   {
-    files: ['pages/**/*.js'],
+    files: ['web_pages/**/*.js'],
     languageOptions: {
       ecmaVersion: 2017,
       sourceType: 'script',
@@ -25,7 +25,7 @@ module.exports = [
   },
   {
     files: ['**/*.js'],
-    ignores: ['pages/**'],
+    ignores: ['web_pages/**'],
     languageOptions: { ecmaVersion: 2022, sourceType: 'commonjs', globals: { ...globals.node } },
     rules: { ...js.configs.recommended.rules },
   },
