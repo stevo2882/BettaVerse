@@ -267,3 +267,105 @@ TEST_CASE("web: void") {
   CHECK(strchr(d["care_events"][0]["id"] | "", '.') != nullptr);
 }
 
+
+// ---------------- every route, setup mode, Wi-Fi edges ----------------
+TEST_CASE("web: page aliases and HEAD") {
+  WebResponse r = call("GET", "/index.html");
+  CHECK((r.status == 200 && r.body.find("Log a reading") != std::string::npos));
+  CHECK(!strcmp(r.type, "text/html; charset=utf-8"));
+  // HEAD is answered like GET (the server sends the headers only)
+  for (const char* p : {"/", "/index.html", "/setup", "/api/summary", "/api/metrics", "/api/status", "/api/readings",
+                        "/api/care-events", "/api/trend?metric=ph", "/api/export.csv"}) {
+    CAPTURE(p);
+    WebResponse get = call("GET", p), head = call("HEAD", p);
+    CHECK(head.status == get.status);
+    CHECK(std::string(head.type) == get.type);
+  }
+  CHECK(call("HEAD", "/api/void").status == 405);
+}
+
+TEST_CASE("web: on the setup hotspot every API route still answers") {
+  WebEnv e = env();
+  e.net.hotspot = true;   // not on the home network yet
+  snprintf(e.net.hotspot_ssid, sizeof e.net.hotspot_ssid, "AquariumHQ");
+  for (const char* p : {"/index.html", "/setup"}) {
+    CAPTURE(p);
+    WebResponse r = call("GET", p, "", e);
+    CHECK((r.status == 200 && r.body.find("Wi-Fi setup") != std::string::npos));
+  }
+  for (const char* p : {"/api/summary", "/api/metrics", "/api/status", "/api/readings", "/api/care-events",
+                        "/api/trend?metric=ph", "/api/export.csv", "/api/wifi/scan"}) {
+    CAPTURE(p);
+    CHECK(call("GET", p, "", e).status == 200);
+  }
+  CHECK(call("HEAD", "/connecttest.txt", "", e).status == 302);   // a phone's portal check, by HEAD
+  CHECK(call("POST", "/connecttest.txt", "", e).status == 404);   // only GET / HEAD are sent to setup
+  // saving still works from the hotspot (a phone on it can log a reading)
+  CHECK(call("POST", "/api/readings", R"({"metric":"ph","value":7.0,"client_ref":"hotspot-1"})", e).status == 201);
+  JsonDocument d = parse(call("GET", "/api/status", "", e));
+  CHECK((d["wifi"]["hotspot"] == true && !strcmp(d["wifi"]["hotspot_ssid"] | "", "AquariumHQ")));
+  CHECK(!strcmp(d["wifi"]["hotspot_ip"] | "", "192.168.4.1"));
+  CHECK((d["wifi"]["connected"] == false && d["wifi"]["ip"].isNull() && d["wifi"]["rssi"].isNull()));
+}
+
+TEST_CASE("web: status on the home network") {
+  WebEnv e = env();
+  e.net.connected = true;
+  snprintf(e.net.ssid, sizeof e.net.ssid, "Home");
+  snprintf(e.net.ip, sizeof e.net.ip, "192.168.1.50");
+  e.net.rssi = -61;
+  JsonDocument d = parse(call("GET", "/api/status", "", e));
+  CHECK((d["wifi"]["connected"] == true && !strcmp(d["wifi"]["ssid"] | "", "Home")));
+  CHECK((!strcmp(d["wifi"]["ip"] | "", "192.168.1.50") && d["wifi"]["rssi"] == -61));
+  e.now.valid = false;   // clock not set yet
+  d = parse(call("GET", "/api/status", "", e));
+  CHECK((d["clock_set"] == false && d["time"].isNull() && d["uptime_s"] == 1000));
+}
+
+static bool failing_save(const char*, const char*, const char*, char* err, size_t n) {
+  snprintf(err, n, "flash full");
+  return false;
+}
+static bool silent_failing_save(const char*, const char*, const char*, char*, size_t) { return false; }
+
+TEST_CASE("web: wifi save limits and failures") {
+  auto post = [](const std::string& body, WebEnv e = env()) { return call("POST", "/api/wifi", body, e); };
+  const std::string s32(32, 's'), p63(63, 'p'), tz63 = "EST5EDT," + std::string(55, 'M');
+  CHECK(post(R"({"ssid":")" + s32 + R"(","password":""})").status == 200);
+  CHECK(post(R"({"ssid":")" + s32 + R"(s","password":""})").status == 400);   // 33
+  CHECK(post(R"({"ssid":"Home","password":")" + p63 + R"("})").status == 200);
+  CHECK(post(R"({"ssid":"Home","password":")" + p63 + R"(p"})").status == 400);   // 64
+  CHECK(post(R"({"ssid":"Home","password":"1234567"})").status == 400);           // 7
+  CHECK(post(R"({"ssid":"Home","password":"12345678"})").status == 200);          // 8
+  CHECK(post(R"({"ssid":"Home","password":"","timezone":")" + tz63 + R"("})").status == 200);
+  CHECK(post(R"({"ssid":"Home","password":"","timezone":")" + tz63 + R"(M"})").status == 400);   // 64
+  CHECK(post(R"({"ssid":"Home","password":"","timezone":"UT"})").status == 400);  // too short
+  CHECK(post(R"({"ssid":"Home","password":"","timezone":"UTC0;rm"})").status == 400);
+  WebResponse r = post(R"(["Home","secret123"])");
+  CHECK(r.status == 400);
+  CHECK(parse(r)["error"] == "expected a JSON object");
+  CHECK(post("{\"ssid\":").status == 400);
+
+  WebEnv e = env();
+  e.save_wifi = failing_save;
+  r = post(R"({"ssid":"Home","password":"secret123"})", e);
+  CHECK((r.status == 500 && parse(r)["error"] == "flash full"));
+  e.save_wifi = silent_failing_save;
+  r = post(R"({"ssid":"Home","password":"secret123"})", e);
+  CHECK((r.status == 500 && parse(r)["error"] == "could not save"));
+}
+
+TEST_CASE("web: query edge cases") {
+  CHECK(web_query_value("a=&b=2", "a").empty());
+  CHECK(web_query_value("a=1&a=2", "a") == "1");            // the first one counts
+  CHECK(web_query_value("a=%zz%4", "a") == "%zz%4");        // bad escapes stay as they are
+  CHECK(web_query_value("a=%41%62", "a") == "Ab");
+  CHECK(web_query_value("ab=1", "a").empty());               // a longer key doesn't match
+  CHECK(web_query_value("&&a=1&", "a") == "1");
+  // what the routes make of odd values
+  CHECK(call("GET", "/api/readings?limit=abc").status == 200);   // not a number: 1..200 clamp
+  CHECK(call("GET", "/api/readings?metric=").status == 200);     // empty: all metrics
+  CHECK(call("GET", "/api/trend?metric=ph&days=7days").status == 200);
+  CHECK(call("GET", "/api/trend?metric=ph&days=-1").status == 400);
+  CHECK(call("GET", "/api/trend?metric=p%68").status == 200);    // %68 = h
+}

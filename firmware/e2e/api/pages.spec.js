@@ -62,7 +62,7 @@ test('a body declared over 1 MB is refused with 413 before it is read; nothing i
     sock.on('end', () => resolve(data));
     sock.on('error', reject);
   });
-  expect(reply).toMatch(/^HTTP\/1\.1 413 /);
+  expect(reply).toMatch(/^HTTP\/1\.1 413 Payload Too Large\r\n/);
   expect(reply.slice(reply.indexOf('\r\n\r\n') + 4)).toBe('{"ok":false,"error":"request too large"}');
   expect((await (await api.get('/api/readings')).json()).readings).toEqual([]);
 });

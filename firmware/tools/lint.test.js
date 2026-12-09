@@ -14,7 +14,10 @@ const COPY = [   // [folder, extensions]; top level only (no build output)
   ['firmware/bringup_test', ['.ino', '.h', '.cpp']],
   ['firmware/simulator', ['.cpp', '.h']],
   ['firmware', ['.h']],
-  ['docs/contract', ['.json', '.csv']],
+  ['docs/contract', ['.json', '.csv', '.md']],
+  ['docs', ['.md']],
+  ['firmware/tests', ['.cpp']],
+  ['firmware/e2e/api', ['.js']],
 ];
 const TRACKED = ['firmware/aquarium_hq_screen/ui.cpp'];   // stand-in for git ls-files
 
@@ -67,6 +70,19 @@ const CASES = [
   ['simulator drops a font size', 'fonts', replace('firmware/simulator/lv_conf.h', '#define LV_FONT_MONTSERRAT_48 1', '#define LV_FONT_MONTSERRAT_48 0')],
   ['ui.cpp uses a disabled font', 'fonts', append(`${FW}/ui.cpp`, '\nstatic const void* T8 = &lv_font_montserrat_20;\n')],
   ['broken contract JSON', 'contract', (root) => fs.writeFileSync(path.join(root, 'docs/contract/bad.json'), '{"a":')],
+  ['contract example no doc or test uses', 'contract', (root) => fs.writeFileSync(path.join(root, 'docs/contract/new.json'), '{}')],
+  ['api.md names an example that is missing', 'contract', replace('docs/api.md', '`trend_empty.json`', '`trend_none.json`')],
+  ['new route, nowhere else', 'routes', replace(`${FW}/web_api.cpp`, 'if (p == "/api/wifi" && post)',
+    'if (p == "/api/feed" && post) return post_care(req, env, res);\n  if (p == "/api/wifi" && post)')],
+  ['documented route the code lacks', 'routes', replace('docs/api.md', '| POST | `/api/wifi` |', '| GET | `/api/history` | old | |\n| POST | `/api/wifi` |')],
+  ['route missing from the 405 list', 'routes', replace(`${FW}/web_api.cpp`, '"/api/void", "/api/export.csv"', '"/api/export.csv"')],
+  ['route the e2e API tests never call', 'routes', (root) => {
+    const dir = path.join(root, 'firmware/e2e/api');
+    for (const f of fs.readdirSync(dir)) {
+      const p = path.join(dir, f);
+      fs.writeFileSync(p, fs.readFileSync(p, 'utf8').split("'/api/wifi/scan'").join("'/api/wifi/scan-v2'"));
+    }
+  }],
   ['sketch without a matching .ino', 'sketch-name', (root) => {
     fs.mkdirSync(path.join(root, 'firmware/new_sketch'));
     fs.writeFileSync(path.join(root, 'firmware/new_sketch/other.ino'), '');
