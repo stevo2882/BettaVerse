@@ -46,6 +46,8 @@ static const char* reason(int status) {
     case 200: return "OK";          case 201: return "Created";
     case 302: return "Found";       case 400: return "Bad Request";
     case 404: return "Not Found";   case 405: return "Method Not Allowed";
+    case 413: return "Payload Too Large";
+    case 500: return "Internal Server Error";
     case 503: return "Service Unavailable";
     default:  return status < 400 ? "OK" : "Error";
   }

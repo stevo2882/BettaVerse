@@ -13,7 +13,13 @@
 //   config-untracked  no config.h (Wi-Fi credentials) is tracked by git
 //   fonts             board and simulator lv_conf enable the same Montserrat sizes, and
 //                     ui.cpp only uses enabled ones
-//   contract          every docs/contract/*.json parses
+//   contract          every docs/contract/*.json parses; every example file is named in
+//                     docs/api.md and its README and read by a firmware test, and every
+//                     example api.md names exists
+//   routes            the routes web_api.cpp handles (method + path), docs/api.md's route
+//                     table and the 405 list (known[]) agree, and each route is exercised by
+//                     firmware/tests/test_web.cpp and firmware/e2e/api/ (the "change a route
+//                     in one commit" rule, CLAUDE.md)
 //   sketch-name       an Arduino sketch folder holds <folder>.ino
 // No dependencies: plain node, like tests/check_pages.js. Self-test: tools/lint.test.js.
 'use strict';
@@ -205,6 +211,73 @@ function lint(root, opts = {}) {
   // contract
   for (const f of listFiles(root, 'docs/contract', ['.json'])) {
     try { JSON.parse(read(f)); } catch (e) { add(f, 1, 'contract', `not valid JSON: ${e.message}`); }
+  }
+
+  // contract: example files, api.md and the tests
+  const apiDoc = 'docs/api.md';
+  const contractDir = 'docs/contract';
+  if (exists(apiDoc) && exists(contractDir)) {
+    const doc = read(apiDoc);
+    const readmeRel = `${contractDir}/README.md`;
+    const readme = exists(readmeRel) ? read(readmeRel) : null;
+    const fwTests = listFiles(root, 'firmware/tests', ['.cpp']).map((f) => read(f)).join('\n');
+    const examples = fs.readdirSync(path.join(root, contractDir)).filter((f) => /\.(json|csv)$/.test(f)).sort();
+    const named = (text, f) => text.includes('`' + f + '`');
+    for (const f of examples) {
+      const rel = `${contractDir}/${f}`;
+      if (!named(doc, f)) add(rel, 1, 'contract', `not named in ${apiDoc}: say which route it shows`);
+      if (readme !== null && !named(readme, f)) add(rel, 1, 'contract', `not listed in ${readmeRel}`);
+      if (!fwTests.includes(f)) add(rel, 1, 'contract', 'no test in firmware/tests reads it: a format change would go unnoticed');
+    }
+    for (const m of doc.matchAll(/`([\w-]+\.(?:json|csv))`/g))
+      if (!examples.includes(m[1]))
+        add(apiDoc, lineOf(doc, m.index), 'contract', `names ${m[1]}, which isn't in ${contractDir}/`);
+  }
+
+  // routes: web_api.cpp, docs/api.md and the tests agree
+  const webApi = `${FW}/web_api.cpp`;
+  if (exists(webApi) && exists(apiDoc)) {
+    const src = scanC(read(webApi));   // string bodies blanked to "" in src.code
+    const literalsOn = (line) => src.strings.filter((x) => x.line === line).map((x) => x.text);
+    const routes = new Map();   // "GET /api/x" -> its line in web_api.cpp
+    for (const m of src.code.matchAll(/\bif\s*\(\s*p\s*==\s*""[^\n]*/g)) {
+      const line = lineOf(src.code, m.index);
+      const method = /&&\s*post\b/.test(m[0]) ? 'POST' : 'GET';   // the pages: GET (and HEAD), else 405
+      for (const p of literalsOn(line)) if (p.startsWith('/')) routes.set(`${method} ${p}`, line);
+    }
+    const doc = read(apiDoc);
+    const documented = new Map();   // every `/path` in a table row's Path column
+    for (const m of doc.matchAll(/^\|\s*(GET|POST)\s*\|([^|]+)\|/gm))
+      for (const p of m[2].matchAll(/`(\/[^`?]*)/g)) documented.set(`${m[1]} ${p[1]}`, lineOf(doc, m.index));
+    for (const [r, line] of routes)
+      if (!documented.has(r)) add(webApi, line, 'routes', `${r} has no row in ${apiDoc}'s route table`);
+    for (const [r, line] of documented)
+      if (!routes.has(r)) add(apiDoc, line, 'routes', `${r} is documented but ${webApi} doesn't handle it`);
+
+    const known = /\bknown\s*\[\s*\]\s*=\s*\{[^}]*\}/.exec(src.code);
+    const apiPaths = new Set([...routes.keys()].map((r) => r.split(' ')[1]).filter((p) => p.startsWith('/api/')));
+    if (known) {
+      const first = lineOf(src.code, known.index), last = first + known[0].split('\n').length - 1;
+      const listed = new Set();
+      for (let l = first; l <= last; l++) for (const p of literalsOn(l)) listed.add(p);
+      for (const p of apiPaths)
+        if (!listed.has(p)) add(webApi, first, 'routes', `${p} is missing from known[]: a wrong method would get 404, not 405`);
+      for (const p of listed)
+        if (!apiPaths.has(p)) add(webApi, first, 'routes', `known[] lists ${p}, which no route handles`);
+    }
+
+    // a route counts as exercised when its path appears as a quoted string (query allowed)
+    const escape = (p) => p.replace(/[.*+?^${}()|[\]\\]/g, (c) => '\\' + c);
+    const mentions = (text, p) => new RegExp('["\'`]' + escape(p) + '["\'`?]').test(text);
+    const hostRel = 'firmware/tests/test_web.cpp';
+    const hostTests = exists(hostRel) ? read(hostRel) : null;
+    const e2eFiles = listFiles(root, 'firmware/e2e/api', ['.js']);
+    const e2e = e2eFiles.map((f) => read(f)).join('\n');
+    for (const [r, line] of routes) {
+      const p = r.split(' ')[1];
+      if (hostTests !== null && !mentions(hostTests, p)) add(webApi, line, 'routes', `${p} isn't exercised in ${hostRel}`);
+      if (e2eFiles.length && !mentions(e2e, p)) add(webApi, line, 'routes', `${p} isn't exercised in firmware/e2e/api/`);
+    }
   }
 
   // sketch-name

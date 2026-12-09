@@ -8,7 +8,7 @@ simulator serves the same routes at `http://localhost:8080`.
 
 | Method | Path | Purpose | Example |
 |---|---|---|---|
-| GET | `/` | phone page (the setup page while only the hotspot is up) | |
+| GET | `/`, `/index.html` | phone page (the setup page while only the hotspot is up) | |
 | GET | `/setup` | Wi-Fi and timezone setup page | |
 | GET | `/api/summary` | latest value per metric with status and age, last water change and feeding | `summary_ok.json`, `summary_empty.json` |
 | GET | `/api/readings?metric=ph&limit=50` | readings, newest first (`metric` optional, `limit` 1-200, default 50) | `readings_recent.json` |
@@ -55,4 +55,6 @@ Errors are `{"ok": false, "error": "..."}` (`error.json`) with status 400 (bad i
   network and never forward a port to it.
 
 Changing a format? Update the example in `docs/contract/`, `api_json.cpp` (and
-`web_api.cpp` for routes), the tests in `firmware/tests/` and this file in the same commit.
+`web_api.cpp` for routes), the tests in `firmware/tests/` and `firmware/e2e/api/`, and this file
+in the same commit. `node firmware/tools/lint.js` checks that the route table above matches
+`web_api.cpp`, that every route is tested, and that every example here exists and is tested.

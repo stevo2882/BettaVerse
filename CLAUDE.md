@@ -51,7 +51,9 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
 - Project-rule lint (node, no install; CI runs it first): `node firmware/tools/lint.js`. It checks the
   rules below that compilers miss: font charset in firmware strings, offline/plain-HTTP pages, one
   source for thresholds, `#ifndef` defaults for settings, untracked `config.h`, font lists in sync,
-  contract JSON, sketch names. After changing `lint.js`, run `node firmware/tools/lint.test.js`.
+  contract JSON (each example named in `docs/api.md` and read by a test), routes (`web_api.cpp`, the
+  `docs/api.md` table, the 405 list and both test suites agree), sketch names. After changing `lint.js`,
+  run `node firmware/tools/lint.test.js`.
   A PR touching `partitions.csv` also needs the `partitions-change` label (`partitions.yml`).
 - Rebuild the simulator after editing `ui.cpp` or `web_pages.h` (then run smoke.sh / the Playwright tests), run the host tests after editing
   portable code (`metrics.cpp`, `store.cpp`, `api_json.cpp`, `web_api.cpp`), and run `build.sh`
@@ -93,7 +95,8 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
   type or format version gets a new fixture folder and a "format" test case, so data on boards
   keeps loading after firmware updates.
 - Changing a JSON format or route means updating `docs/contract/`, `api_json.cpp` / `web_api.cpp`,
-  `firmware/tests/`, `firmware/e2e/api/` and `docs/api.md` in the same commit (and `web_pages.h` if the pages use it).
+  `firmware/tests/`, `firmware/e2e/api/` and `docs/api.md` in the same commit (and `web_pages.h` if the pages use it);
+  the lint's `routes` and `contract` rules fail CI if one is missing.
 - Adding a metric touches: `api.h` (`MetricId`), `metrics.cpp` (`SPECS`, incl. its label), `ui.cpp`
   (`LOGM` stepper settings, `TRM` Trends chips, value formatting in `apply_metric`), the simulator's seed data in
   `sim_api.cpp`, `docs/contract/summary_ok.json`, and the host tests. The phone page reads
