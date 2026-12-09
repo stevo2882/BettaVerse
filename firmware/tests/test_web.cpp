@@ -369,3 +369,31 @@ TEST_CASE("web: query edge cases") {
   CHECK(call("GET", "/api/trend?metric=ph&days=-1").status == 400);
   CHECK(call("GET", "/api/trend?metric=p%68").status == 200);    // %68 = h
 }
+
+// Writes fail as on a full or broken flash: nothing written (Store::set_write_fn).
+static size_t no_write(const void*, size_t, FILE*) { return 0; }
+
+TEST_CASE("web: a failing flash is a 503 on every save, and nothing is stored") {
+  JsonDocument before = parse(call("GET", "/api/readings?limit=1"));
+  const std::string id = before["readings"][0]["id"].as<std::string>();
+  REQUIRE(!id.empty());
+  const uint32_t records = g_store.stats().records;
+
+  Store::set_write_fn(no_write);
+  WebResponse r = call("POST", "/api/readings", R"({"metric":"ph","value":7.1,"client_ref":"flash-1"})");
+  CHECK((r.status == 503 && parse(r)["error"] == "storage error: not saved"));
+  r = call("POST", "/api/care-events", R"({"event_type":"feeding","client_ref":"flash-2"})");
+  CHECK((r.status == 503 && parse(r)["error"] == "storage error: not saved"));
+  r = call("POST", "/api/void", "{\"id\":\"" + id + "\"}");
+  CHECK((r.status == 503 && parse(r)["error"] == "storage error: not removed"));
+  r = call("POST", "/api/import", "type,metric_or_event,value,epoch\nreading,ph,7.3,1733000000\n");
+  CHECK((r.status == 503 && parse(r)["error"] == "storage error: this piece wasn't saved"));
+  Store::set_write_fn(nullptr);
+
+  CHECK(g_store.stats().records == records);
+  CHECK(parse(call("GET", "/api/readings?limit=1"))["readings"][0]["id"] == id);   // not removed
+  // the flash works again: the same saves now go through (their refs weren't remembered)
+  CHECK(call("POST", "/api/readings", R"({"metric":"ph","value":7.1,"client_ref":"flash-1"})").status == 201);
+  CHECK(call("POST", "/api/import", "type,metric_or_event,value,epoch\nreading,ph,7.3,1733000000\n").status == 200);
+  CHECK(g_store.stats().records == records + 2);
+}

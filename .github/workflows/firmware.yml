@@ -53,6 +53,31 @@ jobs:
           cmake -B build-asan -DSANITIZE=address,undefined
           cmake --build build-asan -j
           ctest --test-dir build-asan --output-on-failure
+  coverage:
+    runs-on: ubuntu-latest
+    env:
+      # one LLVM version for the compiler and the coverage tools (profiles are version-specific)
+      CXX: clang++-18
+      LLVM_PROFDATA: llvm-profdata-18
+      LLVM_COV: llvm-cov-18
+    steps:
+      - uses: actions/checkout@v4
+      - name: Host-test coverage against coverage-baseline.json
+        working-directory: firmware/tests
+        run: |
+          cmake -B build-cov -DCOVERAGE=ON
+          cmake --build build-cov -j
+          status=0
+          node ../tools/coverage.js build-cov --html build-cov/html > coverage.txt 2>&1 || status=$?
+          cat coverage.txt
+          { echo "### Host-test coverage"; echo '```'; sed -n "/^file /,\$p" coverage.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-html
+          path: firmware/tests/build-cov/html
+          if-no-files-found: ignore
   simulator:
     needs: [lint, host-tests]   # both fast (~30 s); skip the slow jobs when either fails
     runs-on: ubuntu-latest

@@ -3,11 +3,14 @@
 #   ./build/test_store -tc="*void*"   (one binary, matching test cases; -ltc lists them)
 # With sanitizers (memory errors, undefined behaviour; CI runs this too):
 #   cmake -B build-asan -DSANITIZE=address,undefined && cmake --build build-asan -j && ctest --test-dir build-asan --output-on-failure
+# Coverage of the portable files (clang; CI checks it against coverage-baseline.json):
+#   cmake -B build-cov -DCOVERAGE=ON -DCMAKE_CXX_COMPILER=clang++ && cmake --build build-cov -j && node ../tools/coverage.js build-cov
 cmake_minimum_required(VERSION 3.16)
 project(aquarium_fw_tests CXX)
 set(CMAKE_CXX_STANDARD 17)
 
 option(WERROR "Treat compiler warnings as errors" ON)
+option(COVERAGE "Build with clang source-based coverage (see tools/coverage.js)" OFF)
 set(SANITIZE "" CACHE STRING "Sanitizers to build with, e.g. address,undefined (empty = none)")
 
 if(SANITIZE)
@@ -19,6 +22,14 @@ if(SANITIZE)
     # ArduinoJson's headers here. The plain host-test build keeps the warning.
     add_compile_options(-Wno-maybe-uninitialized)
   endif()
+endif()
+
+if(COVERAGE)
+  if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    message(FATAL_ERROR "COVERAGE needs clang: add -DCMAKE_CXX_COMPILER=clang++")
+  endif()
+  add_compile_options(-fprofile-instr-generate -fcoverage-mapping -O0)
+  add_link_options(-fprofile-instr-generate)
 endif()
 
 include(FetchContent)
@@ -77,6 +88,12 @@ fw_test(test_web test_web.cpp ${FW_DIR}/web_api.cpp ${FW_DIR}/api_json.cpp ${FW_
   ${FW_DIR}/metrics.cpp)
 target_link_libraries(test_web PRIVATE ArduinoJson)
 add_test(NAME web COMMAND test_web)
+
+if(COVERAGE)
+  # One profile per test process (%p), merged by tools/coverage.js.
+  set_tests_properties(api_json store durability edges web PROPERTIES ENVIRONMENT
+    "LLVM_PROFILE_FILE=${CMAKE_BINARY_DIR}/profiles/%p.profraw")
+endif()
 
 if(SANITIZE)
   # Stack traces for UB reports; leak checks where the platform has them (Linux, not Apple arm64).

@@ -1,0 +1,21 @@
+{
+  "note": "Host-test coverage of the portable files (tools/coverage.js). CI fails if a value drops by more than 0.5. Raise it when coverage rises: UPDATE_BASELINE=1.",
+  "files": {
+    "metrics.cpp": {
+      "lines": 100,
+      "branches": 100
+    },
+    "store.cpp": {
+      "lines": 100,
+      "branches": 91.5
+    },
+    "api_json.cpp": {
+      "lines": 100,
+      "branches": 91.4
+    },
+    "web_api.cpp": {
+      "lines": 98.5,
+      "branches": 90.3
+    }
+  }
+}
