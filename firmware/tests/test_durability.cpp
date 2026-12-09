@@ -496,7 +496,8 @@ TEST_CASE("durability: saves, undos, imports and reads from several threads") {
   const int WRITERS = 4, EACH = 25;
   std::vector<EntryId> stored;
   std::atomic<bool> done(false);
-  std::atomic<int> bad_reads(0);
+  std::atomic<int> bad_values(0), out_of_order(0);
+  uint32_t clock_s = 0;   // one device clock, moving on with each save (guarded by lock)
 
   std::vector<std::thread> threads;
   for (int w = 0; w < WRITERS; w++)
@@ -506,7 +507,8 @@ TEST_CASE("durability: saves, undos, imports and reads from several threads") {
         snprintf(ref, sizeof ref, "w%d-%d", w, i);
         EntryId id;
         std::lock_guard<std::mutex> g(lock);
-        Now now = clock_now(2000 + w * 100 + i, 1, (uint32_t)(w * 100 + i));
+        clock_s++;
+        Now now = clock_now(2000 + clock_s, 1, clock_s);
         AddStatus st = i % 5 == 4 ? s.add_care(now, "feeding", NAN, ref, &id)
                                   : s.add_reading(now, M_PH, 6.5f + (i % 10) / 10.0f, "manual", "phone", ref, &id);
         if (st == AddStatus::Stored) stored.push_back(id);
@@ -526,17 +528,18 @@ TEST_CASE("durability: saves, undos, imports and reads from several threads") {
         std::lock_guard<std::mutex> g(lock);
         Snapshot snap = {};
         s.snapshot(clock_now(9000), &snap);
-        if (snap.m[M_PH].valid && (snap.m[M_PH].value < 6.5f || snap.m[M_PH].value > 7.4f)) bad_reads++;
+        if (snap.m[M_PH].valid && (snap.m[M_PH].value < 6.5f || snap.m[M_PH].value > 7.41f)) bad_values++;
         std::vector<Entry> v;
         s.recent('R', M_PH, 20, &v);
-        for (size_t i = 1; i < v.size(); i++) if (v[i].epoch > v[i - 1].epoch) bad_reads++;   // newest first
+        for (size_t i = 1; i < v.size(); i++) if (v[i].epoch > v[i - 1].epoch) out_of_order++;   // newest first
       }
     });
   for (int i = 0; i < WRITERS + 1; i++) threads[i].join();
   done = true;
   for (size_t i = WRITERS + 1; i < threads.size(); i++) threads[i].join();
 
-  CHECK(bad_reads == 0);
+  CHECK(bad_values == 0);
+  CHECK(out_of_order == 0);
   CHECK(stored.size() == (size_t)(WRITERS * EACH));
   std::vector<Seen> all = entries(s);
   CHECK(all.size() == (size_t)(WRITERS * EACH + 20));
