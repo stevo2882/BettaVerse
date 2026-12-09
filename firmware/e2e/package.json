@@ -1,0 +1,19 @@
+{
+  "name": "aquarium-hq-e2e",
+  "private": true,
+  "description": "Dev-only tests for Aquarium HQ: the phone API through the simulator's HTTP server (Playwright), and ESLint on the phone pages' scripts. Nothing on the device needs this.",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=20.19"
+  },
+  "scripts": {
+    "test": "playwright test",
+    "lint:pages": "node lint-pages.js"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@playwright/test": "1.65.2",
+    "eslint": "10.16.0",
+    "globals": "17.15.0"
+  }
+}

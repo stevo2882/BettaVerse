@@ -5,7 +5,8 @@
 #      compares each with its golden image in goldens/, pixel for pixel. A changed pixel, a
 #      crash, a missing golden or a tap that finds no button fails it; a changed frame leaves
 #      NAME-diff.png (changed pixels red) next to NAME.png.
-#   2. starts the phone server and checks the page, a POST and the summary.
+#   2. starts the phone server and checks it serves the phone page. The API itself is tested
+#      route by route in firmware/e2e (Playwright: cd firmware/e2e && npm ci && npm test).
 # After an intended UI change: UPDATE_GOLDENS=1 firmware/simulator/smoke.sh renders each frame
 # twice, refuses one that doesn't repeat, and rewrites goldens/ (review the PNGs in the diff).
 # Frames are the same on macOS and Linux (fixed clock and boot id, virtual time: main.cpp).
@@ -97,35 +98,8 @@ for _ in $(seq 50); do
   curl -sf "localhost:$port/api/summary" >/dev/null && { up=1; break; }
   sleep 0.2
 done
-check() {   # description, command
-  if eval "$2" >/dev/null 2>&1; then echo "ok    $1"; else echo "FAIL  $1"; fails=$((fails + 1)); fi
-}
-# The newest pH reading's id, removed with POST /api/void: the summary then has no pH.
-void_check() {
-  local id
-  id=$(curl -sf "localhost:$port/api/readings?metric=ph&limit=1" | sed -n 's/.*"id":"\([0-9.]*\)".*/\1/p')
-  [ -n "$id" ] &&
-    curl -sf -X POST "localhost:$port/api/void" -d "{\"id\":\"$id\"}" | grep -q '"duplicate":false' &&
-    ! curl -sf "localhost:$port/api/summary" | grep -q '"ph"'
-}
-if [ $up = 1 ]; then
-  check "GET / is the phone page" "curl -sf localhost:$port/ | grep -q 'Log a reading'"
-  check "POST /api/readings stores" \
-    "curl -sf -X POST localhost:$port/api/readings -d '{\"metric\":\"ph\",\"value\":7.2,\"client_ref\":\"smoke1\"}' | grep -q '\"ok\":true'"
-  check "GET /api/summary shows it" "curl -sf localhost:$port/api/summary | grep -q '7.2'"
-  check "POST /api/care-events feeding shows as last fed" \
-    "curl -sf -X POST localhost:$port/api/care-events -d '{\"event_type\":\"feeding\",\"client_ref\":\"smoke2\"}' | grep -q '\"ok\":true' &&
-     curl -sf localhost:$port/api/summary | grep -q '\"last_feeding_logged\":true'"
-  check "POST /api/void removes it" void_check
-  check "POST /api/readings stores again" \
-    "curl -sf -X POST localhost:$port/api/readings -d '{\"metric\":\"ph\",\"value\":7.2,\"client_ref\":\"smoke3\"}' | grep -q '\"ok\":true'"
-  check "GET /api/trend shows it" "curl -sf 'localhost:$port/api/trend?metric=ph&days=7' | grep -q '\"readings\":1'"
-  check "POST /api/import: own export is all duplicates" \
-    "curl -sf localhost:$port/api/export.csv | curl -sf -X POST -H 'Content-Type: text/csv' --data-binary @- localhost:$port/api/import | grep -q '\"stored\":0,\"duplicates\":2,'"
-  check "POST /api/import stores a new row" \
-    "printf 'type,metric_or_event,value,epoch\\nreading,nitrate_ppm,15,1733011200\\n' | curl -sf -X POST -H 'Content-Type: text/csv' --data-binary @- localhost:$port/api/import | grep -q '\"stored\":1,'"
-  check "pH 15 is refused (400)" \
-    "[ \"\$(curl -s -o /dev/null -w '%{http_code}' -X POST localhost:$port/api/readings -d '{\"metric\":\"ph\",\"value\":15}')\" = 400 ]"
+if [ $up = 1 ] && curl -sf "localhost:$port/" | grep -q 'Log a reading'; then
+  echo "ok    phone server serves the phone page (API tests: firmware/e2e)"
 else
   echo "FAIL  phone server never answered on port $port (log: $out/http.log)"; fails=$((fails + 1))
 fi
