@@ -35,18 +35,24 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
 - Flash + serial monitor (needs the board): `firmware/tools/flash.sh [--erase] <sketch> [port]`
   (`--erase` wipes stored readings and the saved Wi-Fi first; never run it unasked)
 - Host tests include `pages` (needs node): `web_pages.h` scripts parse and every `$('id')` exists.
-- Phone API tests (Playwright, plain JS, dev-only; build the simulator first):
-  `cd firmware/e2e && npm ci && npm test`. Each test starts its own simulator on a free port
-  (SDL dummy driver, temp data, fixed clock; `test.use({ scenario: 'ok' })` for seeded data), so
-  they run in parallel; no browser download. One file: `npx playwright test api/void.spec.js`.
+- Playwright tests (plain JS, dev-only; build the simulator first):
+  `cd firmware/e2e && npm ci && npx playwright install chromium webkit && npm test`. Each test starts
+  its own simulator on a free port (SDL dummy driver, temp data, fixed clock;
+  `test.use({ scenario: 'ok' })` for seeded data), so they run in parallel. Projects: `api` (request
+  client), `iphone` (WebKit) and `android` (Chromium) for `pages/` (real pages, some API replies
+  stubbed) and `journeys/` (real simulator, incl. phone -> restart -> screen golden
+  `e2e/goldens/phone_to_screen.png`; `UPDATE_GOLDENS=1` rewrites it). Browser tests fail on any request
+  to another host or a console error. On macOS 14 Playwright's WebKit is frozen and won't start:
+  run `npx playwright test --project=api --project=android` there; CI runs all three.
   `npm run lint:pages`: ESLint (ES2017, browser globals) on `web_pages.h` scripts, reported at
-  their `web_pages.h` line. After changing a route, update `firmware/e2e/api/` too.
+  their `web_pages.h` line. After changing a route, update `firmware/e2e/api/` too; after changing
+  `web_pages.h`, run the browser tests.
 - Project-rule lint (node, no install; CI runs it first): `node firmware/tools/lint.js`. It checks the
   rules below that compilers miss: font charset in firmware strings, offline/plain-HTTP pages, one
   source for thresholds, `#ifndef` defaults for settings, untracked `config.h`, font lists in sync,
   contract JSON, sketch names. After changing `lint.js`, run `node firmware/tools/lint.test.js`.
   A PR touching `partitions.csv` also needs the `partitions-change` label (`partitions.yml`).
-- Rebuild the simulator after editing `ui.cpp` or `web_pages.h`, run the host tests after editing
+- Rebuild the simulator after editing `ui.cpp` or `web_pages.h` (then run smoke.sh / the Playwright tests), run the host tests after editing
   portable code (`metrics.cpp`, `store.cpp`, `api_json.cpp`, `web_api.cpp`), and run `build.sh`
   before committing firmware. Run the lint before committing anything under `firmware/`.
 
@@ -61,7 +67,8 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
 - `firmware/tests/` : desktop tests for portable code, against `docs/contract/`
 - `firmware/tools/` : `env.sh` (pinned versions, FQBN), `build.sh`, `flash.sh`, `lint.js` (+ `lint.test.js`)
 - `firmware/lv_conf.board.h` : the board's LVGL config; `firmware/BRINGUP.md` : day-one checklist
-- `firmware/e2e/` : Playwright API tests (`api/`, `fixtures.js` starts the simulator), `lint-pages.js`
+- `firmware/e2e/` : Playwright tests (`api/`, `pages/`, `journeys/`, `goldens/`; `fixtures.js` starts the
+  simulator), `lint-pages.js`
 - `firmware/simulator/` : desktop harness, own `lv_conf.h`; `sim_api.cpp` runs the real store on a Mac folder,
   `sim_http.cpp` serves the real `web_api.cpp` on localhost
 - `docs/architecture.md` : design, thresholds table, roadmap; `docs/api.md` : the device's

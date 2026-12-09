@@ -23,7 +23,7 @@ async function main() {
       const code = m[1];
       const codeStart = htmlStart + m.index + '<script>'.length;
       const firstLine = src.slice(0, codeStart).split('\n').length;   // line of the code's first character
-      const [r] = await eslint.lintText(code, { filePath: path.join(__dirname, 'pages', `${name}-${++i}.js`) });
+      const [r] = await eslint.lintText(code, { filePath: path.join(__dirname, 'web_pages', `${name}-${++i}.js`) });
       for (const msg of r.messages)
         results.push(`${path.relative(process.cwd(), PAGES)}:${firstLine + (msg.line || 1) - 1}: [${msg.ruleId || 'parse'}] ${msg.message} (${name}, script ${i})`);
       scripts++;
@@ -31,7 +31,7 @@ async function main() {
   }
   if (!scripts) results.push(`${PAGES}: no <script> blocks found`);
 
-  const own = await eslint.lintFiles(['*.js', 'api/**/*.js']);
+  const own = await eslint.lintFiles(['*.js', 'api/**/*.js', 'pages/**/*.js', 'journeys/**/*.js']);
   for (const r of own)
     for (const msg of r.messages)
       results.push(`${path.relative(process.cwd(), r.filePath)}:${msg.line}: [${msg.ruleId || 'parse'}] ${msg.message}`);
