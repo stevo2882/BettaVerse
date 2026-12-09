@@ -55,13 +55,21 @@ jobs:
           ctest --test-dir build-asan --output-on-failure
   coverage:
     runs-on: ubuntu-latest
-    env:
-      # one LLVM version for the compiler and the coverage tools (profiles are version-specific)
-      CXX: clang++-18
-      LLVM_PROFDATA: llvm-profdata-18
-      LLVM_COV: llvm-cov-18
     steps:
       - uses: actions/checkout@v4
+      - name: Pick one LLVM version for the compiler and the coverage tools
+        # profiles are version-specific: the newest clang++-NN with llvm-profdata-NN and
+        # llvm-cov-NN beside it, else the distribution's clang and llvm
+        run: |
+          for v in $(ls /usr/bin/clang++-* 2>/dev/null | sed "s/.*-//" | sort -rn); do
+            if [ -x /usr/bin/llvm-profdata-$v ] && [ -x /usr/bin/llvm-cov-$v ]; then
+              { echo "CXX=clang++-$v"; echo "LLVM_PROFDATA=llvm-profdata-$v"; echo "LLVM_COV=llvm-cov-$v"; } >> "$GITHUB_ENV"
+              echo "using LLVM $v"; exit 0
+            fi
+          done
+          sudo apt-get update -q && sudo apt-get install -y -q clang llvm
+          { echo "CXX=clang++"; echo "LLVM_PROFDATA=llvm-profdata"; echo "LLVM_COV=llvm-cov"; } >> "$GITHUB_ENV"
+          clang++ --version | head -1
       - name: Host-test coverage against coverage-baseline.json
         working-directory: firmware/tests
         run: |
