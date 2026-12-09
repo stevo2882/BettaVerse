@@ -191,6 +191,35 @@ static size_t count_ref(const Store& s, const char* ref) {
   return n;
 }
 
+TEST_CASE("regression: a torn line came back after a restart as a different record (void of 1.12 as 1.1)") {
+  TempDir d("aqhq-dur");
+  {
+    Store s;
+    REQUIRE(s.open(d.path.c_str()));   // creates log/
+  }
+  // Twelve readings, then a power cut stopped "V,...,1.12\n" after "1.1". The next record used
+  // to close it with a bare newline, which made "V,...,1.1" a whole line: the restart then
+  // removed reading 1.1 instead of 1.12.
+  std::string log = HEADER;
+  for (int i = 1; i <= 12; i++)
+    log += "R,176700" + std::to_string(1000 + i) + ",3," + std::to_string(i) + ",ph,7." + std::to_string(i % 10) +
+           ",manual,phone,r" + std::to_string(i) + "\n";
+  log += "V,1767002000,3,100,1.1";
+  write_file(seg_path(d.path, 1), log);
+  {
+    Store s;
+    REQUIRE(s.open(d.path.c_str()));
+    CHECK(s.stats().voided == 0);
+    REQUIRE(s.add_care(clock_now(1767002100, 4), "feeding", NAN, nullptr) == AddStatus::Stored);
+  }
+  Store s;
+  REQUIRE(s.open(d.path.c_str()));
+  CHECK(s.stats().voided == 0);           // the torn void stays skipped
+  EntryId first = {1, 1};
+  CHECK(!s.is_voided(first));
+  CHECK(s.stats().records == 13);
+}
+
 TEST_CASE("durability: a reading cut off by a full flash is not counted; the retry stores it once") {
   FailingFlash flash;
   TempDir d("aqhq-dur");
@@ -213,7 +242,7 @@ TEST_CASE("durability: a reading cut off by a full flash is not counted; the ret
   check_same_as_reloaded(s, d.path, clock_now(1201));
 }
 
-TEST_CASE("durability: a write that landed but reported failure is not stored twice by the retry") {
+TEST_CASE("regression: a write that landed but reported failure was stored twice by the retry") {
   FailingFlash flash;
   TempDir d("aqhq-dur");
   Store s;

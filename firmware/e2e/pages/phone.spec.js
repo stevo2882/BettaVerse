@@ -83,7 +83,7 @@ test.describe('Log a reading', () => {
   });
 });
 
-test('the same save again within 2 s reuses its client_ref; a different one gets a new ref', async ({ page }) => {
+test('regression: a double tap on Save stored two readings (the same save within 2 s reuses its client_ref)', async ({ page }) => {
   const seen = await stub(page, '**/api/readings', (route) => route.fulfill({ status: 201, json: { ok: true, duplicate: false } }), 'POST');
   await logPh(page, 7.2);
   await expect(page.locator('#rhint')).toHaveText('Saved');
