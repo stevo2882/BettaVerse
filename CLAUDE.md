@@ -33,6 +33,10 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
   field limits, CSV import edge cases, and randomized export/import round-trips (fixed seed).
   With ASan + UBSan (CI's `sanitizers` job): `cmake -B build-asan -DSANITIZE=address,undefined`,
   then build and ctest `build-asan` the same way. Leak checks only run on Linux (CI).
+  Coverage of the portable files (clang; CI's `coverage` job): `cmake -B build-cov -DCOVERAGE=ON
+  -DCMAKE_CXX_COMPILER=clang++`, build it, then `node ../tools/coverage.js build-cov [--html out]`. It fails if
+  a file's line or branch coverage drops more than 0.5 points below `tests/coverage-baseline.json`: test new
+  code. When coverage rises, rerun with `UPDATE_BASELINE=1` and commit the baseline with the change.
 - ESP32 compile (pinned toolchain in `firmware/.arduino`, same as CI): `firmware/tools/build.sh [sketch]`
 - Flash + serial monitor (needs the board): `firmware/tools/flash.sh [--erase] <sketch> [port]`
   (`--erase` wipes stored readings and the saved Wi-Fi first; never run it unasked)
@@ -69,7 +73,7 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
   `web_pages.h` (phone and setup pages), `partitions.csv`, `config.example.h`
 - `firmware/bringup_test/` : standalone panel/touch/Wi-Fi hardware check (no LVGL)
 - `firmware/tests/` : desktop tests for portable code, against `docs/contract/`; `fixtures/logs/` old logs
-- `firmware/tools/` : `env.sh` (pinned versions, FQBN), `build.sh`, `flash.sh`, `lint.js` (+ `lint.test.js`)
+- `firmware/tools/` : `env.sh` (pinned versions, FQBN), `build.sh`, `flash.sh`, `lint.js` (+ `lint.test.js`), `coverage.js`
 - `firmware/lv_conf.board.h` : the board's LVGL config; `firmware/BRINGUP.md` : day-one checklist
 - `firmware/e2e/` : Playwright tests (`api/`, `pages/`, `journeys/`, `goldens/`; `fixtures.js` starts the
   simulator), `lint-pages.js`

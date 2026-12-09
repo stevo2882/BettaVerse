@@ -53,6 +53,39 @@ jobs:
           cmake -B build-asan -DSANITIZE=address,undefined
           cmake --build build-asan -j
           ctest --test-dir build-asan --output-on-failure
+  coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pick one LLVM version for the compiler and the coverage tools
+        # profiles are version-specific: the newest clang++-NN with llvm-profdata-NN and
+        # llvm-cov-NN beside it, else the distribution's clang and llvm
+        run: |
+          for v in $(ls /usr/bin/clang++-* 2>/dev/null | sed "s/.*-//" | sort -rn); do
+            if [ -x /usr/bin/llvm-profdata-$v ] && [ -x /usr/bin/llvm-cov-$v ]; then
+              { echo "CXX=clang++-$v"; echo "LLVM_PROFDATA=llvm-profdata-$v"; echo "LLVM_COV=llvm-cov-$v"; } >> "$GITHUB_ENV"
+              echo "using LLVM $v"; exit 0
+            fi
+          done
+          sudo apt-get update -q && sudo apt-get install -y -q clang llvm
+          { echo "CXX=clang++"; echo "LLVM_PROFDATA=llvm-profdata"; echo "LLVM_COV=llvm-cov"; } >> "$GITHUB_ENV"
+          clang++ --version | head -1
+      - name: Host-test coverage against coverage-baseline.json
+        working-directory: firmware/tests
+        run: |
+          cmake -B build-cov -DCOVERAGE=ON
+          cmake --build build-cov -j
+          status=0
+          node ../tools/coverage.js build-cov --html build-cov/html > coverage.txt 2>&1 || status=$?
+          cat coverage.txt
+          { echo "### Host-test coverage"; echo '```'; sed -n "/^file /,\$p" coverage.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit $status
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-html
+          path: firmware/tests/build-cov/html
+          if-no-files-found: ignore
   simulator:
     needs: [lint, host-tests]   # both fast (~30 s); skip the slow jobs when either fails
     runs-on: ubuntu-latest

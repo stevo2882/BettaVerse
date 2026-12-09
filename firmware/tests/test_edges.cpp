@@ -450,3 +450,51 @@ TEST_CASE("edges: randomized round-trip: export, import elsewhere, export again 
     CHECK(import_csv(a, second).duplicates == 100);
   }
 }
+
+// ---------------- a big import in pieces ----------------
+// Past 512 new keys the import's duplicate index folds them into its sorted list; rows from
+// before and after the fold must all still be found, within the import and after it.
+TEST_CASE("edges: an import of 1,200 rows in pieces stays deduplicated past the index fold") {
+  TempDir d("aqhq-edges");
+  Store s;
+  REQUIRE(s.open(d.path.c_str()));
+  auto rows = [](int from, int n) {
+    std::vector<ImportRow> v;
+    for (int i = from; i < from + n; i++) {
+      ImportRow r = {};
+      r.type = 'R';
+      r.metric = M_NO3;
+      r.value = (float)(i % 50);
+      r.epoch = 1700000000 + i * 600;
+      v.push_back(r);
+    }
+    return v;
+  };
+  auto count = [](const std::vector<AddStatus>& st, AddStatus want) {
+    int n = 0;
+    for (AddStatus a : st) n += a == want;
+    return n;
+  };
+  std::vector<AddStatus> st;
+  for (int piece = 0; piece < 3; piece++) {   // 400 each: the fold happens in the second piece
+    CAPTURE(piece);
+    REQUIRE(s.import_rows(rows(piece * 400, 400), &st));
+    CHECK(count(st, AddStatus::Stored) == 400);
+  }
+  CHECK(s.stats().records == 1200);
+  // the same file again, still in the same import: every row is already there
+  for (int piece = 0; piece < 3; piece++) {
+    CAPTURE(piece);
+    REQUIRE(s.import_rows(rows(piece * 400, 400), &st));
+    CHECK(count(st, AddStatus::Duplicate) == 400);
+  }
+  // overlapping pieces, one new row at the end
+  REQUIRE(s.import_rows(rows(1000, 201), &st));
+  CHECK(count(st, AddStatus::Duplicate) == 200);
+  CHECK(st[200] == AddStatus::Stored);
+  s.import_end();
+  // a later import rebuilds the index from the log
+  REQUIRE(s.import_rows(rows(0, 500), &st));
+  CHECK(count(st, AddStatus::Duplicate) == 500);
+  CHECK(s.stats().records == 1201);
+}
