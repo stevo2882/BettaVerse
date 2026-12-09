@@ -67,6 +67,11 @@ target_link_libraries(test_durability PRIVATE Threads::Threads)
 target_compile_definitions(test_durability PRIVATE FIXTURES_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
 add_test(NAME durability COMMAND test_durability)
 
+# Edge cases: thresholds from metrics.cpp, entry ids, field limits, CSV, round-trips
+fw_test(test_edges test_edges.cpp ${FW_DIR}/api_json.cpp ${FW_DIR}/store.cpp ${FW_DIR}/metrics.cpp)
+target_link_libraries(test_edges PRIVATE ArduinoJson)
+add_test(NAME edges COMMAND test_edges)
+
 # The phone API routes (web_api.cpp) against a real store
 fw_test(test_web test_web.cpp ${FW_DIR}/web_api.cpp ${FW_DIR}/api_json.cpp ${FW_DIR}/store.cpp
   ${FW_DIR}/metrics.cpp)
@@ -75,7 +80,7 @@ add_test(NAME web COMMAND test_web)
 
 if(SANITIZE)
   # Stack traces for UB reports; leak checks where the platform has them (Linux, not Apple arm64).
-  set_tests_properties(api_json store durability web PROPERTIES ENVIRONMENT
+  set_tests_properties(api_json store durability edges web PROPERTIES ENVIRONMENT
     "UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1;ASAN_OPTIONS=strict_string_checks=1:detect_stack_use_after_return=1:check_initialization_order=1")
 endif()
 
