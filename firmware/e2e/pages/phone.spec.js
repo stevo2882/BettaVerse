@@ -83,6 +83,20 @@ test.describe('Log a reading', () => {
   });
 });
 
+test('the same save again within 2 s reuses its client_ref; a different one gets a new ref', async ({ page }) => {
+  const seen = await stub(page, '**/api/readings', (route) => route.fulfill({ status: 201, json: { ok: true, duplicate: false } }), 'POST');
+  await logPh(page, 7.2);
+  await expect(page.locator('#rhint')).toHaveText('Saved');
+  await reading(page).getByRole('button', { name: 'Save' }).click();   // a second tap, after the reply
+  await expect.poll(() => seen.length).toBe(2);
+  await page.locator('#value').fill('7.3');
+  await reading(page).getByRole('button', { name: 'Save' }).click();
+  await expect.poll(() => seen.length).toBe(3);
+  const refs = seen.map((r) => r.postDataJSON().client_ref);
+  expect(refs[1]).toBe(refs[0]);
+  expect(refs[2]).not.toBe(refs[0]);
+});
+
 test.describe('Summary states', () => {
   test('an empty device', async ({ page }) => {
     await page.goto('/');

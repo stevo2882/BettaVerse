@@ -28,7 +28,8 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
   They use doctest (`TEST_CASE`, `CHECK`; helpers in `tests/support/test_support.h`) and build with
   `-Werror`. One binary's matching cases: `./build/test_store -tc="*void*"`. doctest can't decompose
   `a && b` or ArduinoJson values inside `CHECK`: write `CHECK((a && b))`. `test_web` cases share
-  one store in file order, so run that binary whole.
+  one store in file order, so run that binary whole. `test_durability`: power-loss and full-flash
+  sweeps, v1 log fixtures, threads.
   With ASan + UBSan (CI's `sanitizers` job): `cmake -B build-asan -DSANITIZE=address,undefined`,
   then build and ctest `build-asan` the same way. Leak checks only run on Linux (CI).
 - ESP32 compile (pinned toolchain in `firmware/.arduino`, same as CI): `firmware/tools/build.sh [sketch]`
@@ -64,7 +65,7 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
   `api_json.cpp/.h` (the phone API's JSON), `web_api.cpp/.h` (its routes, portable),
   `web_pages.h` (phone and setup pages), `partitions.csv`, `config.example.h`
 - `firmware/bringup_test/` : standalone panel/touch/Wi-Fi hardware check (no LVGL)
-- `firmware/tests/` : desktop tests for portable code, against `docs/contract/`
+- `firmware/tests/` : desktop tests for portable code, against `docs/contract/`; `fixtures/logs/` old logs
 - `firmware/tools/` : `env.sh` (pinned versions, FQBN), `build.sh`, `flash.sh`, `lint.js` (+ `lint.test.js`)
 - `firmware/lv_conf.board.h` : the board's LVGL config; `firmware/BRINGUP.md` : day-one checklist
 - `firmware/e2e/` : Playwright tests (`api/`, `pages/`, `journeys/`, `goldens/`; `fixtures.js` starts the
@@ -86,7 +87,11 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
   they only become a metric's latest if newer. Keep that in mind when reading the log.
 - Undo / remove appends a `V` record (`Store::void_entry`); never delete or rewrite log lines.
   Entry ids are `segment.line`, so every physical line counts, torn and skipped ones too: keep the
-  numbering in `load_segment`, `read_segment` and `append_line` the same.
+  numbering in `load_segment`, `read_segment` and `append_line` the same. `test_durability` checks
+  this at every byte a power cut or a full flash could stop at (`Store::set_write_fn` is its hook).
+- `firmware/tests/fixtures/logs/` are logs as firmware wrote them: never edit them. A new record
+  type or format version gets a new fixture folder and a "format" test case, so data on boards
+  keeps loading after firmware updates.
 - Changing a JSON format or route means updating `docs/contract/`, `api_json.cpp` / `web_api.cpp`,
   `firmware/tests/`, `firmware/e2e/api/` and `docs/api.md` in the same commit (and `web_pages.h` if the pages use it).
 - Adding a metric touches: `api.h` (`MetricId`), `metrics.cpp` (`SPECS`, incl. its label), `ui.cpp`

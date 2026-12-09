@@ -89,9 +89,12 @@ test('an out-of-range value: the hint says so and nothing is sent', async ({ pag
 });
 
 test('a double tap on Save stores one reading', async ({ page, api }) => {
+  // The simulator can answer between the two taps, so the second may be sent: it reuses
+  // the first one's client_ref and the device stores nothing more.
   await page.locator('#value').fill('7.2');
   await saveButton(page, '#rform').dblclick();
-  await expect(page.locator('#rhint')).toHaveText('Saved');
+  await expect(page.locator('#rhint')).toHaveText(/^(Saved|Already saved)$/);
+  await page.waitForTimeout(500);
   expect(await readings(api)).toHaveLength(1);
 });
 

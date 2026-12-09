@@ -24,7 +24,12 @@
 // Unknown record types are skipped, so later versions can add lines older code ignores
 // (phase 2 firmware skips T lines). Lines are numbered from the header (0); every line
 // counts, also ones that are skipped, so an entry's id (segment.line) never changes.
+// A line cut off by a power cut is skipped; before the next record it is closed off with
+// TORN_TAIL, never a bare newline: its start could be a whole record with a shorter value
+// ("ph,7.25" cut to "ph,7.2"). The extra commas give it 10+ fields, which no v1 record
+// type has (keep it that way), so this and older firmware skip it.
 static const char* HEADER = "#aquarium-hq log v1";
+static const char* TORN_TAIL = ",torn,,,,,,,,\n";
 static const size_t MAX_LINE = 256;
 static const size_t MAX_REFS = 128;
 static const size_t MAX_CLOCKS = 32;   // boots remembered for dating clockless records
@@ -386,21 +391,29 @@ bool Store::append_line(const std::string& line, uint32_t records, EntryId* firs
   std::string out;
   if (new_seg) out = std::string(HEADER) + "\n";
   uint32_t lines = cur_lines_;
-  if (needs_newline_) { out += "\n"; lines++; }   // close off a torn line so this record stands alone
+  if (needs_newline_) { out += TORN_TAIL; lines++; }   // close off a torn line so it never reads as a record
   if (first) { first->seg = cur_seg_; first->line = lines + 1; }
   for (char c : line) lines += c == '\n';
   out += line;
 
   std::string path = segment_path(cur_seg_);
   FILE* f = fopen(path.c_str(), "a");
-  bool ok = f && fwrite(out.data(), 1, out.size(), f) == out.size();
+  bool ok = f && (write_fn_ ? write_fn_(out.data(), out.size(), f) : fwrite(out.data(), 1, out.size(), f)) == out.size();
   if (f) {
     ok = fflush(f) == 0 && ok;
     ok = fsync(fileno(f)) == 0 && ok;
     ok = fclose(f) == 0 && ok;
   }
   io_error_ = !ok;
-  if (!ok) { resync_current(); return false; }
+  if (!ok) {
+    uint32_t seg = cur_seg_, had = cur_lines_;
+    resync_current();
+    // Whole lines can land in a failed write (part of an import batch, or a write whose
+    // fsync / close failed): they're on disk, so count them like the next start would,
+    // or a retry would store them twice.
+    if (cur_seg_ != seg || cur_lines_ > had) reload_after_failure();
+    return false;
+  }
   if (new_seg) { stats_.segments++; segs_.push_back(cur_seg_); }
   cur_writable_ = true;
   needs_newline_ = false;
@@ -433,6 +446,13 @@ void Store::resync_current() {
   cur_size_ = size;
   needs_newline_ = last != '\n';
   cur_lines_ = nl - 1;   // complete lines 0 (header) .. nl - 1; a torn end becomes line nl
+}
+
+// Reads the log again, as a restart would. Kept as is if that fails (storage error stays).
+void Store::reload_after_failure() {
+  Store fresh;
+  if (fresh.open(dir_.substr(0, dir_.size() - 4).c_str())) *this = fresh;   // dir_ is <base>/log
+  io_error_ = true;
 }
 
 AddStatus Store::add_reading(const Now& now, int metric, float value, const char* source_type,
@@ -558,6 +578,7 @@ void Store::snapshot(const Now& now, Snapshot* out) const {
 // ---- history and export: read back from the log files ----
 
 void (*Store::pause_)() = nullptr;
+Store::WriteFn Store::write_fn_ = nullptr;
 
 bool Store::read_segment(uint32_t n, void (*fn)(char* line, uint32_t line_no, void* ctx), void* ctx) const {
   FILE* f = fopen(segment_path(n).c_str(), "r");

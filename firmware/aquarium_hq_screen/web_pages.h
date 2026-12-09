@@ -73,8 +73,13 @@ function fmt(v,m){return m.key=='ph'||m.key=='temperature_f'?(+v).toFixed(1):Str
 function level(m,v){if(v>=m.ok_min&&v<=m.ok_max)return'ok';if(v>=m.warn_min&&v<=m.warn_max)return'warning';return'alert'}
 async function getJSON(u){const r=await fetch(u,{cache:'no-store'});if(!r.ok)throw new Error(r.status);return r.json()}
 function ref(){return Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8)}
+// The same save again within 2 s (a double tap; the device can answer between the taps)
+// reuses its client_ref, so the device stores it once and replies duplicate.
+let LAST={k:'',r:'',t:0};
+function refFor(path,body){const k=path+' '+JSON.stringify(body),t=Date.now();
+ if(k!==LAST.k||t-LAST.t>2000)LAST={k:k,r:ref(),t:t};else LAST.t=t;return LAST.r}
 // POST with a client_ref, retried on network errors and 5xx: the device stores it once.
-async function post(path,body){body.client_ref=ref();let last='';
+async function post(path,body){body.client_ref=refFor(path,body);let last='';
  for(let i=0;i<3;i++){try{const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   const j=await r.json().catch(()=>({}));if(r.ok)return j;last=j.error||('HTTP '+r.status);if(r.status<500)break}
   catch(e){last='no connection'}await new Promise(r=>setTimeout(r,1500))}throw new Error(last)}

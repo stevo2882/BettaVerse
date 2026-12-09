@@ -33,7 +33,13 @@ C,<epoch>,<boot>,<up_s>,<event_type>,<amount>,<client_ref>
 T,<epoch>,<boot>,<up_s>
 V,<epoch>,<boot>,<up_s>,<seg>.<line>
 ```
-- Append-only, flushed and synced per record; a line torn by a power cut is skipped.
+- Append-only, flushed and synced per record; a line torn by a power cut is skipped. The
+  next record first closes it off with `,torn,,,,,,,,` (not a bare newline: its start can
+  look like a whole record with a shorter value). That makes 10+ fields, which no v1 record
+  type has, so every v1 firmware skips it; keep v1 record types under 10 fields.
+- A write that fails can still leave whole lines (part of an import batch, or a record
+  whose fsync failed): the store then reloads the log, so it counts what's on disk and a
+  retry doesn't store it twice.
 - `epoch` is 0 until the clock is set. `boot` (random per boot) and `up_s` give ages
   within one boot without a clock.
 - `T` (clock record, phase 3): written once per boot when NTP first sets the clock; it

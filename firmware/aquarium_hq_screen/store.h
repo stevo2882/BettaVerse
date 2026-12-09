@@ -7,10 +7,12 @@
 //
 // Layout: <base>/log/00000001.log, 00000002.log, ... Each segment starts with a version
 // line and holds one record per line (see store.cpp). Segments roll over at
-// SEGMENT_BYTES. A torn last line (power cut mid-write) is skipped on the next start.
+// SEGMENT_BYTES. A torn last line (power cut mid-write) is skipped on the next start,
+// and closed off so it never reads as a record.
 #include "api.h"
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string>
 #include <vector>
 
@@ -73,6 +75,13 @@ class Store {
   // Default: none (desktop).
   static void set_pause(void (*fn)()) { pause_ = fn; }
 
+  // Tests only: log appends go through fn instead of fwrite, so a test can make a write
+  // stop part way (a full or failing flash). fn writes what it likes of data to f and
+  // returns how many bytes it reports; less than n counts as a failed write, whatever
+  // reached the file. nullptr: fwrite (the board never sets this).
+  using WriteFn = size_t (*)(const void* data, size_t n, FILE* f);
+  static void set_write_fn(WriteFn fn) { write_fn_ = fn; }
+
   // Creates <base_dir>/log if needed and loads the latest state from it.
   bool open(const char* base_dir);
   bool is_open() const { return open_; }
@@ -110,10 +119,10 @@ class Store {
   void trend(const Now& now, int metric, uint32_t window_s, Trend* out) const;
   // CSV import. Rows already in the log (same type, metric or event, time and value: an
   // export of this device, or a file imported before) are Duplicate; bad rows are
-  // Invalid; the rest are stored with source_type "import" in one write, so a power cut
-  // keeps all or none of a batch. status gets one entry per row. Returns false, with
-  // nothing stored, if the write fails. An imported row only shows as a metric's latest
-  // value if it's newer than what's there.
+  // Invalid; the rest are stored with source_type "import" in one write. A power cut or
+  // failed write can keep the first rows of a batch: returns false (rows IoError) if the
+  // write fails, and importing the same rows again stores only the missing ones. An
+  // imported row only shows as a metric's latest value if it's newer than what's there.
   bool import_rows(const std::vector<ImportRow>& rows, std::vector<AddStatus>* status);
   void import_end();   // frees the duplicate index (rebuilt by the next import)
   // Every reading and care event, oldest first; fn returns false to stop early. Voided
@@ -148,6 +157,7 @@ class Store {
   // first (optional): id of the first line written.
   bool append_line(const std::string& line, uint32_t records = 1, EntryId* first = nullptr);
   void resync_current();
+  void reload_after_failure();
   void remember_void(const EntryId& id);
   void rebuild_rec(char type, int metric, const char* event_type, Rec* out) const;
   void rebuild_voided();
@@ -162,6 +172,7 @@ class Store {
   std::string segment_path(uint32_t n) const;
 
   static void (*pause_)();
+  static WriteFn write_fn_;
   bool        open_ = false;
   bool        io_error_ = false;
   std::string dir_;
