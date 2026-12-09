@@ -59,8 +59,8 @@ leaves `NAME-diff.png` beside `NAME.png` (CI uploads them as the `simulator-scre
 artifact). After an intended UI change, `UPDATE_GOLDENS=1 ./smoke.sh` renders each frame twice,
 refuses one that doesn't repeat, rewrites `goldens/`, and removes goldens no shot renders; look
 at the changed PNGs and commit them with the change. Then it checks
-the phone server (page, a POST, the summary and trend, a CSV import round trip, a
-refused pH 15).
+that the phone server serves the page. The API is tested route by route with Playwright in
+`firmware/e2e` (`npm ci && npm test` there; each test starts its own simulator).
 Saving on the Log screen writes to the store after about 0.3 s and updates the Home
 tile, with status from `metrics.cpp`. In `storagefail` the store can't open, so the
 header says "Storage error" and saves fail. Delete `build/sim-data` to start empty.

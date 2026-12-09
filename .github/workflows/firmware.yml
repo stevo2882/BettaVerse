@@ -20,6 +20,16 @@ jobs:
         run: node firmware/tools/lint.js
       - name: Lint self-test (each rule still catches its violation)
         run: node firmware/tools/lint.test.js
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: firmware/e2e/package-lock.json
+      - name: ESLint on the phone pages' scripts (ES2017) and the e2e package
+        working-directory: firmware/e2e
+        run: |
+          npm ci --no-audit --no-fund
+          npm run lint:pages
   host-tests:
     runs-on: ubuntu-latest
     steps:
@@ -57,6 +67,23 @@ jobs:
           cmake --build build -j
       - name: Screenshot every scenario, check the phone server
         run: xvfb-run -a firmware/simulator/smoke.sh firmware/simulator/build/smoke
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: firmware/e2e/package-lock.json
+      # Request client only: no browser download. Each test starts its own simulator
+      # (SDL dummy video driver, so no xvfb).
+      - name: Phone API tests (Playwright, against the simulator's server)
+        working-directory: firmware/e2e
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright test
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: e2e-results
+          path: firmware/e2e/test-results
       - uses: actions/upload-artifact@v4
         if: always()
         with:
