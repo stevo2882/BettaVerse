@@ -31,7 +31,7 @@ async function main() {
   }
   if (!scripts) results.push(`${PAGES}: no <script> blocks found`);
 
-  const own = await eslint.lintFiles(['*.js', 'api/**/*.js', 'pages/**/*.js', 'journeys/**/*.js']);
+  const own = await eslint.lintFiles(['*.js', 'api/**/*.js', 'pages/**/*.js', 'journeys/**/*.js', 'board/**/*.js']);
   for (const r of own)
     for (const msg of r.messages)
       results.push(`${path.relative(process.cwd(), r.filePath)}:${msg.line}: [${msg.ruleId || 'parse'}] ${msg.message}`);
