@@ -1,0 +1,2 @@
+POST /api/wifi
+{"ssid":"Home","password":"secret123","timezone":"UTC0"}GET /api/statusGET /api/wifi/scanGET /api/metricsHEAD /index.htmlGET /generate_204DELETE /api/readings

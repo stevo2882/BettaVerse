@@ -37,6 +37,16 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
   -DCMAKE_CXX_COMPILER=clang++`, build it, then `node ../tools/coverage.js build-cov [--html out]`. It fails if
   a file's line or branch coverage drops more than 0.5 points below `tests/coverage-baseline.json`: test new
   code. When coverage rises, rerun with `UPDATE_BASELINE=1` and commit the baseline with the change.
+  Fuzz targets (`tests/fuzz/`: `fuzz_log` damaged logs, `fuzz_csv` imports, `fuzz_web` phone requests)
+  run their seeds plus 300 fixed mutations as host tests (`fuzz_*_seeds`). Shake one harder without
+  libFuzzer: `./build-asan/replay_log -runs=20000 -seed=3 fuzz/seeds/log` (a failing input is saved as
+  `crash-log-N`). Real libFuzzer: `-DFUZZ=ON -DCMAKE_CXX_COMPILER=clang++` (Linux clang; not Apple's).
+  Data races: `cmake -B build-tsan -DSANITIZE=thread`. A crash or race found this way gets a
+  `TEST_CASE("regression: ...")` at the lowest layer that shows it, with the fix.
+- Nightly CI (`.github/workflows/nightly.yml`, only when main changed): fuzzing 3 min per target
+  (corpus cached), TSan, Firefox (`PW_FIREFOX=1 npx playwright test --project=firefox`), host tests
+  10 times and Playwright 3 times. A crash uploads `fuzz-crash-<target>`: replay it with
+  `build/replay_<target> <file>`.
 - ESP32 compile (pinned toolchain in `firmware/.arduino`, same as CI): `firmware/tools/build.sh [sketch]`
 - Flash + serial monitor (needs the board): `firmware/tools/flash.sh [--erase] <sketch> [port]`
   (`--erase` wipes stored readings and the saved Wi-Fi first; never run it unasked)
@@ -77,7 +87,8 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
   `api_json.cpp/.h` (the phone API's JSON), `web_api.cpp/.h` (its routes, portable),
   `web_pages.h` (phone and setup pages), `partitions.csv`, `config.example.h`
 - `firmware/bringup_test/` : standalone panel/touch/Wi-Fi hardware check (no LVGL)
-- `firmware/tests/` : desktop tests for portable code, against `docs/contract/`; `fixtures/logs/` old logs
+- `firmware/tests/` : desktop tests for portable code, against `docs/contract/`; `fixtures/logs/` old logs;
+  `fuzz/` fuzz targets and their seeds
 - `firmware/tools/` : `env.sh` (pinned versions, FQBN), `build.sh`, `flash.sh`, `board_smoke.sh`, `lint.js` (+ `lint.test.js`), `coverage.js`
 - `firmware/lv_conf.board.h` : the board's LVGL config; `firmware/BRINGUP.md` : day-one checklist
 - `firmware/e2e/` : Playwright tests (`api/`, `pages/`, `journeys/`, `goldens/`; `fixtures.js` starts the
@@ -99,8 +110,10 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
   they only become a metric's latest if newer. Keep that in mind when reading the log.
 - Undo / remove appends a `V` record (`Store::void_entry`); never delete or rewrite log lines.
   Entry ids are `segment.line`, so every physical line counts, torn and skipped ones too: keep the
-  numbering in `load_segment`, `read_segment` and `append_line` the same. `test_durability` checks
-  this at every byte a power cut or a full flash could stop at (`Store::set_write_fn` is its hook).
+  numbering in `load_segment`, `read_segment` and `append_line` the same (both readers use
+  `next_line()`, which also handles NUL bytes). `test_durability` checks this at every byte a power
+  cut or a full flash could stop at (`Store::set_write_fn` is its hook); `fuzz_log` checks it on
+  damaged logs.
 - `firmware/tests/fixtures/logs/` are logs as firmware wrote them: never edit them. A new record
   type or format version gets a new fixture folder and a "format" test case, so data on boards
   keeps loading after firmware updates.

@@ -1,0 +1,156 @@
+name: nightly
+# Slower checks than every PR gets: fuzzing (libFuzzer + ASan + UBSan), ThreadSanitizer,
+# Firefox, and repeated runs to catch flaky tests. Nightly, but only when main has changed
+# (firmware/, docs/contract/ or this file) since the last successful run, so quiet days cost
+# seconds of Actions time. A failure emails whoever last changed this file's schedule.
+# Also runs, with shorter fuzzing, on PRs that change it or the fuzz targets, and by hand
+# (Actions tab, nightly, Run workflow).
+on:
+  schedule:
+    - cron: "17 7 * * *"   # 07:17 UTC
+  workflow_dispatch:
+  pull_request:
+    paths: [".github/workflows/nightly.yml", "firmware/tests/fuzz/**"]
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+  actions: read   # to find the last successful nightly run
+env:
+  FUZZ_SECONDS: ${{ github.event_name == 'pull_request' && '60' || '180' }}
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Anything new since the last successful nightly run?
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.event_name }}" != "schedule" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          last=$(gh run list --repo "${{ github.repository }}" --workflow nightly.yml --branch main \
+                 --status success --limit 20 --json headSha,event \
+                 --jq '[.[] | select(.event == "schedule" or .event == "workflow_dispatch")][0].headSha // ""')
+          if [ -n "$last" ] && git cat-file -e "$last^{commit}" 2>/dev/null &&
+             git diff --quiet "$last" HEAD -- firmware docs/contract .github/workflows/nightly.yml; then
+            echo "nothing changed since $last: skipping"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed since ${last:-the start}: running"
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  fuzz:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [log, csv, web]
+    steps:
+      - uses: actions/checkout@v4
+      - name: clang with libFuzzer
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q clang
+          sudo apt-get install -y -q libclang-rt-dev || true   # libFuzzer's runtime, where it's separate
+          clang++ --version | head -1
+      - name: Build fuzz_${{ matrix.target }}
+        working-directory: firmware/tests
+        run: |
+          cmake -B build-fuzz -DFUZZ=ON -DCMAKE_CXX_COMPILER=clang++
+          cmake --build build-fuzz -j --target fuzz_${{ matrix.target }}
+      # The corpus grows from night to night: each run starts from the last one's.
+      - uses: actions/cache@v4
+        with:
+          path: firmware/tests/corpus
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: fuzz-corpus-${{ matrix.target }}-
+      - name: Fuzz for ${{ env.FUZZ_SECONDS }} s
+        working-directory: firmware/tests
+        run: |
+          t=${{ matrix.target }}
+          mkdir -p corpus/$t seeds crashes
+          cp fuzz/seeds/$t/* seeds/
+          case $t in
+            log) cp fixtures/logs/v1-all-records/log/* seeds/ ;;
+            csv) cp ../../docs/contract/export.csv seeds/ ;;
+          esac
+          ./build-fuzz/fuzz_$t -max_total_time=$FUZZ_SECONDS -max_len=8192 -timeout=10 \
+            -rss_limit_mb=2048 -print_final_stats=1 -artifact_prefix=crashes/ corpus/$t seeds
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          # Reproduce: firmware/tests/build/replay_<target> crash-<...> (then make it a regression test)
+          name: fuzz-crash-${{ matrix.target }}
+          path: firmware/tests/crashes
+          if-no-files-found: ignore
+
+  tsan:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Host tests with ThreadSanitizer, 5 times
+        working-directory: firmware/tests
+        run: |
+          cmake -B build-tsan -DSANITIZE=thread
+          cmake --build build-tsan -j
+          ctest --test-dir build-tsan --output-on-failure --repeat until-fail:5
+
+  repeat:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Host tests, 10 times (a test that fails sometimes is a bug)
+        working-directory: firmware/tests
+        run: |
+          cmake -B build
+          cmake --build build -j
+          ctest --test-dir build --output-on-failure --repeat until-fail:10
+
+  e2e:
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install SDL2
+        run: sudo apt-get update && sudo apt-get install -y libsdl2-dev
+      - name: Build the simulator
+        working-directory: firmware/simulator
+        run: |
+          cmake -B build
+          cmake --build build -j
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: firmware/e2e/package-lock.json
+      - name: Install e2e packages and browsers
+        working-directory: firmware/e2e
+        run: |
+          npm ci --no-audit --no-fund
+          npx playwright install --with-deps chromium webkit firefox
+      - name: Pages and journeys in Firefox
+        working-directory: firmware/e2e
+        run: PW_FIREFOX=1 npx playwright test --project=firefox
+      - name: Every Playwright test 3 times (api, iPhone, Android)
+        if: always()
+        working-directory: firmware/e2e
+        run: npx playwright test --repeat-each=3
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: nightly-e2e-results
+          path: firmware/e2e/test-results

@@ -1,0 +1,5 @@
+#aquarium-hq log v1
+R,0,3,40,ph,7.2,manual,phone,a1
+T,1767283100,3,140
+C,0,3,60,water_change,30,c1
+V,0,3,70,1.2

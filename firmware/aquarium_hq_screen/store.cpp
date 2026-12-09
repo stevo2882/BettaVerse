@@ -31,6 +31,38 @@
 static const char* HEADER = "#aquarium-hq log v1";
 static const char* TORN_TAIL = ",torn,,,,,,,,\n";
 static const size_t MAX_LINE = 256;
+
+// Reads one log line into buf (cap bytes) with fgets, for load_segment and read_segment, so
+// both number lines the same. A line can hold NUL bytes (a damaged flash or card block),
+// where strlen() would stop, so its end is found by its newline. *len: bytes it takes in the
+// file, newline included.
+enum LineKind {
+  LINE_END,       // end of file
+  LINE_OK,        // a complete line (newline replaced by 0)
+  LINE_DAMAGED,   // complete, but holds a NUL byte: counts as a line, can't be read
+  LINE_LONG,      // longer than cap - 2: the rest was skipped; counts as a line
+  LINE_TORN,      // no newline before the end of the file: a write cut short
+};
+static LineKind next_line(FILE* f, char* buf, size_t cap, size_t* len) {
+  memset(buf, 0, cap);   // so the newline found below is this line's, not an older one's
+  if (!fgets(buf, (int)cap, f)) return LINE_END;
+  if (const char* nl = (const char*)memchr(buf, '\n', cap - 1)) {
+    *len = (size_t)(nl - buf) + 1;
+    buf[*len - 1] = 0;
+    return memchr(buf, 0, *len - 1) ? LINE_DAMAGED : LINE_OK;
+  }
+  size_t n = cap - 1;
+  if (!feof(f)) {   // buffer full: skip the rest of the line
+    int c;
+    while ((c = fgetc(f)) != EOF && c != '\n') n++;
+    if (c == '\n') { *len = n + 1; return LINE_LONG; }
+  } else {
+    while (n && !buf[n - 1]) n--;   // (the zeros memset left)
+  }
+  *len = n;
+  return LINE_TORN;
+}
+
 static const size_t MAX_REFS = 128;
 static const size_t MAX_CLOCKS = 32;   // boots remembered for dating clockless records
 
@@ -138,25 +170,20 @@ bool Store::load_segment(uint32_t n) {
   bool first = true, header_ok = false;
   uint32_t size = 0, next_line = 0;
   needs_newline_ = false;
-  while (fgets(buf, sizeof buf, f)) {
-    size_t len = strlen(buf);
+  size_t len;
+  for (LineKind k; (k = ::next_line(f, buf, sizeof buf, &len)) != LINE_END;) {
     size += len;
-    bool complete = len && buf[len - 1] == '\n';
-    if (!complete) {
-      if (len == sizeof buf - 1) {       // over-long line: skip the rest of it
-        int c;
-        while ((c = fgetc(f)) != EOF && c != '\n') size++;
-        if (c == '\n') size++;
-        stats_.skipped_lines++;
-        first = false;
-        next_line++;
-        continue;
-      }
-      needs_newline_ = true;             // torn last line from a power cut
+    if (k == LINE_TORN) {                // torn last line from a power cut
+      needs_newline_ = true;
       stats_.skipped_lines++;
       break;
     }
-    buf[len - 1] = 0;
+    if (k != LINE_OK) {                  // over-long or damaged: skipped, but numbered
+      stats_.skipped_lines++;
+      if (first) break;                  // not our header: leave the segment alone
+      next_line++;
+      continue;
+    }
     uint32_t line_no = next_line++;
     if (first) {
       first = false;
@@ -188,6 +215,9 @@ static char parse_line(char* line, Entry* e) {
   *e = Entry{};   // all zero (memset would trip GCC's -Wclass-memaccess: EntryId has initializers)
   e->type = f[0][0];
   e->epoch = strtoll(f[1], nullptr, 10);
+  // Firmware writes 0 (no clock yet) or a real time. Anything else is a damaged line, and
+  // dating or age sums with it could overflow.
+  if (e->epoch < 0 || e->epoch >= STORE_MAX_EPOCH) return 0;
   e->boot = (uint32_t)strtoul(f[2], nullptr, 10);
   e->up_s = (uint32_t)strtoul(f[3], nullptr, 10);
   if (e->type == 'T') return n == 4 && e->epoch > 0 ? 'T' : 0;
@@ -222,7 +252,13 @@ void Store::apply_line(char* line, const EntryId& id) {
   char t = parse_line(line, &e);
   if (!t) { stats_.skipped_lines++; return; }   // unknown type or field count: newer version
   if (t == 'T') { remember_clock(e.boot, e.epoch - e.up_s); return; }
-  if (t == 'V') { remember_void(e.id); return; }   // open() then fixes latest values
+  if (t == 'V') {
+    // A void always follows the entry it removes. One pointing at its own line or later is
+    // damage (a flipped digit): ignore it, or it would hide whatever is saved there next.
+    if (e.id.seg < id.seg || (e.id.seg == id.seg && e.id.line < id.line)) remember_void(e.id);
+    else stats_.skipped_lines++;
+    return;   // open() then fixes latest values
+  }
   Rec r;
   r.valid = true;
   r.epoch = e.epoch;
@@ -588,19 +624,14 @@ bool Store::read_segment(uint32_t n, void (*fn)(char* line, uint32_t line_no, vo
   char buf[MAX_LINE + 2];
   bool first = true;
   uint32_t next_line = 0;   // numbered as in load_segment
-  while (fgets(buf, sizeof buf, f)) {
-    size_t len = strlen(buf);
-    if (!len || buf[len - 1] != '\n') {
-      if (len == sizeof buf - 1) {        // over-long line: skip the rest of it
-        int c;
-        while ((c = fgetc(f)) != EOF && c != '\n') {}
-        first = false;
-        next_line++;
-        continue;
-      }
-      break;                              // torn last line
+  size_t len;
+  for (LineKind k; (k = ::next_line(f, buf, sizeof buf, &len)) != LINE_END;) {
+    if (k == LINE_TORN) break;            // torn last line
+    if (k != LINE_OK) {                   // over-long or damaged: skipped, but numbered
+      if (first) { fclose(f); return false; }
+      next_line++;
+      continue;
     }
-    buf[len - 1] = 0;
     uint32_t line_no = next_line++;
     if (first) {
       first = false;
@@ -725,7 +756,7 @@ bool Store::import_rows(const std::vector<ImportRow>& rows, std::vector<AddStatu
   for (size_t i = 0; i < rows.size(); i++) {
     const ImportRow& r = rows[i];
     bool reading = r.type == 'R';
-    if (r.epoch <= 0 || (!reading && r.type != 'C')) continue;
+    if (r.epoch <= 0 || r.epoch >= STORE_MAX_EPOCH || (!reading && r.type != 'C')) continue;
     if (reading && (r.metric < 0 || r.metric >= M_COUNT || !metric_plausible(r.metric, r.value))) continue;
     if (!reading && (!one_of(r.event_type, STORE_CARE_TYPES) ||
                      (r.value == r.value && (r.value < 0 || r.value > 100)))) continue;

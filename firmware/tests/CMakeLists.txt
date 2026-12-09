@@ -3,6 +3,7 @@
 #   ./build/test_store -tc="*void*"   (one binary, matching test cases; -ltc lists them)
 # With sanitizers (memory errors, undefined behaviour; CI runs this too):
 #   cmake -B build-asan -DSANITIZE=address,undefined && cmake --build build-asan -j && ctest --test-dir build-asan --output-on-failure
+# Data races (nightly CI): the same with -B build-tsan -DSANITIZE=thread
 # Coverage of the portable files (clang; CI checks it against coverage-baseline.json):
 #   cmake -B build-cov -DCOVERAGE=ON -DCMAKE_CXX_COMPILER=clang++ && cmake --build build-cov -j && node ../tools/coverage.js build-cov
 cmake_minimum_required(VERSION 3.16)
@@ -11,7 +12,11 @@ set(CMAKE_CXX_STANDARD 17)
 
 option(WERROR "Treat compiler warnings as errors" ON)
 option(COVERAGE "Build with clang source-based coverage (see tools/coverage.js)" OFF)
-set(SANITIZE "" CACHE STRING "Sanitizers to build with, e.g. address,undefined (empty = none)")
+set(SANITIZE "" CACHE STRING "Sanitizers to build with, e.g. address,undefined or thread (empty = none)")
+option(FUZZ "Also build libFuzzer targets fuzz_log, fuzz_csv, fuzz_web (clang with libFuzzer)" OFF)
+if(FUZZ AND NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+  message(FATAL_ERROR "FUZZ needs clang: add -DCMAKE_CXX_COMPILER=clang++")
+endif()
 
 if(SANITIZE)
   # Everything (doctest's main and the firmware sources too). Any UB report fails the test.
@@ -89,6 +94,32 @@ fw_test(test_web test_web.cpp ${FW_DIR}/web_api.cpp ${FW_DIR}/api_json.cpp ${FW_
 target_link_libraries(test_web PRIVATE ArduinoJson)
 add_test(NAME web COMMAND test_web)
 
+# Fuzz targets (fuzz/): the log loader, CSV import and phone requests. Here each runs its seeds
+# plus 300 mutations from a fixed seed (replay_main.cpp), so they build and pass on every PR,
+# under the sanitizers too. -DFUZZ=ON (clang with libFuzzer, Linux) also builds fuzz_<name>
+# for real fuzzing (nightly CI): ./build-fuzz/fuzz_web -max_total_time=180 corpus/ fuzz/seeds/web
+set(FUZZ_DIR "${CMAKE_CURRENT_SOURCE_DIR}/fuzz")
+set(FUZZ_SRCS_log ${FW_DIR}/store.cpp ${FW_DIR}/metrics.cpp)
+set(FUZZ_SRCS_csv ${FW_DIR}/api_json.cpp ${FW_DIR}/store.cpp ${FW_DIR}/metrics.cpp)
+set(FUZZ_SRCS_web ${FW_DIR}/web_api.cpp ${FW_DIR}/api_json.cpp ${FW_DIR}/store.cpp ${FW_DIR}/metrics.cpp)
+set(FUZZ_SEEDS_log ${FUZZ_DIR}/seeds/log ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/logs/v1-all-records/log)
+set(FUZZ_SEEDS_csv ${FUZZ_DIR}/seeds/csv ${CMAKE_CURRENT_SOURCE_DIR}/../../docs/contract/export.csv)
+set(FUZZ_SEEDS_web ${FUZZ_DIR}/seeds/web)
+foreach(t log csv web)
+  add_executable(replay_${t} ${FUZZ_DIR}/fuzz_${t}.cpp ${FUZZ_DIR}/replay_main.cpp ${FUZZ_SRCS_${t}})
+  target_include_directories(replay_${t} PRIVATE ${FW_DIR} ${FUZZ_DIR})
+  target_link_libraries(replay_${t} PRIVATE ArduinoJson)
+  target_compile_options(replay_${t} PRIVATE -Wall -Wextra $<$<BOOL:${WERROR}>:-Werror>)
+  add_test(NAME fuzz_${t}_seeds COMMAND replay_${t} -runs=300 ${FUZZ_SEEDS_${t}})
+  if(FUZZ)
+    add_executable(fuzz_${t} ${FUZZ_DIR}/fuzz_${t}.cpp ${FUZZ_SRCS_${t}})
+    target_include_directories(fuzz_${t} PRIVATE ${FW_DIR} ${FUZZ_DIR})
+    target_link_libraries(fuzz_${t} PRIVATE ArduinoJson)
+    target_compile_options(fuzz_${t} PRIVATE -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all -g -O1)
+    target_link_options(fuzz_${t} PRIVATE -fsanitize=fuzzer,address,undefined)
+  endif()
+endforeach()
+
 if(COVERAGE)
   # One profile per test process (%p), merged by tools/coverage.js.
   set_tests_properties(api_json store durability edges web PROPERTIES ENVIRONMENT
@@ -97,8 +128,9 @@ endif()
 
 if(SANITIZE)
   # Stack traces for UB reports; leak checks where the platform has them (Linux, not Apple arm64).
-  set_tests_properties(api_json store durability edges web PROPERTIES ENVIRONMENT
-    "UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1;ASAN_OPTIONS=strict_string_checks=1:detect_stack_use_after_return=1:check_initialization_order=1")
+  set_tests_properties(api_json store durability edges web fuzz_log_seeds fuzz_csv_seeds fuzz_web_seeds
+    PROPERTIES ENVIRONMENT
+    "UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1;ASAN_OPTIONS=strict_string_checks=1:detect_stack_use_after_return=1:check_initialization_order=1;TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1")
 endif()
 
 # The web pages' JavaScript (web_pages.h): parses, and every id it looks up exists.

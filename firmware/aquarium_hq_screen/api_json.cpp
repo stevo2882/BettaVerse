@@ -374,6 +374,7 @@ int api_csv_import_row(char* line, const CsvColumns& c, ImportRow* out, char* er
   long long e = *ep ? strtoll(ep, &end, 10) : 0;
   out->epoch = (*ep && end && !*end && e > 0) ? (int64_t)e : parse_utc(col(c.time));
   if (out->epoch <= 0) return 0;   // saved before the clock was set: can't be placed
+  if (out->epoch >= STORE_MAX_EPOCH) { copy_str(err, err_len, "time must be before 2100"); return -1; }
 
   const char* what = col(c.what);
   const char* val = col(c.value);

@@ -1,0 +1,4 @@
+POST /api/readings
+{"metric":"ph","value":7.2,"client_ref":"f1"}POST /api/readings
+{"metric":"ph","value":7.2,"client_ref":"f1"}GET /api/readings?metric=ph&limit=5POST /api/void
+{"id":"1.1"}GET /api/summaryGET /api/trend?metric=ph&days=7

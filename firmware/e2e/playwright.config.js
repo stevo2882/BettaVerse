@@ -7,6 +7,7 @@
 //   android   the same in Chromium with an Android profile
 // pages/: the real pages with some API replies stubbed (errors, retries, rare states).
 // journeys/: the real pages against the real simulator, nothing stubbed.
+//   firefox   pages/ and journeys/ in Firefox, only when PW_FIREFOX=1 (nightly CI)
 //   board     board/ against a real board, only when BOARD_URL is set (tools/board_smoke.sh);
 //             one request at a time. Never in CI or plain npm test.
 const { defineConfig, devices } = require('@playwright/test');
@@ -27,6 +28,9 @@ module.exports = defineConfig({
     { name: 'api', testMatch: /api\/.*\.spec\.js$/ },
     { name: 'iphone', testMatch: browserTests, use: { ...devices['iPhone 13'] } },
     { name: 'android', testMatch: browserTests, use: { ...devices['Pixel 7'] } },
+    ...(process.env.PW_FIREFOX === '1'
+      ? [{ name: 'firefox', testMatch: browserTests, use: { ...devices['Desktop Firefox'], viewport: { width: 412, height: 915 } } }]
+      : []),
     ...(process.env.BOARD_URL
       ? [{ name: 'board', testMatch: /board\/.*\.spec\.js$/, timeout: 120000, use: { ...devices['Pixel 7'], baseURL: process.env.BOARD_URL } }]
       : []),

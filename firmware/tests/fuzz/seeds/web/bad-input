@@ -1,0 +1,4 @@
+GET /api/readings?limit=%zz&metric=POST /api/readings
+["ph",7]POST /api/readings
+{"metric":"ph","value":1e99}POST /api/void
+{"id":"99999999.4294967295"}

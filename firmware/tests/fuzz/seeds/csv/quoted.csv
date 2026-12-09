@@ -1,0 +1,6 @@
+"type","metric_or_event","value","epoch"
+"reading","nitrate_ppm","15","1767283200"
+"care","feeding","",1767283260
+reading,ph,"7,2",1767283320
+reading,tds_ppm,100,1767283380
+
