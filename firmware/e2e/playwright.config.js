@@ -7,6 +7,8 @@
 //   android   the same in Chromium with an Android profile
 // pages/: the real pages with some API replies stubbed (errors, retries, rare states).
 // journeys/: the real pages against the real simulator, nothing stubbed.
+//   board     board/ against a real board, only when BOARD_URL is set (tools/board_smoke.sh);
+//             one request at a time. Never in CI or plain npm test.
 const { defineConfig, devices } = require('@playwright/test');
 
 const browserTests = /(pages|journeys)\/.*\.spec\.js$/;
@@ -14,6 +16,7 @@ const browserTests = /(pages|journeys)\/.*\.spec\.js$/;
 module.exports = defineConfig({
   testDir: '.',
   fullyParallel: true,
+  workers: process.env.BOARD_URL ? 1 : undefined,
   forbidOnly: !!process.env.CI,
   retries: 0,                      // a flaky test is a bug to fix, not to retry
   timeout: 30000,
@@ -24,5 +27,8 @@ module.exports = defineConfig({
     { name: 'api', testMatch: /api\/.*\.spec\.js$/ },
     { name: 'iphone', testMatch: browserTests, use: { ...devices['iPhone 13'] } },
     { name: 'android', testMatch: browserTests, use: { ...devices['Pixel 7'] } },
+    ...(process.env.BOARD_URL
+      ? [{ name: 'board', testMatch: /board\/.*\.spec\.js$/, timeout: 120000, use: { ...devices['Pixel 7'], baseURL: process.env.BOARD_URL } }]
+      : []),
   ],
 });

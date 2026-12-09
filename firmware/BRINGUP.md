@@ -220,6 +220,20 @@ Note anything that differed (colour order, touch mapping, USB edge, flush time, 
 which phones open the setup page and `aquarium.local`, memory numbers) in an issue or PR,
 then update `firmware/README.md` "Verified" with what was checked on the real board.
 
+## 10. Release check (every release, after day one)
+Steps 0-9 are for a new board. After that, run the release check before tagging a release
+and after any change to `net_local.cpp`, `api_local.cpp`, the `.ino`, `partitions.csv` or
+the LVGL config (`lv_conf.board.h`):
+
+1. Flash the commit (`firmware/tools/flash.sh aquarium_hq_screen`; never `--erase` for this).
+2. `firmware/tools/board_smoke.sh --record --writes` (add the IP if `aquarium.local` doesn't
+   resolve). It checks the API, the export and the phone page over Wi-Fi, saves and removes
+   one reading and one care event, and writes `docs/test-runs/<date>-<commit>.md`.
+3. Go through that file's checklist on the board (touch, fonts, Undo, Wi-Fi drop, clock,
+   power cut, memory), add notes, and commit it with the release.
+
+The checklist itself is `docs/test-runs/TEMPLATE.md`.
+
 **Starting over**: `firmware/tools/flash.sh --erase aquarium_hq_screen` deletes every
 stored reading and the saved Wi-Fi network and timezone. Download the CSV first, then
 after setup use **Import a CSV** on the phone page to put the readings back (they show

@@ -40,6 +40,11 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
 - ESP32 compile (pinned toolchain in `firmware/.arduino`, same as CI): `firmware/tools/build.sh [sketch]`
 - Flash + serial monitor (needs the board): `firmware/tools/flash.sh [--erase] <sketch> [port]`
   (`--erase` wipes stored readings and the saved Wi-Fi first; never run it unasked)
+- Board smoke test (needs the board on the home network; never CI): `firmware/tools/board_smoke.sh
+  [--writes] [--record] [host]` (default `aquarium.local`; local hosts only). Read-only unless `--writes`,
+  which saves, retries and removes one reading and one care event (`smoke-<time>`). `--record` writes
+  `docs/test-runs/<date>-<commit>.md` with the release checklist (`docs/test-runs/TEMPLATE.md`) to tick.
+  Its tests are `firmware/e2e/board/` (the `board` project, only when `BOARD_URL` is set).
 - Host tests include `pages` (needs node): `web_pages.h` scripts parse and every `$('id')` exists.
 - Playwright tests (plain JS, dev-only; build the simulator first):
   `cd firmware/e2e && npm ci && npx playwright install chromium webkit && npm test`. Each test starts
@@ -73,7 +78,7 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
   `web_pages.h` (phone and setup pages), `partitions.csv`, `config.example.h`
 - `firmware/bringup_test/` : standalone panel/touch/Wi-Fi hardware check (no LVGL)
 - `firmware/tests/` : desktop tests for portable code, against `docs/contract/`; `fixtures/logs/` old logs
-- `firmware/tools/` : `env.sh` (pinned versions, FQBN), `build.sh`, `flash.sh`, `lint.js` (+ `lint.test.js`), `coverage.js`
+- `firmware/tools/` : `env.sh` (pinned versions, FQBN), `build.sh`, `flash.sh`, `board_smoke.sh`, `lint.js` (+ `lint.test.js`), `coverage.js`
 - `firmware/lv_conf.board.h` : the board's LVGL config; `firmware/BRINGUP.md` : day-one checklist
 - `firmware/e2e/` : Playwright tests (`api/`, `pages/`, `journeys/`, `goldens/`; `fixtures.js` starts the
   simulator), `lint-pages.js`
@@ -144,7 +149,8 @@ Claude Code can run the firmware host tests, compile both sketches for the ESP32
 (`firmware/tools/build.sh`, needs `brew install arduino-cli`), and build/launch the simulator.
 It cannot flash or run the board unless one is plugged in. Never claim firmware was tested on
 hardware; say what was verified (host tests, ESP32 compile, simulator) and what still needs a
-real-board check (BRINGUP.md).
+real-board check (BRINGUP.md). After a change to `net_local.cpp`, `api_local.cpp`, the `.ino`,
+`partitions.csv` or the LVGL config, say the release check (BRINGUP.md section 10) is due.
 
 ## Git
 Small, focused commits. Use a branch and open a PR for each feature. Describe what was verified.
