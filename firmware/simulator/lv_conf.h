@@ -33,6 +33,7 @@
 
 /* For AQUARIUM_SCREENSHOT. */
 #define LV_USE_SNAPSHOT 1
+#define LV_USE_LODEPNG 1      // PNG screenshots and golden-image compares (main.cpp); simulator only
 
 #define LV_USE_LOG 1
 #define LV_LOG_LEVEL LV_LOG_LEVEL_WARN
