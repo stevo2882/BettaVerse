@@ -5,7 +5,10 @@
 //   AQUARIUM_SCENARIO   ok | warning | alert | empty | offline | storagefail | noclock | setup  (see sim_api.cpp)
 //   AQUARIUM_HTTP_PORT  phone page / API port (default 8080, 0 = off)
 //   AQUARIUM_SCREEN     home (default) | trends | log | settings   - screen to open on
-//   AQUARIUM_SCREENSHOT path.bmp               - render, save the frame, and exit
+//   AQUARIUM_SCREENSHOT path.png | path.bmp    - render, save the frame, and exit
+//   AQUARIUM_GOLDEN     golden.png             - then compare it pixel for pixel: exit 3 if any
+//                                                 pixel differs (writes path-diff.png), 4 if the
+//                                                 golden is missing
 //   AQUARIUM_TAPS       "Fed;wait;Undo"        - steps before the screenshot, 300 ms apart:
 //                         a button's text (its label, icon left out), "x,y" (a point), or
 //                         "wait" (do nothing for one step). A text that matches no visible,
@@ -27,6 +30,9 @@
 #include "api.h"
 #include "ui.h"
 #include "sim_http.h"
+#define LODEPNG_NO_COMPILE_CPP   // LVGL builds lodepng as C: only its C API exists
+#include "src/libs/lodepng/lodepng.h"
+#include <strings.h>
 
 static const int W = 320, H = 480;
 static const uint32_t TICK_MS = 5;        // virtual time per loop step (screenshot mode)
@@ -119,23 +125,134 @@ static std::vector<std::string> split_steps(const char* s) {
   return out;
 }
 
-static bool save_bmp(const char* path) {
+// The active screen as RGBA pixels (top row first).
+struct Frame {
+  uint32_t w = 0, h = 0;
+  std::vector<uint8_t> rgba;
+};
+
+static bool capture(Frame* f) {
   lv_draw_buf_t* buf = lv_snapshot_take(lv_screen_active(), LV_COLOR_FORMAT_ARGB8888);
   if (!buf) return false;
-  FILE* f = fopen(path, "wb");
-  if (!f) { lv_draw_buf_destroy(buf); return false; }
-  const uint32_t w = buf->header.w, h = buf->header.h, stride = buf->header.stride;
-  const uint32_t data = w * h * 4, file = 54 + data;
-  uint8_t hdr[54] = {'B', 'M'};
-  auto put32 = [&](int off, uint32_t v) { memcpy(hdr + off, &v, 4); };
-  put32(2, file);  put32(10, 54);  put32(14, 40);
-  put32(18, w);    put32(22, (uint32_t)-(int32_t)h);   // negative height = top-down rows
-  hdr[26] = 1;     hdr[28] = 32;   put32(34, data);
-  fwrite(hdr, 1, sizeof hdr, f);
-  for (uint32_t y = 0; y < h; y++) fwrite(buf->data + y * stride, 1, w * 4, f);  // BGRA, as BMP wants
-  fclose(f);
+  f->w = buf->header.w;
+  f->h = buf->header.h;
+  f->rgba.resize((size_t)f->w * f->h * 4);
+  for (uint32_t y = 0; y < f->h; y++)
+    for (uint32_t x = 0; x < f->w; x++) {
+      const uint8_t* p = buf->data + y * buf->header.stride + x * 4;   // B G R A
+      uint8_t* q = &f->rgba[((size_t)y * f->w + x) * 4];
+      q[0] = p[2]; q[1] = p[1]; q[2] = p[0]; q[3] = p[3];
+    }
   lv_draw_buf_destroy(buf);
   return true;
+}
+
+static bool write_file(const char* path, const void* data, size_t n) {
+  FILE* f = fopen(path, "wb");
+  if (!f) return false;
+  bool ok = fwrite(data, 1, n, f) == n;
+  return fclose(f) == 0 && ok;
+}
+
+static bool read_file(const char* path, std::vector<uint8_t>* out) {
+  FILE* f = fopen(path, "rb");
+  if (!f) return false;
+  uint8_t buf[65536];
+  size_t n;
+  out->clear();
+  while ((n = fread(buf, 1, sizeof buf, f)) > 0) out->insert(out->end(), buf, buf + n);
+  fclose(f);
+  return true;
+}
+
+static bool ends_with(const char* s, const char* suffix) {
+  size_t a = strlen(s), b = strlen(suffix);
+  return a >= b && !strcasecmp(s + a - b, suffix);
+}
+
+// 32-bit BMP (BGRA, top-down rows).
+static bool save_bmp(const char* path, const Frame& fr) {
+  const uint32_t data = fr.w * fr.h * 4, file = 54 + data;
+  std::vector<uint8_t> out(54 + data);
+  uint8_t* hdr = out.data();
+  auto put32 = [&](int off, uint32_t v) { memcpy(hdr + off, &v, 4); };
+  hdr[0] = 'B'; hdr[1] = 'M';
+  put32(2, file);  put32(10, 54);  put32(14, 40);
+  put32(18, fr.w); put32(22, (uint32_t)-(int32_t)fr.h);   // negative height = top-down rows
+  hdr[26] = 1;     hdr[28] = 32;   put32(34, data);
+  for (size_t i = 0; i < (size_t)fr.w * fr.h; i++) {
+    const uint8_t* p = &fr.rgba[i * 4];
+    uint8_t* q = hdr + 54 + i * 4;
+    q[0] = p[2]; q[1] = p[1]; q[2] = p[0]; q[3] = p[3];
+  }
+  return write_file(path, out.data(), out.size());
+}
+
+// PNG through the lodepng that LVGL bundles (LV_USE_LODEPNG; it allocates with lv_malloc).
+static bool save_png(const char* path, const Frame& fr) {
+  unsigned char* png = nullptr;
+  size_t n = 0;
+  bool ok = lodepng_encode32(&png, &n, fr.rgba.data(), fr.w, fr.h) == 0 && write_file(path, png, n);
+  lv_free(png);
+  return ok;
+}
+
+static bool save_frame(const char* path, const Frame& fr) {
+  return ends_with(path, ".bmp") ? save_bmp(path, fr) : save_png(path, fr);
+}
+
+// Compares the frame with a golden PNG, pixel for pixel (frames repeat exactly, on macOS
+// and Linux alike, so no tolerance). On a mismatch, writes <shot>-diff.png: changed pixels
+// red, the rest dimmed. Returns 0 same, 3 different, 4 golden missing or unreadable.
+static int compare_golden(const char* golden, const Frame& fr, const char* shot) {
+  std::vector<uint8_t> file;
+  if (!read_file(golden, &file)) {
+    fprintf(stderr, "No golden image %s (UPDATE_GOLDENS=1 smoke.sh writes it)\n", golden);
+    return 4;
+  }
+  // LVGL's lodepng returns an lv_draw_buf_t (RGBA rows, stride 4*w) cast to unsigned char*.
+  unsigned char* out = nullptr;
+  unsigned w = 0, h = 0;
+  if (lodepng_decode32(&out, &w, &h, file.data(), file.size()) != 0 || !out) {
+    fprintf(stderr, "Golden image %s isn't a readable PNG\n", golden);
+    if (out) lv_draw_buf_destroy((lv_draw_buf_t*)out);
+    return 4;
+  }
+  lv_draw_buf_t* gbuf = (lv_draw_buf_t*)out;
+  const uint8_t* img = gbuf->data;
+  if (w != fr.w || h != fr.h) {
+    fprintf(stderr, "Golden image %s is %ux%u, the frame is %ux%u\n", golden, w, h, fr.w, fr.h);
+    lv_draw_buf_destroy(gbuf);
+    return 3;
+  }
+  Frame d = fr;
+  size_t changed = 0;
+  uint32_t x0 = w, y0 = h, x1 = 0, y1 = 0;
+  for (uint32_t y = 0; y < h; y++)
+    for (uint32_t x = 0; x < w; x++) {
+      size_t i = ((size_t)y * w + x) * 4;
+      uint8_t* q = &d.rgba[i];
+      if (memcmp(img + i, &fr.rgba[i], 4) != 0) {
+        changed++;
+        if (x < x0) x0 = x;
+        if (y < y0) y0 = y;
+        if (x > x1) x1 = x;
+        if (y > y1) y1 = y;
+        q[0] = 255; q[1] = 0; q[2] = 0; q[3] = 255;
+      } else {
+        uint8_t g = (uint8_t)((q[0] + q[1] + q[2]) / 9);
+        q[0] = q[1] = q[2] = g; q[3] = 255;
+      }
+    }
+  lv_draw_buf_destroy(gbuf);
+  if (!changed) return 0;
+  std::string diff = shot;
+  size_t dot = diff.find_last_of('.');
+  diff = (dot == std::string::npos ? diff : diff.substr(0, dot)) + "-diff.png";
+  bool saved = save_png(diff.c_str(), d);
+  fprintf(stderr, "%zu pixels differ from %s (x %u-%u, y %u-%u)%s%s\n", changed, golden, x0, x1, y0, y1,
+          saved ? "; diff: " : "", saved ? diff.c_str() : "");
+  return 3;
 }
 
 int main(int, char**) {
@@ -170,9 +287,12 @@ int main(int, char**) {
       done++;
     }
     if (shot && t >= shot_at) {
-      bool ok = save_bmp(shot);
+      Frame fr;
+      bool ok = capture(&fr) && save_frame(shot, fr);
       fprintf(ok ? stdout : stderr, ok ? "Saved %s\n" : "Failed to save %s\n", shot);
-      return ok ? 0 : 1;
+      if (!ok) return 1;
+      const char* golden = getenv("AQUARIUM_GOLDEN");
+      return golden && *golden ? compare_golden(golden, fr, shot) : 0;
     }
     if (g_virtual) g_vtick += TICK_MS;
     else SDL_Delay(idle < 5 ? idle : 5);
