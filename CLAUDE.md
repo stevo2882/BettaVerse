@@ -41,8 +41,8 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
   run their seeds plus 300 fixed mutations as host tests (`fuzz_*_seeds`). Shake one harder without
   libFuzzer: `./build-asan/replay_log -runs=20000 -seed=3 fuzz/seeds/log` (a failing input is saved as
   `crash-log-N`). Real libFuzzer: `-DFUZZ=ON -DCMAKE_CXX_COMPILER=clang++` (Linux clang; not Apple's).
-  Data races: `cmake -B build-tsan -DSANITIZE=thread`. A crash or race found this way gets a
-  `TEST_CASE("regression: ...")` at the lowest layer that shows it, with the fix.
+  Data races: `cmake -B build-tsan -DSANITIZE=thread`. A crash or race found this way is a bug:
+  regression test and fix (see "Checks for each change").
 - Nightly CI (`.github/workflows/nightly.yml`, only when main changed): fuzzing 3 min per target
   (corpus cached), TSan, Firefox (`PW_FIREFOX=1 npx playwright test --project=firefox`), host tests
   10 times and Playwright 3 times. A crash uploads `fuzz-crash-<target>`: replay it with
@@ -75,9 +75,33 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
   `docs/api.md` table, the 405 list and both test suites agree), sketch names. After changing `lint.js`,
   run `node firmware/tools/lint.test.js`.
   A PR touching `partitions.csv` also needs the `partitions-change` label (`partitions.yml`).
-- Rebuild the simulator after editing `ui.cpp` or `web_pages.h` (then run smoke.sh / the Playwright tests), run the host tests after editing
-  portable code (`metrics.cpp`, `store.cpp`, `api_json.cpp`, `web_api.cpp`), and run `build.sh`
-  before committing firmware. Run the lint before committing anything under `firmware/`.
+
+## Checks for each change
+Run the lint (`node firmware/tools/lint.js`) before committing anything under `firmware/`, and
+`build.sh` before committing firmware. Then, by what changed (commands above):
+
+| Change | Run locally | CI adds |
+|---|---|---|
+| Portable C++ (`metrics`, `store`, `api_json`, `web_api`) | host tests, ASan build | sanitizers, coverage ratchet, ESP32 compile; nightly fuzz, TSan |
+| Log format or reading (`store.cpp`) | the above, `-tc="*durability*"`, a `replay_log -runs=20000` | the same; a new record type also needs a fixture folder |
+| A route or JSON format | host tests, Playwright `api` | lint `routes`/`contract` rules |
+| `ui.cpp` | rebuild the simulator, `smoke.sh` (goldens) | smoke, journeys incl. the screen golden |
+| `web_pages.h` | `npm run lint:pages`, Playwright `api` + `android` | WebKit (iPhone); nightly Firefox |
+| `net_local.cpp`, `api_local.cpp`, `.ino`, `partitions.csv`, LVGL config | `build.sh` | ESP32 compile only: the release check on the board is due (BRINGUP.md 10) |
+| `lint.js`, workflows, test tools | `node firmware/tools/lint.test.js`; for a workflow, its first run on the PR | |
+
+**Every bug fix adds a test** at the lowest layer that shows the bug (host test before
+Playwright, Playwright before the board), named after the bug:
+`TEST_CASE("regression: <what went wrong>")` or `test('regression: ...')`. It must fail without
+the fix: check that (revert the fix, run it, restore) before committing. After restoring, `touch`
+the file before rebuilding: make can miss a change within the same second and keep the reverted
+build. Crashes from fuzzing
+and races from TSan are bugs like any other.
+
+**Flaky tests are bugs.** Retries stay 0 (Playwright and ctest). A test that fails only
+sometimes (often found by the nightly repeats) is fixed in its own PR. If it can't be fixed
+yet, disable it (`test.fixme(...)`, or doctest `* doctest::skip()`) with a link to an open
+issue saying why; never rerun until it passes.
 
 ## Layout
 - `firmware/aquarium_hq_screen/` : `.ino` (display, touch, LVGL setup), `ui.cpp` (screens),
@@ -166,4 +190,6 @@ real-board check (BRINGUP.md). After a change to `net_local.cpp`, `api_local.cpp
 `partitions.csv` or the LVGL config, say the release check (BRINGUP.md section 10) is due.
 
 ## Git
-Small, focused commits. Use a branch and open a PR for each feature. Describe what was verified.
+Small, focused commits. Use a branch and open a PR for each feature, based on main. Describe what
+was verified, following `.github/pull_request_template.md` (what changed, bugs fixed with their
+regression tests, what was verified, what still needs the board).

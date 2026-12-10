@@ -255,15 +255,17 @@ TEST_CASE("edges: CSV rows: CRLF, quotes, spaces, units, values") {
   CHECK(r.value == 30);
 }
 
-TEST_CASE("edges: CSV times: epoch first, then time_utc; leap days, year ends, bad dates, offsets") {
-  const CsvColumns c = columns("time_utc,epoch,type,metric_or_event,value");
+// A pH row with this time_utc (and epoch): its time, 0 if undated, -1 if rejected.
+static int64_t when(const char* time_utc, const char* epoch = "") {
+  static const CsvColumns c = columns("time_utc,epoch,type,metric_or_event,value");
+  char text[160];
+  snprintf(text, sizeof text, "%s,%s,reading,ph,7", time_utc, epoch);
   ImportRow r;
-  auto when = [&](const char* time_utc, const char* epoch = "") -> int64_t {
-    char text[160];
-    snprintf(text, sizeof text, "%s,%s,reading,ph,7", time_utc, epoch);
-    int got = row(c, text, &r);
-    return got == 1 ? r.epoch : got == 0 ? 0 : -1;
-  };
+  int got = row(c, text, &r);
+  return got == 1 ? r.epoch : got == 0 ? 0 : -1;
+}
+
+TEST_CASE("edges: CSV times: epoch first, then time_utc; leap days, year ends, bad dates, offsets") {
   CHECK(when("2026-01-01T16:00:00Z") == 1767283200);
   CHECK(when("2026-01-01 16:00:00") == 1767283200);
   CHECK(when("1970-01-01T00:00:01Z") == 1);
@@ -274,7 +276,6 @@ TEST_CASE("edges: CSV times: epoch first, then time_utc; leap days, year ends, b
   CHECK(when("2099-12-31T23:59:59Z") == STORE_MAX_EPOCH - 1);
   CHECK(when("2100-01-01T00:00:00Z") == -1);            // stored times end at 2100
   CHECK(when("", "4102444800") == -1);
-  CHECK(when("2100-02-29T00:00:00Z") == 0);             // 2100 isn't a leap year: no such day
   CHECK(when("2026-01-01T16:00:00Z", "1767000000") == 1767000000);   // epoch wins
   CHECK(when("2026-01-01T16:00:00Z", "1.7673E+09") == 1767283200);   // a spreadsheet's epoch: use time_utc
   // times that can't be placed are undated (skipped), not misplaced
@@ -282,18 +283,23 @@ TEST_CASE("edges: CSV times: epoch first, then time_utc; leap days, year ends, b
   CHECK(when("2026-01-01") == 0);
   CHECK(when("01/01/2026 16:00") == 0);
   CHECK(when("2026-13-01T00:00:00Z") == 0);
-  CHECK(when("2026-02-30T00:00:00Z") == 0);   // no such day
-  CHECK(when("2025-02-29T00:00:00Z") == 0);   // not a leap year
-  CHECK(when("2026-04-31T00:00:00Z") == 0);
   CHECK(when("2026-01-01T24:00:00Z") == 0);
-  // a UTC offset is applied (16:00 at +05:00 is 11:00 UTC); anything else after the time is refused
-  CHECK(when("2026-01-01T16:00:00+05:00") == 1767283200 - 5 * 3600);
-  CHECK(when("2026-01-01T16:00:00-0330") == 1767283200 + 3 * 3600 + 30 * 60);
   CHECK(when("2026-01-01T16:00:00+00:00") == 1767283200);
   CHECK(when("2026-01-01T16:00:00.000Z") == 1767283200);       // JavaScript's toISOString
   CHECK(when("2026-01-01T16:00:00.75+01:00") == 1767283200 - 3600);
   CHECK(when("2026-01-01T16:00:00+15:00") == 0);               // no such offset
   CHECK(when("2026-01-01T16:00:00+05") == 0);
+}
+
+TEST_CASE("regression: CSV import stored impossible dates and ignored what followed the time") {
+  // a day the month doesn't have was rolled into the next month (2026-02-30 became March 2)
+  CHECK(when("2026-02-30T00:00:00Z") == 0);
+  CHECK(when("2025-02-29T00:00:00Z") == 0);   // not a leap year
+  CHECK(when("2026-04-31T00:00:00Z") == 0);
+  CHECK(when("2100-02-29T00:00:00Z") == 0);   // 2100 isn't a leap year
+  // a UTC offset was dropped (stored 5 hours off) and junk after the time was taken as UTC
+  CHECK(when("2026-01-01T16:00:00+05:00") == 1767283200 - 5 * 3600);
+  CHECK(when("2026-01-01T16:00:00-0330") == 1767283200 + 3 * 3600 + 30 * 60);
   CHECK(when("2026-01-01T16:00:00 EST") == 0);
   CHECK(when("2026-01-01T16:00:00Zjunk") == 0);
 }
