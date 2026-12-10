@@ -5,6 +5,10 @@
 
 enum MetricId { M_TEMP, M_PH, M_NH3, M_NO2, M_NO3, M_COUNT };
 
+// The temperature probe (probe.h). NONE: none seen since boot (or none fitted);
+// MISSING: one was seen, but no good sample for a while (unplugged, broken wire).
+enum ProbeState : uint8_t { PROBE_NONE, PROBE_OK, PROBE_MISSING };
+
 struct MetricData {
   bool     valid;
   float    value;
@@ -26,6 +30,7 @@ struct Snapshot {
   char       net_hint[96];           // how to reach it from a phone (one or two lines)
   bool       storage_ok;             // false: flash couldn't be mounted or the last write failed
   bool       clock_ok;               // the clock has been set (NTP)
+  ProbeState probe;                  // PROBE_OK: m[M_TEMP] is its live value (source "sensor")
   int64_t    now_epoch;              // device time when taken (UTC), 0 if not set
   uint32_t   fetched_ms;             // tick when taken, for live-ageing in the UI
 };

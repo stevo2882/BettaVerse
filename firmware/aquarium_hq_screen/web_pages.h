@@ -105,9 +105,10 @@ async function refresh(){try{
  $('tiles').innerHTML=METRICS.map((m,i)=>{const d=s.metrics[m.key];
   if(!d)return`<div class="card tile ${i?'':'wide'}"><div class="l">${m.label}</div><div class="v">--</div><div class="m">No data</div></div>`;
   return`<div class="card tile ${d.status} ${i?'':'wide'}"><div class="l">${m.label} <span class="${d.status}">${d.status.toUpperCase()}</span></div>
-  <div class="v">${fmt(d.value,m)} <small>${m.unit=='pH'?'':m.unit}</small></div><div class="m">${SRC[d.source_type]||d.source_type} - ${age(d.age_seconds)}</div></div>`}).join('');
+  <div class="v">${fmt(d.value,m)} <small>${m.unit=='pH'?'':m.unit}</small></div><div class="m">${m.key=='temperature_f'&&s.probe=='ok'?'Probe - live':(SRC[d.source_type]||d.source_type)+' - '+age(d.age_seconds)}</div></div>`}).join('');
  $('change').textContent='Last water change: '+(s.last_water_change_logged?age(s.last_water_change_age_seconds):'none logged')+'. Last fed: '+(s.last_feeding_logged?age(s.last_feeding_age_seconds):'none logged');
- $('warn').textContent=s.storage_ok?'':'Storage error on the device: saving may fail.';
+ $('warn').textContent=[s.storage_ok?'':'Storage error on the device: saving may fail.',
+  s.probe=='missing'?'Temperature probe not answering: check its plug. The temperature shown is the last stored one.':''].filter(x=>x).join(' ');
  const [r,c]=await Promise.all([getJSON('/api/readings?limit=15'),getJSON('/api/care-events?limit=10')]);
  const rows=r.readings.map(e=>{const m=METRICS.find(x=>x.key==e.metric);return{id:e.id,a:e.age_seconds,t:`${m.label} ${fmt(e.value,m)}${m.unit=='pH'?'':' '+m.unit}`,c:e.status}})
   .concat(c.care_events.map(e=>({id:e.id,a:e.age_seconds,t:(LABEL[e.event_type]||e.event_type)+(e.amount_percent!=null?' '+e.amount_percent+'%':''),c:''})))

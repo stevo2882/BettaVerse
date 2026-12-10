@@ -253,9 +253,30 @@ static void apply_metric(int i, const MetricData& d, uint32_t extra_s) {
   }
 }
 
+// The temperature probe, on the hero's last line: live, or missing (then the value above
+// is the last stored reading, if any).
+static void apply_probe(const Snapshot& s, uint32_t extra_s) {
+  lv_obj_t* meta = g_tile[M_TEMP].meta;
+  lv_obj_set_style_text_color(meta, s.probe == PROBE_MISSING ? C_WARN : C_MUTED, 0);
+  if (s.probe == PROBE_OK) {
+    lv_label_set_text(meta, "Probe - live");
+  } else if (s.probe == PROBE_MISSING) {
+    const MetricData& d = s.m[M_TEMP];
+    char age[16], buf[48];
+    if (!d.valid) snprintf(buf, sizeof buf, LV_SYMBOL_WARNING " Probe missing");
+    else if (!d.age_known) snprintf(buf, sizeof buf, LV_SYMBOL_WARNING " Probe missing - last before restart");
+    else {
+      fmt_age(age, sizeof age, d.age_s + extra_s);
+      snprintf(buf, sizeof buf, LV_SYMBOL_WARNING " Probe missing - last %s ago", age);
+    }
+    lv_label_set_text(meta, buf);
+  }
+}
+
 static void refresh_home(const Snapshot& s) {
   uint32_t extra = s.have_data ? lv_tick_elaps(s.fetched_ms) / 1000 : 0;
   for (int i = 0; i < M_COUNT; i++) apply_metric(i, s.m[i], extra);
+  apply_probe(s, extra);
 
   // Local time (once NTP has set the clock), then the status: storage problems matter
   // most; Wi-Fi is optional (only phones and the clock need it).

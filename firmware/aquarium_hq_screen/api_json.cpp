@@ -49,6 +49,7 @@ std::string api_summary_json(const Snapshot& s, const char* tank_name) {
   put_last(doc, "last_water_change", s.water_change_age_s, s.water_change_age_known);
   put_last(doc, "last_feeding", s.feeding_age_s, s.feeding_age_known);
   doc["storage_ok"] = s.storage_ok;
+  doc["probe"] = s.probe == PROBE_OK ? "ok" : s.probe == PROBE_MISSING ? "missing" : "none";
   doc["clock_set"] = s.clock_ok;
   return to_string(doc);
 }

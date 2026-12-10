@@ -125,6 +125,21 @@ test.describe('Summary states', () => {
     await expect(page.locator('#change')).toHaveText('Last water change: 3 d ago. Last fed: 5 h ago');
   });
 
+  test('a live temperature probe, then a missing one', async ({ page }) => {
+    const s = JSON.parse(readContract('summary_ok.json'));   // probe: ok
+    await stub(page, '**/api/summary', json(200, s));
+    await page.goto('/');
+    const temp = page.locator('#tiles .tile', { hasText: 'Temperature' });
+    await expect(temp.locator('.m')).toHaveText('Probe - live');
+    await expect(page.locator('#warn')).toHaveText('');
+    s.probe = 'missing';
+    s.storage_ok = false;   // the stub sends s as it is at each request
+    await page.reload();
+    await expect(temp.locator('.m')).toHaveText('Sensor - 45 s ago');
+    await expect(page.locator('#warn')).toHaveText('Storage error on the device: saving may fail. ' +
+      'Temperature probe not answering: check its plug. The temperature shown is the last stored one.');
+  });
+
   test('the device not answering shows Offline', async ({ page }) => {
     await stub(page, '**/api/summary', json(500, { ok: false, error: 'x' }));
     await page.goto('/');

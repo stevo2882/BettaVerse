@@ -6,6 +6,11 @@
 #define WIFI_PASS   "your-wifi-password"
 #define SOURCE_ID   "touchscreen"          // source_id stored with readings entered on the screen
 
+// Temperature probe (DS18B20, waterproof): the GPIO its data wire (yellow) is on, with a
+// 4.7k resistor from that pin to 3.3 V; red to 3.3 V, black to GND. -1: no probe.
+// See BRINGUP.md for which pins are free on the board.
+#define PROBE_PIN   -1
+
 // Clock (set over Wi-Fi by NTP). TIMEZONE is a POSIX TZ string; it only changes how
 // times are shown (stored times are UTC). The setup page can change it. Examples:
 //   "EST5EDT,M3.2.0,M11.1.0"  US Eastern      "CST6CDT,M3.2.0,M11.1.0"  US Central

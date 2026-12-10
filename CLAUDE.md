@@ -12,7 +12,8 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
 ## Commands
 - UI simulator (runs the firmware's real `ui.cpp` in an SDL window):
   `cd firmware/simulator && cmake -B build && cmake --build build -j && ./build/aquarium_sim`
-  Try states with `AQUARIUM_SCENARIO=ok|warning|alert|empty|offline|storagefail|noclock|setup`.
+  Try states with `AQUARIUM_SCENARIO=ok|warning|alert|empty|offline|storagefail|noclock|setup|probe|probemissing`
+  (`AQUARIUM_PROBE=1`: a fake temperature probe with saved data too).
   Without a scenario it keeps data in `build/sim-data` (override with `AQUARIUM_DATA`).
   It also serves the phone page and API at `http://localhost:8080` (`AQUARIUM_HTTP_PORT`).
   `AQUARIUM_SCREEN=trends|log|settings`, `AQUARIUM_SCREENSHOT=x.png` (or `.bmp`), `AQUARIUM_TAPS="Fed;wait;Undo"`
@@ -82,7 +83,7 @@ Run the lint (`node firmware/tools/lint.js`) before committing anything under `f
 
 | Change | Run locally | CI adds |
 |---|---|---|
-| Portable C++ (`metrics`, `store`, `api_json`, `web_api`) | host tests, ASan build | sanitizers, coverage ratchet, ESP32 compile; nightly fuzz, TSan |
+| Portable C++ (`metrics`, `store`, `api_json`, `web_api`, `probe`) | host tests, ASan build | sanitizers, coverage ratchet, ESP32 compile; nightly fuzz, TSan |
 | Log format or reading (`store.cpp`) | the above, `-tc="*durability*"`, a `replay_log -runs=20000` | the same; a new record type also needs a fixture folder |
 | A route or JSON format | host tests, Playwright `api` | lint `routes`/`contract` rules |
 | `ui.cpp` | rebuild the simulator, `smoke.sh` (goldens) | smoke, journeys incl. the screen golden |
@@ -105,9 +106,10 @@ issue saying why; never rerun until it passes.
 
 ## Layout
 - `firmware/aquarium_hq_screen/` : `.ino` (display, touch, LVGL setup), `ui.cpp` (screens),
-  `api.h` (what the UI sees), `api_local.cpp` (board data task: LittleFS, save queue),
+  `api.h` (what the UI sees), `api_local.cpp` (board data task: LittleFS, save queue; probe task),
   `net_local.cpp` (board: Wi-Fi, setup hotspot, mDNS, NTP, web server), `local.h` (glue between
-  the two), `metrics.cpp/.h` (thresholds, single source), `store.cpp/.h` (on-device log, portable),
+  the two), `metrics.cpp/.h` (thresholds, single source), `probe.cpp/.h` (temperature probe logic, portable),
+  `store.cpp/.h` (on-device log, portable),
   `api_json.cpp/.h` (the phone API's JSON), `web_api.cpp/.h` (its routes, portable),
   `web_pages.h` (phone and setup pages), `partitions.csv`, `config.example.h`
 - `firmware/bringup_test/` : standalone panel/touch/Wi-Fi hardware check (no LVGL)

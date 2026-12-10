@@ -10,7 +10,7 @@ simulator serves the same routes at `http://localhost:8080`.
 |---|---|---|---|
 | GET | `/`, `/index.html` | phone page (the setup page while only the hotspot is up) | |
 | GET | `/setup` | Wi-Fi and timezone setup page | |
-| GET | `/api/summary` | latest value per metric with status and age, last water change and feeding | `summary_ok.json`, `summary_empty.json` |
+| GET | `/api/summary` | latest value per metric with status and age, last water change and feeding, the temperature probe (`probe`) | `summary_ok.json`, `summary_empty.json` |
 | GET | `/api/readings?metric=ph&limit=50` | readings, newest first (`metric` optional, `limit` 1-200, default 50) | `readings_recent.json` |
 | GET | `/api/trend?metric=ph&days=30` | one metric's history for a chart, oldest first (`metric` required, `days` 1-365, default 30). Over 96 readings are averaged into 96 time slices (`averaged`); `min`, `max` and `latest` are the raw readings; `undated` counts entries that can't be placed in time | `trend.json`, `trend_empty.json` |
 | GET | `/api/care-events?limit=50` | water changes, feedings etc., newest first | `care_recent.json` |
@@ -45,6 +45,11 @@ Errors are `{"ok": false, "error": "..."}` (`error.json`) with status 400 (bad i
   line stays, a void record is added after it. A removed entry no longer counts as the
   latest value or last care event (the one before it does), and is left out of the
   history, trends and the CSV export. Importing an old export doesn't bring it back.
+- `probe` in the summary is the temperature probe: `none` (none seen since the device
+  started, or none fitted), `ok` (then `temperature_f` is its live value, `source_type`
+  `sensor`, a few seconds old) or `missing` (it stopped answering: `temperature_f` is the
+  last stored reading). A working probe stores a reading (`source_id`: its address) every
+  15 minutes, or sooner when the temperature moves by 0.5 °F.
 - The CSV's `unit` column is UTF-8 (`°F`); `status` is computed with today's thresholds.
 - Imported readings get `source_type` `import` (their `source_id` is kept) and a
   `client_ref` starting `csv:`. An imported entry only becomes a metric's latest value

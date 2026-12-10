@@ -235,6 +235,7 @@ static void handle_request() {
   fill_net(&env.net);
   env.scan_json = scan_json;
   env.save_wifi = save_wifi;
+  env.probe = local_probe();
 
   WebResponse res;
   uint32_t t0 = millis();   // for the log: how long the store work took (LittleFS speed)

@@ -397,3 +397,20 @@ TEST_CASE("web: a failing flash is a 503 on every save, and nothing is stored") 
   CHECK(call("POST", "/api/import", "type,metric_or_event,value,epoch\nreading,ph,7.3,1733000000\n").status == 200);
   CHECK(g_store.stats().records == records + 2);
 }
+
+TEST_CASE("web: the summary shows a working probe's live temperature, and a missing one") {
+  WebEnv e = env();
+  CHECK(parse(call("GET", "/api/summary", "", e))["probe"] == "none");
+  e.probe = {PROBE_OK, 85.0f, 2, "28ff641e8016034c"};
+  JsonDocument d = parse(call("GET", "/api/summary", "", e));
+  CHECK(d["probe"] == "ok");
+  CHECK(d["metrics"]["temperature_f"]["value"] == 85.0f);
+  CHECK(d["metrics"]["temperature_f"]["source_type"] == "sensor");
+  CHECK(d["metrics"]["temperature_f"]["status"] == "warning");
+  CHECK(d["metrics"]["temperature_f"]["age_seconds"] == 2);
+  CHECK((d["overall_status"] != "unknown"));
+  e.probe.state = PROBE_MISSING;
+  d = parse(call("GET", "/api/summary", "", e));
+  CHECK(d["probe"] == "missing");
+  CHECK((d["metrics"]["temperature_f"]["value"] != 85.0f));   // what's stored, not the last live value
+}

@@ -8,5 +8,6 @@
   "last_feeding_logged": false,
   "last_feeding_age_seconds": null,
   "storage_ok": true,
+  "probe": "none",
   "clock_set": false
 }

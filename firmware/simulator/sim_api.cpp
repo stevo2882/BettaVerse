@@ -3,9 +3,13 @@
 //
 // AQUARIUM_SCENARIO unset: data persists in AQUARIUM_DATA (default build/sim-data), so
 //   readings you save survive restarts, as on the board.
-// AQUARIUM_SCENARIO = ok | warning | alert | empty | offline | storagefail | noclock | setup:
-//   a fresh temporary folder is seeded with that state, so screenshots are repeatable.
-//   setup: no home network yet, the setup hotspot is on (the page at / is the setup page).
+// AQUARIUM_SCENARIO = ok | warning | alert | empty | offline | storagefail | noclock | setup |
+//   probe | probemissing: a fresh temporary folder is seeded with that state, so screenshots
+//   are repeatable. setup: no home network yet, the setup hotspot is on (the page at / is the
+//   setup page). probe: ok's data plus a live temperature probe; probemissing: ok's data and
+//   a probe that stopped answering.
+// AQUARIUM_PROBE=1: a fake probe in any mode (also with saved data): around 78.6 F, drifting
+//   slowly, stored like the board's (probe.cpp decides when).
 // AQUARIUM_NOW=<epoch>: the clock starts there (and the boot id is fixed: 1, or
 //   AQUARIUM_BOOT_ID), so ages, the clock and Settings come out the same on every run.
 //   Local time is shown in the device timezone (TZ set from it), as on the board.
@@ -16,6 +20,7 @@
 // except with the password "wrongpass").
 #include "api.h"
 #include "metrics.h"
+#include "probe.h"
 #include "store.h"
 #include "sim_http.h"
 #include "web_api.h"
@@ -28,7 +33,8 @@
 #include <unistd.h>
 #include <string>
 
-enum Scenario { S_NONE, S_OK, S_WARNING, S_ALERT, S_EMPTY, S_OFFLINE, S_STORAGEFAIL, S_NOCLOCK, S_SETUP };
+enum Scenario { S_NONE, S_OK, S_WARNING, S_ALERT, S_EMPTY, S_OFFLINE, S_STORAGEFAIL, S_NOCLOCK, S_SETUP, S_PROBE,
+                S_PROBEMISSING };
 
 static Store    g_store;
 static Scenario g_scn = S_NONE;
@@ -78,6 +84,8 @@ static Scenario parse_scenario(const char* s) {
   if (!strcmp(s, "storagefail")) return S_STORAGEFAIL;
   if (!strcmp(s, "noclock"))     return S_NOCLOCK;
   if (!strcmp(s, "setup"))       return S_SETUP;
+  if (!strcmp(s, "probe"))       return S_PROBE;
+  if (!strcmp(s, "probemissing")) return S_PROBEMISSING;
   fprintf(stderr, "Unknown AQUARIUM_SCENARIO '%s', using 'ok'\n", s);
   return S_OK;
 }
@@ -118,6 +126,8 @@ static void seed_scenario() {
   switch (g_scn) {
     case S_OK:
     case S_OFFLINE:
+    case S_PROBE:
+    case S_PROBEMISSING:
       seed_histories(79.2f, 7.0f, 0, 0, 10);
       seed(M_TEMP, 79.2f, "sensor", 45);
       seed(M_PH, 7.0f, "manual", 2 * 3600);
@@ -160,6 +170,44 @@ static void seed_scenario() {
     default:
       break;
   }
+}
+
+// ---- the fake temperature probe (probe.cpp decides what counts and what's stored) ----
+
+enum ProbeMode { PM_OFF, PM_LIVE, PM_MISSING };
+static ProbeMode g_probe_mode = PM_OFF;
+static Probe     g_probe;
+static uint32_t  g_probe_next = 0;
+static const char* PROBE_ID = "28ff641e8016034c";
+
+// The probe's tick runs a minute ahead of the screen's, so "missing" can start out missing.
+static uint32_t probe_ms() { return lv_tick_get() + 60000; }
+
+// Called from the UI thread (snapshots, phone requests): samples every SAMPLE_MS and stores
+// readings when due, like the board's probe task.
+static void probe_tick() {
+  if (g_probe_mode != PM_LIVE) return;
+  uint32_t t = probe_ms();
+  if ((int32_t)(t - g_probe_next) < 0) return;
+  g_probe_next = t + Probe::SAMPLE_MS;
+  float f = 78.6f + 0.3f * sinf(lv_tick_get() / 600000.0f);   // a slow drift
+  g_probe.sample(t, (f - 32.0f) * 5.0f / 9.0f, PROBE_ID);
+  float v;
+  if (g_probe.save_due(t, &v)) {
+    AddStatus st = g_store.add_reading(now(), M_TEMP, v, "sensor", PROBE_ID, nullptr);
+    if (st == AddStatus::Stored) g_probe.saved(t, v);
+    printf("[sim] probe reading %.1f F: %s\n", v, st == AddStatus::Stored ? "stored" : "FAILED");
+  }
+}
+
+static void probe_begin() {
+  const char* env = getenv("AQUARIUM_PROBE");
+  if (g_scn == S_PROBE || (env && !strcmp(env, "1"))) g_probe_mode = PM_LIVE;
+  if (g_scn == S_PROBEMISSING) {
+    g_probe_mode = PM_MISSING;
+    g_probe.sample(0, (78.6f - 32.0f) * 5.0f / 9.0f, PROBE_ID);   // answered once, a minute ago
+  }
+  if (g_probe_mode != PM_OFF) printf("[sim] fake probe: %s\n", g_probe_mode == PM_LIVE ? "live" : "missing");
 }
 
 // ---- phone API (sim_http.cpp + the firmware's web_api.cpp) ----
@@ -206,6 +254,8 @@ static WebEnv make_env() {
   snprintf(n.problem, sizeof n.problem, "%s", g_wifi ? "" : g_problem);
   e.scan_json = fake_scan;
   e.save_wifi = fake_save;
+  probe_tick();
+  e.probe = g_probe.status(probe_ms());
   return e;
 }
 
@@ -244,6 +294,7 @@ void api_begin() {
   if (g_scn == S_SETUP) g_clock = false;   // no Wi-Fi yet, so no NTP
   // As on the board: once the clock is set, record it for this boot.
   if (g_clock) g_store.note_clock(now());
+  probe_begin();
 
   const char* port = getenv("AQUARIUM_HTTP_PORT");
   int p = port && *port ? atoi(port) : 8080;
@@ -283,7 +334,9 @@ static void finish_pending() {
 
 bool api_get_snapshot(Snapshot* out) {
   finish_pending();
+  probe_tick();
   g_store.snapshot(now(), out);
+  probe_apply(g_probe.status(probe_ms()), out);
   out->wifi_ok = g_wifi;
   out->ap_active = g_hotspot && !g_wifi;   // the board turns it off after connecting
   if (g_hotspot && !g_wifi)

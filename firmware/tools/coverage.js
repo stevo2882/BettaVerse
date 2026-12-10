@@ -14,8 +14,8 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync, spawnSync } = require('child_process');
 
-const FILES = ['metrics.cpp', 'store.cpp', 'api_json.cpp', 'web_api.cpp'];
-const BINARIES = ['test_api_json', 'test_store', 'test_durability', 'test_edges', 'test_web'];
+const FILES = ['metrics.cpp', 'store.cpp', 'api_json.cpp', 'web_api.cpp', 'probe.cpp'];
+const BINARIES = ['test_api_json', 'test_probe', 'test_store', 'test_durability', 'test_edges', 'test_web'];
 const TOLERANCE = 0.5;
 const BASELINE = path.join(__dirname, '..', 'tests', 'coverage-baseline.json');
 

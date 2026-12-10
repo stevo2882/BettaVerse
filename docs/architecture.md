@@ -103,5 +103,11 @@ Values outside "plausible" are rejected as typos or sensor glitches.
    removes any recent entry (`POST /api/void`). A `V` record marks the entry removed; the
    log is never rewritten.
 
-Later: microSD storage, sensors (e.g. a waterproof temperature probe), updates over
-Wi-Fi.
+11. **Temperature probe** (built; the board check is BRINGUP.md 8b): a DS18B20 on
+   `PROBE_PIN`, read by its own task on core 0. `probe.cpp` (portable, host-tested)
+   rejects error values, shows the median of the last 3 samples live on Home and in
+   `/api/summary` (`probe`: `ok` / `missing` / `none`), and stores a `sensor` reading
+   every 15 minutes or on a 0.5 F change (about 2 MB a year). No good sample for 30 s:
+   the probe is missing, and the last stored temperature is shown with a warning.
+
+Later: microSD storage, more sensors, updates over Wi-Fi.

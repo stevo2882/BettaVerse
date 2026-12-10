@@ -225,6 +225,7 @@ void web_handle(const WebRequest& req, WebEnv& env, WebResponse* res) {
   if (p == "/api/summary" && get) {
     Snapshot s = {};
     env.store->snapshot(env.now, &s);
+    probe_apply(env.probe, &s);
     return json(res, 200, api_summary_json(s, env.tank_name));
   }
   if (p == "/api/metrics" && get) return json(res, 200, api_metrics_json());
