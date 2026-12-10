@@ -1,4 +1,5 @@
 {
   "ok": true,
-  "restarting": true
+  "restarting": true,
+  "firmware_id": "0001020304050607"
 }

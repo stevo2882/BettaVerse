@@ -2,26 +2,48 @@
 // like the board, then acts out the restart (sim_api.cpp, "Firmware updates").
 const { test, expect } = require('../fixtures');
 
-function image({ marker = true } = {}) {
+// An image-shaped file. Its id is its appended SHA-256's first 8 bytes (fw_update.h): here
+// the last 32 bytes count up from `digest`, so the default image's id is 1011121314151617
+// (the page shows its first 8 digits).
+function image({ marker = true, digest = 0x10 } = {}) {
   const b = Buffer.alloc(20000, 0x5a);
   b[0] = 0xe9;
   b[12] = 9;
   b[13] = 0;
+  b[23] = 1;   // SHA-256 appended
+  for (let i = 0; i < 32; i++) b[b.length - 32 + i] = digest + i;
   if (marker) b.write('AQUARIUM-HQ-FIRMWARE/1', 9000, 'latin1');
   return b;
 }
 const file = (buffer, name = 'aquarium_hq_screen.ino.bin') => ({ name, mimeType: 'application/octet-stream', buffer });
 
-test('update: sent, restarted, running the new build', async ({ page }) => {
+// The simulator keeps its build label after an update, like a board build whose stamp
+// didn't change: only the image id tells the new firmware from the old.
+test('regression: a good update was reported as a rollback when the build stamp didn\'t change (#37)', async ({ page }) => {
   await page.goto('/');
-  await expect(page.locator('#unow')).toHaveText(/^Running the build of simulator\./);
   await page.locator('#ufile').setInputFiles(file(image()));
   await page.locator('#uform').getByRole('button', { name: 'Update' }).click();
   await expect(page.locator('#uhint')).toHaveText('Installed. The device is restarting...');
   await expect(page.locator('#uhint')).toHaveText(
-    'Updated: now running the build of simulator, updated. It keeps it once it has run for a minute on Wi-Fi.',
+    'Updated: now running image 10111213 (build of simulator). It keeps it once it has run for a minute on Wi-Fi.',
     { timeout: 15000 });
-  await expect(page.locator('#unow')).toHaveText(/^Running the build of simulator, updated\./);
+});
+
+test('the card shows the running image, before and after an update', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('#unow')).toHaveText(/^Running the build of simulator \(image 00000000\)\./);
+  await page.locator('#ufile').setInputFiles(file(image()));
+  await page.locator('#uform').getByRole('button', { name: 'Update' }).click();
+  await expect(page.locator('#unow')).toHaveText(/^Running the build of simulator \(image 10111213\)\./, { timeout: 15000 });
+});
+
+test('the same file sent again: installed again, not a rollback', async ({ page }) => {
+  await page.goto('/');
+  for (const expected of [/^Updated: now running image 10111213/, /^Installed again: the same image \(10111213\) is running\.$/]) {
+    await page.locator('#ufile').setInputFiles(file(image()));
+    await page.locator('#uform').getByRole('button', { name: 'Update' }).click();
+    await expect(page.locator('#uhint')).toHaveText(expected, { timeout: 15000 });
+  }
 });
 
 test('a refused file says why, and nothing restarts', async ({ page }) => {
@@ -44,7 +66,7 @@ test.describe('with a device password', () => {
     await expect(page.locator('#lcard')).toBeVisible();
     await page.locator('#lpass').fill('fishfood42');
     await page.locator('#lform').getByRole('button', { name: 'Log in' }).click();
-    await expect(page.locator('#uhint')).toHaveText(/^Updated: now running the build of simulator, updated\./, { timeout: 15000 });
+    await expect(page.locator('#uhint')).toHaveText(/^Updated: now running image 10111213 /, { timeout: 15000 });
   });
 });
 

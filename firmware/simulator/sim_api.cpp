@@ -285,23 +285,37 @@ static void random_bytes(uint8_t* out, size_t n) {
 
 // Firmware updates: the simulator checks the file like the board (fw_update.cpp), then
 // acts out the restart for the phone page: 1.5 s after the reply its web server goes away
-// for 2.5 s, the screen shows "Restarting", and it comes back reporting the build
-// "simulator, updated" (with AQUARIUM_UPDATE_ROLLBACK=1: the old build, as after a
-// rollback). It never changes its own code.
+// for 2.5 s, the screen shows "Restarting", and it comes back running the image it was
+// sent: /api/status firmware_id is that file's id (its appended SHA-256, fw_update.h).
+// With AQUARIUM_UPDATE_ROLLBACK=1 it comes back with the old id, as after a rollback.
+// The build label (firmware) stays the same either way, like a board build whose stamp
+// didn't change (issue #37): only the id tells them apart. It never changes its own code.
 static size_t   g_upd_bytes = 0;
 static int      g_fake_restart = 0;     // 1: about to go away, 2: away
 static uint32_t g_fake_restart_at = 0;  // lv_tick of the next step
-static bool     g_updated = false;
+static char     g_running_id[FwUpdate::ID_HEX + 1] = "0000000000000000";   // the simulator's own "image"
+static char     g_sent_id[FwUpdate::ID_HEX + 1] = "";
+static uint8_t  g_upd_flag = 0, g_upd_tail[32];   // header byte 23, the last 32 bytes so far
 static bool upd_begin(size_t size, char*, size_t) {
   printf("[sim] firmware update: receiving %u bytes\n", (unsigned)size);
   g_upd_bytes = 0;
+  g_upd_flag = 0;
   return true;
 }
-static bool upd_write(const uint8_t*, size_t len, char*, size_t) { g_upd_bytes += len; return true; }
+static bool upd_write(const uint8_t* d, size_t len, char*, size_t) {
+  for (size_t i = 0; i < len; i++, g_upd_bytes++) {
+    if (g_upd_bytes == FwUpdate::HASH_FLAG_OFFSET) g_upd_flag = d[i];
+    memmove(g_upd_tail, g_upd_tail + 1, sizeof g_upd_tail - 1);
+    g_upd_tail[sizeof g_upd_tail - 1] = d[i];
+  }
+  return true;
+}
 static bool upd_finish(bool commit, char*, size_t) {
   printf("[sim] firmware update: %s (%u bytes)\n", commit ? "accepted; acting out the restart"
                                                     : "thrown away", (unsigned)g_upd_bytes);
   if (commit) {
+    if (g_upd_flag == 1) FwUpdate::id_from_digest(g_upd_tail, g_sent_id);
+    else g_sent_id[0] = 0;
     g_fake_restart = 1;
     g_fake_restart_at = lv_tick_get() + 1500;
   }
@@ -331,7 +345,8 @@ static WebEnv make_env() {
   e.random_bytes = random_bytes;
   e.update = &g_upd_sink;
   e.storage_where = g_where;
-  e.firmware = g_updated ? "simulator, updated" : g_fixed_now ? "simulator" : __DATE__ " " __TIME__;
+  e.firmware = g_fixed_now ? "simulator" : __DATE__ " " __TIME__;
+  e.firmware_id = g_running_id;
   probe_tick();
   e.probe = g_probe.status(probe_ms());
   return e;
@@ -346,11 +361,12 @@ void sim_api_poll() {
       printf("[sim] firmware update: restarting (web server away for 2.5 s)\n");
     } else {
       const char* rb = getenv("AQUARIUM_UPDATE_ROLLBACK");
-      g_updated = !(rb && !strcmp(rb, "1"));
+      bool updated = !(rb && !strcmp(rb, "1"));
+      if (updated && g_sent_id[0]) snprintf(g_running_id, sizeof g_running_id, "%s", g_sent_id);
       g_fake_restart = 0;
       bool up = sim_http_begin(g_http_port);
       printf("[sim] firmware update: back%s, %s\n", up ? "" : " (COULD NOT LISTEN)",
-             g_updated ? "running the new build" : "rolled back to the old build");
+             updated ? "running the new image" : "rolled back to the old image");
     }
   }
   sim_http_poll(make_env);

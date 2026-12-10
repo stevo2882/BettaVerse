@@ -105,7 +105,6 @@ Now    local_now()    { return now(); }
 Auth&  local_auth()   { return g_auth; }
 StorageWhere local_storage_where() { return g_where; }
 
-const char* local_build() { return __DATE__ " " __TIME__; }   // one file, so one time
 
 static const char* status_name(AddStatus s) {
   switch (s) {

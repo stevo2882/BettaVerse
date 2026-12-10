@@ -128,12 +128,14 @@ async function pwStatus(){try{const s=await getJSON('/api/status');const on=s.pa
  $('premove').hidden=!on;$('plogout').hidden=!(on&&TOKEN)}catch(e){$('pnow').textContent='Could not check the password'}}
 // Firmware update (POST /api/update): the file as the body, with progress (XMLHttpRequest),
 // then the device restarts: wait for it to come back and say which build it runs.
-let FW='';
-async function fwStatus(){try{const s=await getJSON('/api/status');FW=s.firmware||'';
+// FW is the build label, which may stay the same across builds; FWID is the running
+// image's id (its SHA-256), which tells builds apart (issue #37).
+let FW='',FWID='';
+async function fwStatus(){try{const s=await getJSON('/api/status');FW=s.firmware||'';FWID=s.firmware_id||'';
  // Where the log is kept is decided at boot (card.h), so once per page load is enough.
  $('cwarn').textContent={missing:"The microSD card the readings are kept on isn't in: saving to the device's flash. Put it back and restart the screen; what was saved meanwhile goes onto it.",
   failed:"The microSD card can't be used: saving to the device's flash. Check the card (FAT32 or exFAT) and restart the screen."}[s.storage.card]||'';
- $('unow').textContent=s.updates?'Running the build of '+FW+'. Pick aquarium_hq_screen.ino.bin from firmware/tools/build.sh.':'Updates over Wi-Fi are not available here.';
+ $('unow').textContent=s.updates?'Running the build of '+FW+(FWID?' (image '+FWID.slice(0,8)+')':'')+'. Pick aquarium_hq_screen.ino.bin from firmware/tools/build.sh.':'Updates over Wi-Fi are not available here.';
  $('uform').querySelector('button').disabled=!s.updates}catch(e){$('unow').textContent='Could not check the firmware'}}
 function upload(f){return new Promise((ok,no)=>{const x=new XMLHttpRequest();x.open('POST','/api/update');
  x.setRequestHeader('Content-Type','application/octet-stream');if(TOKEN)x.setRequestHeader('Authorization','Bearer '+TOKEN);
@@ -143,15 +145,22 @@ function upload(f){return new Promise((ok,no)=>{const x=new XMLHttpRequest();x.o
 async function update(ev){ev.preventDefault();const f=$('ufile').files[0],h=$('uhint'),b=$('uform').querySelector('button');
  if(!f){h.textContent='Pick the firmware file first';h.className='hint alert';return}
  if(f.size>3*1024*1024){h.textContent='Too big for the device (at most 3 MB): is it the right file?';h.className='hint alert';return}
- b.disabled=true;h.className='hint unknown';h.textContent='Sending...';const old=FW;
+ b.disabled=true;h.className='hint unknown';h.textContent='Sending...';const old=FW,oldId=FWID;
  try{let r=await upload(f);
   if(r.status==401){setToken('');await askLogin();r=await upload(f)}
   if(r.status!=200)throw new Error(r.j.error||('HTTP '+r.status));
-  h.textContent='Installed. The device is restarting...';let away=false;
+  h.textContent='Installed. The device is restarting...';let away=false;const want=r.j.firmware_id||'';
+  const back='The device came back with the old firmware: the new one didn\'t start properly, so it went back by itself.';
   for(let i=0;i<45;i++){await new Promise(r=>setTimeout(r,2000));let s=null;
    try{s=await getJSON('/api/status')}catch(e){away=true;continue}
+   const id=s.firmware_id||'';
+   if(want&&id){   // the image ids decide: the label may be the same for a new build
+    if(id==want&&(want!=oldId||away)){h.textContent=want==oldId?'Installed again: the same image ('+id.slice(0,8)+') is running.'
+      :'Updated: now running image '+id.slice(0,8)+' (build of '+s.firmware+'). It keeps it once it has run for a minute on Wi-Fi.';h.className='hint ok';fwStatus();b.disabled=false;return}
+    if(away){h.textContent=id==oldId?back:'The device came back running image '+id.slice(0,8)+', not the one sent.';h.className='hint alert';fwStatus();b.disabled=false;return}
+    continue}
    if(s.firmware!=old){h.textContent='Updated: now running the build of '+s.firmware+'. It keeps it once it has run for a minute on Wi-Fi.';h.className='hint ok';fwStatus();b.disabled=false;return}
-   if(away){h.textContent='The device came back with the old firmware: the new one didn\'t start properly, so it went back by itself.';h.className='hint alert';b.disabled=false;return}}
+   if(away){h.textContent=back;h.className='hint alert';b.disabled=false;return}}
   h.textContent='The device hasn\'t come back yet. Check the screen: it goes back to the old firmware by itself if the new one can\'t reach Wi-Fi.';h.className='hint warning'}
  catch(e){h.textContent='Not updated: '+e.message;h.className='hint alert'}b.disabled=false}
 async function setPassword(pw,done){const h=$('phint');h.textContent='Saving...';h.className='hint unknown';

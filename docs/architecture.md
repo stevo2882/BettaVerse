@@ -124,6 +124,9 @@ Values outside "plausible" are rejected as typos or sensor glitches.
    SHA-256, and restarts into it. It's kept once it has run a minute on the network; a crash
    before that, or 10 minutes without the network, brings the old firmware back (bootloader
    rollback). USB (`flash.sh`, without `--erase`) stays the way back from anything else.
+   The page tells the new firmware from the old by the image's id (the start of that
+   SHA-256: the reply names the new one, `/api/status` the running one), not by the build
+   stamp, which is only a label (issue #37).
 
 14. **microSD card** (built; the first card is BRINGUP.md section 12): with a card in
    (FAT32 or exFAT), the log lives on it. `card.cpp` (portable, host-tested) decides at

@@ -262,15 +262,18 @@ time: if anything goes wrong, `firmware/tools/flash.sh aquarium_hq_screen` (neve
 
 1. Flash the current commit over USB as usual, so both slots start from a known state.
 2. Change something you can see (e.g. `TANK_NAME` in `config.h`), run `firmware/tools/build.sh`
-   (it ends with `check_bin: aquarium_hq_screen.ino.bin: ... installable over Wi-Fi`).
+   (it ends with `check_bin: aquarium_hq_screen.ino.bin: ... installable over Wi-Fi, id ...`).
+   Note the id's first 8 digits: ________.
 3. Phone page, **Firmware update**: pick
    `firmware/.arduino/out/aquarium_hq_screen/aquarium_hq_screen.ino.bin`, **Update**. The
    screen shows `Updating firmware` with a percentage, then `Restarting`. Serial:
    `[ota] receiving ... bytes`, `[ota] firmware of ... bytes written and checked`, and after
    the restart `[ota] running new firmware from app1` and, a minute later,
    `[ota] new firmware kept`.
-4. The page says `Updated: now running the build of ...`; Settings shows the new build; the
-   change from step 2 is there; the readings are all still there.
+4. The page says `Updated: now running image <those 8 digits> (build of ...)`; serial after
+   the restart: `[ota] running app1, build ..., id <the same>`; Settings shows the new build
+   stamp; the change from step 2 is there; the readings are all still there. Send the same
+   file again: `Installed again: the same image (...) is running.` (issue #37)
 5. Refused files: pick `bringup_test.ino.bin` (`not Aquarium HQ firmware`), and any other
    file (`not a firmware file`). Nothing restarts.
 6. Rollback (once): build a firmware that crashes at start (e.g. `abort();` as the first

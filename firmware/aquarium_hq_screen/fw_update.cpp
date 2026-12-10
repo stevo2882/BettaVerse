@@ -39,6 +39,11 @@ bool FwUpdate::begin(size_t size, const UpdateSink* sink) {
 bool FwUpdate::write(const uint8_t* data, size_t len) {
   if (!active_) return false;
   if (got_ + len > size_) return fail(400, "more data than the file size");
+  // The id's pieces: the "digest appended" flag in the header, and the last 32 bytes.
+  size_t start = got_;
+  if (start <= HASH_FLAG_OFFSET && HASH_FLAG_OFFSET < start + len) hash_flag_ = data[HASH_FLAG_OFFSET - start];
+  size_t tail_from = size_ - sizeof digest_;   // size_ >= MIN_SIZE, so no underflow
+  for (size_t i = start < tail_from ? tail_from - start : 0; i < len; i++) digest_[start + i - tail_from] = data[i];
   got_ += len;
 
   // MARKER, also across chunk boundaries: search the previous chunk's tail plus this one.
@@ -81,7 +86,17 @@ bool FwUpdate::finish(bool complete) {
     snprintf(err_, sizeof err_, "the firmware was refused: %s", *err ? err : "checksum or flash error");
     return false;
   }
+  if (hash_flag_ == 1) id_from_digest(digest_, id_);
   return true;
+}
+
+void FwUpdate::id_from_digest(const uint8_t* digest, char* out) {
+  static const char HEX[] = "0123456789abcdef";
+  for (size_t i = 0; i < ID_HEX / 2; i++) {
+    out[2 * i] = HEX[digest[i] >> 4];
+    out[2 * i + 1] = HEX[digest[i] & 15];
+  }
+  out[ID_HEX] = 0;
 }
 
 void UpdateUpload::started(bool receiving) {

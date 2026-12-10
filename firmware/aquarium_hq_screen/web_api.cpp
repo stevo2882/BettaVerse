@@ -185,6 +185,8 @@ static std::string status_json(WebEnv& env) {
   doc["updates"] = env.update != nullptr;
   if (env.firmware) doc["firmware"] = env.firmware;
   else doc["firmware"] = nullptr;
+  if (env.firmware_id && *env.firmware_id) doc["firmware_id"] = env.firmware_id;
+  else doc["firmware_id"] = nullptr;
   std::string out;
   serializeJson(doc, out);
   return out;
@@ -297,6 +299,10 @@ void web_update_reply(const FwUpdate& up, WebResponse* res) {
   JsonDocument doc;
   doc["ok"] = true;
   doc["restarting"] = true;
+  // The new image's id: once the device is back, /api/status firmware_id says whether it
+  // runs this image (a rollback brings the old id back).
+  if (*up.image_id()) doc["firmware_id"] = up.image_id();
+  else doc["firmware_id"] = nullptr;
   std::string out;
   serializeJson(doc, out);
   json(res, 200, out);
