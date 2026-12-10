@@ -1,0 +1,2 @@
+POST /api/care-events
+{"event_type":"water_change","amount":30,"client_ref":"c1"}GET /api/care-events?limit=10GET /api/export.csv

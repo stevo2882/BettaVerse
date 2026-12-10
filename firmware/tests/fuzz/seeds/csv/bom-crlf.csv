@@ -1,0 +1,4 @@
+﻿time_utc,epoch,type,metric_or_event,value,unit,source_id
+2026-01-01T16:00:00Z,,reading,ph,7.2,pH,phone
+,1767283300,reading,temperature_f,78.5,°F,probe1
+2026-01-01T16:10:00+05:00,,care,water_change,30,%,

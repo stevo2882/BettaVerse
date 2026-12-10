@@ -1,0 +1,18 @@
+#aquarium-hq log v1
+R,1767000000,11,60,temperature_f,78.4,sensor,probe1,
+R,1767000100,11,160,ph,7.2,manual,phone,m3k9x2-7f
+C,1767000200,11,260,water_change,25,m3k9x2-80
+C,1767000300,11,360,feeding,,
+R,0,12,30,ammonia_ppm,0.25,manual,touchscreen,
+T,1767100000,12,120
+R,0,13,40,nitrite_ppm,0,manual,touchscreen,
+R,1766900000,0,0,nitrate_ppm,10,import,csv,csv:00000000000000aa
+C,1766900500,0,0,water_change,30,csv:00000000000000bb
+R,1767200000,14,50,ph,8.6,manual,phone,mistake1
+V,1767200060,14,110,1.10
+X,a,record,from,newer,firmware
+R,1767200100,14,150,ph,7.1,manual,ph,torn,,,,,,,,
+ÿ#aquarium-hq log v1
+R,1767300000,15,20,ph,6.9,manual,phone,m3k9x2-99
+C,1767300100,15,120,medication,,med-1
+R,1767300200,15,22

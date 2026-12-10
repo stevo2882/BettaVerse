@@ -1,0 +1,7 @@
+POST /api/import?line=2&done=1
+type,metric_or_event,value,epoch
+reading,ph,7.3,1767000000
+care,feeding,,1767000100
+POST /api/import
+time_utc,type,metric_or_event,value
+2026-02-30T00:00:00Z,reading,ph,7

@@ -64,6 +64,9 @@ struct ImportRow {
 // Care event types the store accepts, for clients that list them.
 extern const char* const STORE_CARE_TYPES[];
 extern const int STORE_CARE_TYPE_COUNT;
+// Stored times are 0 (no clock yet) or before this (2100-01-01 UTC). A log line with any
+// other time is damaged and skipped, so imports refuse such rows too.
+const int64_t STORE_MAX_EPOCH = 4102444800LL;
 
 class Store {
  public:

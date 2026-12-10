@@ -270,7 +270,11 @@ TEST_CASE("edges: CSV times: epoch first, then time_utc; leap days, year ends, b
   CHECK(when("2024-02-29T00:00:00Z") == 1709164800);    // leap day
   CHECK(when("2025-12-31T23:59:59Z") == 1767225599);    // last second of a year
   CHECK(when("2026-01-01T00:00:00Z") == 1767225600);
-  CHECK(when("2100-03-01T00:00:00Z") == 4107542400);    // 2100 isn't a leap year
+  CHECK(when("2096-02-29T00:00:00Z") == 3981312000);    // leap day near the limit
+  CHECK(when("2099-12-31T23:59:59Z") == STORE_MAX_EPOCH - 1);
+  CHECK(when("2100-01-01T00:00:00Z") == -1);            // stored times end at 2100
+  CHECK(when("", "4102444800") == -1);
+  CHECK(when("2100-02-29T00:00:00Z") == 0);             // 2100 isn't a leap year: no such day
   CHECK(when("2026-01-01T16:00:00Z", "1767000000") == 1767000000);   // epoch wins
   CHECK(when("2026-01-01T16:00:00Z", "1.7673E+09") == 1767283200);   // a spreadsheet's epoch: use time_utc
   // times that can't be placed are undated (skipped), not misplaced
@@ -497,4 +501,100 @@ TEST_CASE("edges: an import of 1,200 rows in pieces stays deduplicated past the 
   REQUIRE(s.import_rows(rows(0, 500), &st));
   CHECK(count(st, AddStatus::Duplicate) == 500);
   CHECK(s.stats().records == 1201);
+}
+
+// ---------------- damaged log lines (found by fuzzing, tests/fuzz/fuzz_log.cpp) ----------------
+static std::string write_segment(const TempDir& d, const std::string& body) {
+  {
+    Store s;
+    REQUIRE(s.open(d.path.c_str()));   // creates log/
+  }
+  std::string path = d.path + "/log/00000001.log";
+  FILE* f = fopen(path.c_str(), "wb");
+  REQUIRE(f);
+  fwrite(body.data(), 1, body.size(), f);
+  fclose(f);
+  return path;
+}
+
+TEST_CASE("regression: a NUL byte in a log line hid the rest of the segment and shifted new ids") {
+  TempDir d("aqhq-edges");
+  std::string body = "#aquarium-hq log v1\n"
+                     "R,1767000000,1,1,ph,7,manual,phone,\n"
+                     "C,1767000100,1,2,water_change,2";
+  body += '\0';   // a damaged byte: before the fix, the reader stopped here
+  body += "5,c1\n"
+          "C,1767000200,1,3,feeding,,\n"
+          "R,1767000300,1,4,ph,7.4,manual,phone,\n";
+  write_segment(d, body);
+  Store s;
+  REQUIRE(s.open(d.path.c_str()));
+  CHECK(s.stats().records == 3);          // line 2 is skipped, lines 3 and 4 still load
+  CHECK(s.stats().skipped_lines == 1);
+  std::vector<Entry> v;
+  s.recent('C', -1, 10, &v);
+  REQUIRE(v.size() == 1);                 // not a water change of "2"
+  CHECK((std::string(v[0].event_type) == "feeding" && v[0].id.line == 3));
+  EntryId id;
+  REQUIRE(s.add_reading(clock_now(1767000400), M_PH, 7.1f, "manual", "phone", nullptr, &id) == AddStatus::Stored);
+  CHECK(id.line == 5);                    // was 3: Undo on it would have removed the feeding
+  REQUIRE(s.void_entry(clock_now(1767000500), id) == AddStatus::Stored);
+  s.recent('C', -1, 10, &v);
+  CHECK(v.size() == 1);                   // the feeding is still there
+  Store again;
+  REQUIRE(again.open(d.path.c_str()));
+  CHECK(again.stats().records == 4);
+  again.recent('R', M_PH, 10, &v);
+  REQUIRE(v.size() == 2);
+  CHECK(v[0].value == 7.4f);              // the new one is removed, 7.4 is latest again
+}
+
+TEST_CASE("regression: a damaged void pointing ahead hid the next reading saved there") {
+  TempDir d("aqhq-edges");
+  write_segment(d, "#aquarium-hq log v1\n"
+                   "R,1767000000,1,1,ph,7,manual,phone,\n"
+                   "V,1767000050,1,2,1.4\n"     // line 2 voids line 4, which doesn't exist yet
+                   "R,1767000100,1,3,ph,7.2,manual,phone,\n");
+  Store s;
+  REQUIRE(s.open(d.path.c_str()));
+  CHECK(s.stats().voided == 0);
+  CHECK(s.stats().skipped_lines == 1);
+  EntryId id;
+  REQUIRE(s.add_reading(clock_now(1767000200), M_PH, 7.3f, "manual", "phone", nullptr, &id) == AddStatus::Stored);
+  CHECK(id.line == 4);
+  CHECK(!s.is_voided(id));
+  std::vector<Entry> v;
+  Store again;
+  REQUIRE(again.open(d.path.c_str()));
+  again.recent('R', M_PH, 10, &v);
+  REQUIRE(v.size() == 3);
+  CHECK(v[0].value == 7.3f);
+}
+
+TEST_CASE("regression: log times outside 0..2100 are damage, not dates (overflowed when dating)") {
+  TempDir d("aqhq-edges");
+  write_segment(d, "#aquarium-hq log v1\n"
+                   "R,0,9,100,ph,7,manual,phone,\n"
+                   "T,9223372036854775806,9,30\n"             // a damaged clock record
+                   "R,-9223372036854775808,9,200,ph,7.1,manual,phone,\n"
+                   "R,4102444800,9,300,ph,7.2,manual,phone,\n"
+                   "R,4102444799,9,400,ph,7.3,manual,phone,\n");
+  Store s;
+  REQUIRE(s.open(d.path.c_str()));
+  CHECK(s.stats().records == 2);
+  CHECK(s.stats().skipped_lines == 3);
+  std::vector<Entry> v;
+  s.recent('R', M_PH, 10, &v);
+  REQUIRE(v.size() == 2);
+  CHECK(v[0].epoch == 4102444799);
+  CHECK(v[1].epoch == 0);                 // still undated: the damaged clock record didn't date it
+  // imports refuse what the loader would skip
+  ImportRow r = {};
+  r.type = 'R';
+  r.metric = M_PH;
+  r.value = 7;
+  r.epoch = STORE_MAX_EPOCH;
+  std::vector<AddStatus> st;
+  REQUIRE(s.import_rows({r}, &st));
+  CHECK(st[0] == AddStatus::Invalid);
 }

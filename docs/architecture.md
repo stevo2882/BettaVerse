@@ -57,6 +57,9 @@ V,<epoch>,<boot>,<up_s>,<seg>.<line>
   lines, so it would show removed entries again.
 - Unknown record types and segments with another version line are skipped and never
   appended to, so newer firmware can extend the format without breaking older data.
+- Damaged lines are skipped but still numbered: a line holding a NUL byte (a bad flash or
+  card block), a time outside 0 to 2100-01-01, or a `V` pointing at its own line or later
+  (a void always follows its entry). CSV imports refuse times from 2100 on for the same reason.
 - Status is computed from the thresholds when read, not stored.
 
 ## Thresholds
