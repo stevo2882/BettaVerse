@@ -302,3 +302,123 @@ TEST_CASE("card: a failed write while doing a remove on the card: flash, done on
   CHECK(again.on_card);
   CHECK(again.voids == 1);
 }
+
+TEST_CASE("regression: a reading removed while the card was out came back if handed over before (#38)") {
+  Board b;
+  add_temp(b.flash, at(T0), 78.0f);
+  REQUIRE(card_prepare(b.flash.c_str(), b.card.c_str(), at(T0)).copied);
+  REQUIRE(card_prepare(b.flash.c_str(), nullptr, at(T0 + 10, 2)).card_missing);   // card out
+  EntryId typo, fed;
+  add_temp(b.flash, at(T0 + 20, 2), 86.0f, &typo);   // a mistyped temperature (alert)
+  {
+    Store s;
+    REQUIRE(s.open(b.flash.c_str()));
+    REQUIRE(s.add_care(at(T0 + 25, 2), "feeding", NAN, nullptr, &fed) == AddStatus::Stored);
+  }
+  REQUIRE(card_prepare(b.flash.c_str(), b.card.c_str(), at(T0 + 30, 3)).merged == 2);   // card back: onto it
+  REQUIRE(card_prepare(b.flash.c_str(), nullptr, at(T0 + 40, 4)).card_missing);   // card out again
+  {
+    Store s;   // both removed from the phone
+    REQUIRE(s.open(b.flash.c_str()));
+    REQUIRE(s.void_entry(at(T0 + 50, 4), typo) == AddStatus::Stored);
+    REQUIRE(s.void_entry(at(T0 + 51, 4), fed) == AddStatus::Stored);
+  }
+  CardResult back = card_prepare(b.flash.c_str(), b.card.c_str(), at(T0 + 60, 5));   // card back
+  CHECK(back.voids == 2);
+  Store c;
+  REQUIRE(c.open(b.card.c_str()));
+  Snapshot snap = {};
+  c.snapshot(at(T0 + 70, 5), &snap);
+  CHECK(snap.m[M_TEMP].value == doctest::Approx(78.0));   // not the removed 86.0
+  CHECK(snap.feeding_age_s == -1);                        // the removed feeding is gone too
+  CHECK(seen(b.card).readings == 1);
+  // Again: nothing more to remove, nothing removed twice.
+  CHECK(card_prepare(b.flash.c_str(), b.card.c_str(), at(T0 + 80, 6)).voids == 0);
+}
+
+TEST_CASE("card: a remove only takes the imported copy, not a card reading that looks the same") {
+  Board b;
+  add_temp(b.flash, at(T0), 78.0f);
+  REQUIRE(card_prepare(b.flash.c_str(), b.card.c_str(), at(T0)).copied);
+  add_temp(b.card, at(T0 + 20, 1), 79.0f);   // saved on the card
+  REQUIRE(card_prepare(b.flash.c_str(), nullptr, at(T0 + 30, 2)).card_missing);
+  EntryId twin;
+  add_temp(b.flash, at(T0 + 20, 2), 79.0f, &twin);   // same metric, time and value, in flash
+  CardResult back = card_prepare(b.flash.c_str(), b.card.c_str(), at(T0 + 40, 3));
+  CHECK(back.merged == 0);   // the import sees it as already there
+  REQUIRE(card_prepare(b.flash.c_str(), nullptr, at(T0 + 50, 4)).card_missing);
+  {
+    Store s;
+    REQUIRE(s.open(b.flash.c_str()));
+    REQUIRE(s.void_entry(at(T0 + 60, 4), twin) == AddStatus::Stored);
+  }
+  CardResult again = card_prepare(b.flash.c_str(), b.card.c_str(), at(T0 + 70, 5));
+  CHECK(again.voids == 0);   // the card's own 79.0 isn't an import: kept
+  CHECK(seen(b.card).readings == 2);
+}
+
+TEST_CASE("card: a failed write while removing a handed-over copy: flash, done on the next boot") {
+  Board b;
+  add_temp(b.flash, at(T0), 78.0f);
+  REQUIRE(card_prepare(b.flash.c_str(), b.card.c_str(), at(T0)).copied);
+  REQUIRE(card_prepare(b.flash.c_str(), nullptr, at(T0 + 10, 2)).card_missing);
+  EntryId id;
+  add_temp(b.flash, at(T0 + 20, 2), 86.0f, &id);
+  REQUIRE(card_prepare(b.flash.c_str(), b.card.c_str(), at(T0 + 30, 3)).merged == 1);
+  REQUIRE(card_prepare(b.flash.c_str(), nullptr, at(T0 + 40, 4)).card_missing);
+  {
+    Store s;
+    REQUIRE(s.open(b.flash.c_str()));
+    REQUIRE(s.void_entry(at(T0 + 50, 4), id) == AddStatus::Stored);
+  }
+  Store::set_write_fn(fail_writes);
+  CardResult r = card_prepare(b.flash.c_str(), b.card.c_str(), at(T0 + 60, 5));
+  Store::set_write_fn(nullptr);
+  CHECK_FALSE(r.on_card);
+  CHECK(std::string(r.error) == "microSD card: writing to it failed (full or faulty?)");
+  CHECK(card_prepare(b.flash.c_str(), b.card.c_str(), at(T0 + 70, 6)).voids == 1);
+  CHECK(seen(b.card).readings == 1);
+}
+
+TEST_CASE("card: among handed-over entries, a remove finds exactly the one it was for") {
+  Board b;
+  add_temp(b.flash, at(T0), 78.0f);
+  REQUIRE(card_prepare(b.flash.c_str(), b.card.c_str(), at(T0)).copied);
+  REQUIRE(card_prepare(b.flash.c_str(), nullptr, at(T0 + 10, 2)).card_missing);
+  EntryId ph, wc;
+  {
+    Store s;   // neighbours that differ in one thing each from the two that get removed
+    REQUIRE(s.open(b.flash.c_str()));
+    REQUIRE(s.add_reading(at(T0 + 20, 2), M_TEMP, 79.0f, "manual", "screen", nullptr) == AddStatus::Stored);
+    REQUIRE(s.add_reading(at(T0 + 20, 2), M_PH, 7.0f, "manual", "screen", nullptr, &ph) == AddStatus::Stored);   // other metric
+    REQUIRE(s.add_reading(at(T0 + 21, 2), M_PH, 7.0f, "manual", "screen", nullptr) == AddStatus::Stored);        // other time
+    REQUIRE(s.add_reading(at(T0 + 22, 2), M_PH, 7.2f, "manual", "screen", nullptr) == AddStatus::Stored);        // other value
+    REQUIRE(s.add_care(at(T0 + 30, 2), "feeding", NAN, nullptr) == AddStatus::Stored);
+    REQUIRE(s.add_care(at(T0 + 30, 2), "water_change", 25, nullptr, &wc) == AddStatus::Stored);   // other event
+    REQUIRE(s.add_care(at(T0 + 31, 2), "water_change", 30, nullptr) == AddStatus::Stored);        // other amount
+  }
+  REQUIRE(card_prepare(b.flash.c_str(), b.card.c_str(), at(T0 + 40, 3)).merged == 7);
+  REQUIRE(card_prepare(b.flash.c_str(), nullptr, at(T0 + 50, 4)).card_missing);
+  {
+    Store s;
+    REQUIRE(s.open(b.flash.c_str()));
+    REQUIRE(s.void_entry(at(T0 + 60, 4), ph) == AddStatus::Stored);
+    REQUIRE(s.void_entry(at(T0 + 61, 4), wc) == AddStatus::Stored);
+  }
+  CardResult back = card_prepare(b.flash.c_str(), b.card.c_str(), at(T0 + 70, 5));
+  CHECK(back.voids == 2);
+  Seen s = seen(b.card);
+  CHECK(s.readings == 4);   // 78.0, 79.0, pH 7.0 at +21, pH 7.2
+  CHECK(s.care == 2);       // feeding, water change 30%
+  struct Kept { int ph70 = 0; bool wc25 = false; } kept;
+  Store c;
+  REQUIRE(c.open(b.card.c_str()));
+  c.for_each([](const Entry& e, void* ctx) {
+    Kept* k = (Kept*)ctx;
+    if (e.type == 'R' && e.metric == M_PH && fabsf(e.value - 7.0f) < 1e-4f) k->ph70++;
+    if (e.type == 'C' && !strcmp(e.event_type, "water_change") && fabsf(e.value - 25) < 1e-4f) k->wc25 = true;
+    return true;
+  }, &kept);
+  CHECK(kept.ph70 == 1);   // the one at +21 s
+  CHECK_FALSE(kept.wc25);
+}

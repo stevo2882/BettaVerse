@@ -133,9 +133,10 @@ Values outside "plausible" are rejected as typos or sensor glitches.
    - the card missing later: saving goes on in flash (Home: `Card missing`), so the probe
      keeps logging;
    - the card back: entries flash got meanwhile are added to it as imports (deduplicated,
-     so a power cut mid-way doubles nothing), and removes done in flash on copied entries
-     are done on the card. Readings saved with no clock all boot can't be imported (they
-     have no time) and stay in flash only;
+     so a power cut mid-way doubles nothing), and removes done in flash are done on the
+     card: on copied entries by id, on ones imported at an earlier return by type, metric or
+     event, time and value (#38). Readings saved with no clock all boot can't be imported
+     (they have no time) and stay in flash only;
    - a card that can't be written: flash, `Card error`, tried again next boot.
    Flash's `card.txt` notes that the log moved and how far flash has been handed over (and
    flash's log size then, so most boots read nothing extra). A card pulled while running
