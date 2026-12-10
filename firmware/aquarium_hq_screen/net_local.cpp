@@ -278,6 +278,7 @@ static void fill_env(WebEnv* env) {
   env->auth = &local_auth();   // used under the store lock, like the store
   env->random_bytes = random_bytes;
   env->update = &g_sink;
+  env->storage_where = local_storage_where();
   env->firmware = local_build();
 }
 

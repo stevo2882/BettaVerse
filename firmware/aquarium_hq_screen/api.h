@@ -9,6 +9,11 @@ enum MetricId { M_TEMP, M_PH, M_NH3, M_NO2, M_NO3, M_COUNT };
 // MISSING: one was seen, but no good sample for a while (unplugged, broken wire).
 enum ProbeState : uint8_t { PROBE_NONE, PROBE_OK, PROBE_MISSING };
 
+// Where the log is kept (card.h). FLASH: the board's flash, no card involved. CARD: the
+// microSD card. CARD_MISSING: the log moved to a card that isn't in: saving to flash
+// until it's back. CARD_FAILED: a card is in but couldn't be used: saving to flash.
+enum StorageWhere : uint8_t { STORE_FLASH, STORE_CARD, STORE_CARD_MISSING, STORE_CARD_FAILED };
+
 struct MetricData {
   bool     valid;
   float    value;
@@ -29,6 +34,7 @@ struct Snapshot {
   bool       ap_active;              // setup hotspot is on
   char       net_hint[96];           // how to reach it from a phone (one or two lines)
   bool       storage_ok;             // false: flash couldn't be mounted or the last write failed
+  StorageWhere storage_where;        // flash, card, or flash because of the card
   bool       clock_ok;               // the clock has been set (NTP)
   ProbeState probe;                  // PROBE_OK: m[M_TEMP] is its live value (source "sensor")
   uint8_t    updating;               // firmware update: 0 none, 1 receiving, 2 written, restarting
@@ -72,10 +78,12 @@ struct DeviceInfo {
   int64_t  now_epoch;          // when filled (0 if no clock)
   uint32_t uptime_s;
   bool     storage_ok;
+  StorageWhere storage_where;
+  char     card_error[96];     // STORE_CARD_FAILED: why
   bool     password_set;       // a device password protects saves from phones (auth.h)
   uint32_t records;            // readings + care events stored
   uint32_t log_kb;             // size of the log files
-  uint32_t fs_used_kb, fs_total_kb;
+  uint32_t fs_used_kb, fs_total_kb;   // of the flash or card the log is on
   char     build[24];          // firmware build date
 };
 

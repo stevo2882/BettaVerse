@@ -24,8 +24,9 @@ Rebuild after every edit to `ui.cpp` (`cmake --build build -j`).
 
 | Variable | Values | Effect |
 |---|---|---|
-| `AQUARIUM_SCENARIO` | `ok`, `warning`, `alert`, `empty`, `offline`, `storagefail`, `noclock`, `setup`, `probe`, `probemissing`, `updating` | Seed a fresh temporary folder with that state (repeatable screenshots). `setup`: no home network, hotspot on. `probe`: `ok` plus a live temperature probe; `probemissing`: one that stopped answering; `updating`: a firmware update arriving (the screen's overlay) |
+| `AQUARIUM_SCENARIO` | `ok`, `warning`, `alert`, `empty`, `offline`, `storagefail`, `noclock`, `setup`, `probe`, `probemissing`, `updating`, `card`, `cardmissing` | Seed a fresh temporary folder with that state (repeatable screenshots). `setup`: no home network, hotspot on. `probe`: `ok` plus a live temperature probe; `probemissing`: one that stopped answering; `updating`: a firmware update arriving (the screen's overlay); `card`: the log on a microSD card; `cardmissing`: the card the log moved to isn't in |
 | `AQUARIUM_PROBE` | `1` | A fake temperature probe (~78.6 °F), stored like the board's; works with saved data too |
+| `AQUARIUM_CARD` | folder | A microSD card in the slot (the board's `/sdcard/aquarium-hq`), without a scenario: the real `card.cpp` runs at start. The first time the data folder's log is copied onto it; start without it and the card is missing (saving to the data folder); start with it again and what was saved meanwhile goes onto it |
 | `AQUARIUM_UPDATE_ROLLBACK` | `1` | After a firmware update (`POST /api/update`) the simulator acts out the restart; with this it comes back with the old build, as after a rollback |
 | `AQUARIUM_PASSWORD` | 8-64 characters | Sets the device password at start (kept in the data folder): saves from phones then need a login |
 | `AQUARIUM_HTTP_PORT` | port (default `8080`, `0` = off) | Phone page / API server (off when taking a screenshot) |

@@ -32,5 +32,5 @@ Moving to the standalone design in phases (see `docs/architecture.md`):
   Trends and Settings screens, CSV import, care events (feeding, medication, filter,
   tank clean) on the screen, undo on the screen and remove on the phone, desktop simulator on the same storage and web code, ESP32
   build in CI, bring-up test sketch, host tests.
-- Next: run `firmware/BRINGUP.md` on the real board; later microSD and sensors.
+- Next: run `firmware/BRINGUP.md` on the real board; later more sensors.
 - Not yet run on the real board (`firmware/BRINGUP.md` is the day-one plan).

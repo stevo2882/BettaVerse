@@ -9,7 +9,7 @@ analytics, if ever wanted, would be a separate project.
 |---|---|---|
 | Touchscreen UI | `ui.cpp`, LVGL 9, core 1 | Home, Trends, Log and Settings screens |
 | Data core | `metrics.cpp`, `store.cpp`, `api_json.cpp`, `web_api.cpp` (portable C++) | thresholds, readings/care-event log, history and export, the phone API's JSON and routes. No Arduino, LVGL or Wi-Fi, so it is unit-tested on the Mac and used by the simulator |
-| Storage | LittleFS on flash, mounted at `/littlefs` | the store uses plain C file I/O on a base folder; a microSD card mounted at `/sdcard` would work the same way |
+| Storage | a microSD card (`/sdcard/aquarium-hq`, SPI) when one is in, else LittleFS on flash (`/littlefs`) | the store uses plain C file I/O on a base folder. `card.cpp` (portable) picks it at boot and keeps flash and card in step (roadmap 14). The device password stays in flash |
 | Data task | `api_local.cpp`, core 0 | takes saves from the UI queue and writes them, and runs the network side (`net_local.cpp`); the UI reads snapshots under a lock, falling back to the last one if the task is busy |
 | Clock | NTP over home Wi-Fi, started from the data task | `TIMEZONE` (POSIX TZ) only affects how times are shown; times are stored in UTC. Records saved before the first sync are dated once it happens (clock records, below) |
 | Wi-Fi | `net_local.cpp`: home network + "AquariumHQ" setup hotspot | network and timezone saved on the device (NVS) by the setup page; `config.h` only gives defaults. The hotspot (with a captive-portal DNS) comes on when no network is set, the first join fails for a minute, or the network is gone for 5 minutes, and goes off 2 minutes after joining |
@@ -20,7 +20,7 @@ reads data through a mutex-protected snapshot and sends writes through a queue.
 
 ## Flash layout
 `aquarium_hq_screen/partitions.csv` (the ESP32 core uses it instead of the IDE's
-Partition Scheme): two 3 MB app slots (room for updates over Wi-Fi later) and about
+Partition Scheme): two 3 MB app slots (one runs, the other takes updates over Wi-Fi) and about
 9.9 MB of LittleFS. LittleFS is formatted on first boot. Temperature every 15 min (~35,000 entries a
 year) plus manual tests is roughly 1 MB a year, so years of history fit.
 
@@ -125,4 +125,20 @@ Values outside "plausible" are rejected as typos or sensor glitches.
    before that, or 10 minutes without the network, brings the old firmware back (bootloader
    rollback). USB (`flash.sh`, without `--erase`) stays the way back from anything else.
 
-Later: microSD storage, more sensors.
+14. **microSD card** (built; the first card is BRINGUP.md section 12): with a card in
+   (FAT32 or exFAT), the log lives on it. `card.cpp` (portable, host-tested) decides at
+   boot, before the store opens:
+   - a card without a log gets flash's log copied byte for byte (into `log.tmp`, compared,
+     then renamed), so entry ids, removes and history carry over. Flash keeps its copy;
+   - the card missing later: saving goes on in flash (Home: `Card missing`), so the probe
+     keeps logging;
+   - the card back: entries flash got meanwhile are added to it as imports (deduplicated,
+     so a power cut mid-way doubles nothing), and removes done in flash on copied entries
+     are done on the card. Readings saved with no clock all boot can't be imported (they
+     have no time) and stay in flash only;
+   - a card that can't be written: flash, `Card error`, tried again next boot.
+   Flash's `card.txt` notes that the log moved and how far flash has been handed over (and
+   flash's log size then, so most boots read nothing extra). A card pulled while running
+   shows as a storage error until the next restart.
+
+Later: more sensors.

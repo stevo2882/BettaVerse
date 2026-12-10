@@ -279,7 +279,30 @@ time: if anything goes wrong, `firmware/tools/flash.sh aquarium_hq_screen` (neve
    Serial shows the bootloader picking the old slot. Remove the `abort();`.
 7. Unplug during an update (while the percentage runs): it starts again on the old firmware.
 
+## 12. microSD card (the first time)
+With a card in, the log lives on it; flash keeps what it had as a fallback. Use a card
+formatted FAT32 (32 GB or less) or exFAT on a computer. The slot's pins are `SD_CS`,
+`SD_MOSI`, `SD_SCK`, `SD_MISO` in `config.h` (defaults 10, 11, 12, 13: the JC3248W535's
+TF slot as its vendor documents it, not yet checked on this board).
+
+1. Board off, card in, power on. Serial: `[card] microSD SDHC/SDXC, ... MB`, then
+   `[card] copied the log from flash onto the card (... ms)` and
+   `[store] log in /sdcard/aquarium-hq`. `[card] no microSD card`: check the pins
+   (and that the card reads on a computer). Copy time for ____ KB of log: ____ ms.
+2. Settings: `microSD: ... MB used of ... MB`; Home and the phone page show the same
+   readings as before; Log's Undo still works on an old entry.
+3. Card missing: power off, take the card out, power on. Home shows `Card missing`
+   (amber), the phone page says the card isn't in. Save a reading from the screen and one
+   from the phone; both show.
+4. Card back: power off, card in, power on. Serial: `[card] from flash, saved while the
+   card was out: 2 added`. Both readings are there (as `Import` on the phone page).
+5. Card out while running: saving shows `Storage error` until a restart, which then
+   goes on as in step 3.
+6. A card with something else on it (photos): only an `aquarium-hq` folder is added.
+   An unreadable card (e.g. NTFS): `[card] no microSD card`, flash as before.
+
 **Starting over**: `firmware/tools/flash.sh --erase aquarium_hq_screen` deletes every
 stored reading and the saved Wi-Fi network and timezone. Download the CSV first, then
 after setup use **Import a CSV** on the phone page to put the readings back (they show
-as `Import`; ones saved before a restart without a clock can't be restored).
+as `Import`; ones saved before a restart without a clock can't be restored). It doesn't
+touch a microSD card: with the card in, the readings are still there after the erase.

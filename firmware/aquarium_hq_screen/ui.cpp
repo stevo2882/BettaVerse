@@ -292,6 +292,11 @@ static void refresh_home(const Snapshot& s) {
   if (!s.storage_ok) {
     snprintf(status, sizeof status, "%s" LV_SYMBOL_SD_CARD " Storage error", shown);
     lv_obj_set_style_text_color(g_wifi, C_ALERT, 0);
+  } else if (s.storage_where == STORE_CARD_MISSING || s.storage_where == STORE_CARD_FAILED) {
+    // Saving still works (in flash), but the card needs looking at.
+    snprintf(status, sizeof status, "%s" LV_SYMBOL_SD_CARD " %s", shown,
+             s.storage_where == STORE_CARD_MISSING ? "Card missing" : "Card error");
+    lv_obj_set_style_text_color(g_wifi, C_WARN, 0);
   } else if (s.wifi_ok) {
     snprintf(status, sizeof status, "%s" LV_SYMBOL_WIFI " Wi-Fi", shown);
     lv_obj_set_style_text_color(g_wifi, C_OK, 0);
@@ -816,7 +821,15 @@ static void refresh_settings() {
   snprintf(buf, sizeof buf, "%s\nTimezone %s", when, d.timezone);
   set_text(g_set_clock, buf);
 
-  if (d.storage_ok) {
+  if (d.storage_ok && d.storage_where == STORE_CARD) {
+    snprintf(buf, sizeof buf, "%u entries, log %u KB\nmicroSD: %u MB used of %u MB", (unsigned)d.records,
+             (unsigned)d.log_kb, (unsigned)(d.fs_used_kb >> 10), (unsigned)(d.fs_total_kb >> 10));
+    lv_obj_set_style_text_color(g_set_store, C_TEXT, 0);
+  } else if (d.storage_ok && (d.storage_where == STORE_CARD_MISSING || d.storage_where == STORE_CARD_FAILED)) {
+    snprintf(buf, sizeof buf, "%u entries, log %u KB\n" LV_SYMBOL_WARNING " %s: saving to flash", (unsigned)d.records,
+             (unsigned)d.log_kb, d.storage_where == STORE_CARD_MISSING ? "Card missing" : "Card error");
+    lv_obj_set_style_text_color(g_set_store, C_WARN, 0);
+  } else if (d.storage_ok) {
     snprintf(buf, sizeof buf, "%u entries, log %u KB\nFlash: %u KB used of %u KB", (unsigned)d.records,
              (unsigned)d.log_kb, (unsigned)d.fs_used_kb, (unsigned)d.fs_total_kb);
     lv_obj_set_style_text_color(g_set_store, C_TEXT, 0);
@@ -950,7 +963,7 @@ static void refresh_update_overlay(const Snapshot& s) {
 
 // ---------- refresh timer ----------
 static void tick_cb(lv_timer_t*) {
-  Snapshot s;
+  Snapshot s = {};   // fields a data layer leaves out read as zero, not stack garbage
   api_get_snapshot(&s);
   refresh_update_overlay(s);
   refresh_home(s);

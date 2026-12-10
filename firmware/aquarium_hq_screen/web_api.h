@@ -51,6 +51,7 @@ struct WebEnv {
   void (*random_bytes)(uint8_t* out, size_t n);   // for a new password's salt
   const UpdateSink* update;     // firmware updates over Wi-Fi; null = not available here
   const char* firmware;         // this firmware's build ("Dec 10 2026 14:03:11")
+  StorageWhere storage_where;   // where the log is kept (card.h)
   // Wi-Fi setup, provided by the board (the simulator fakes it); null = not available.
   std::string (*scan_json)();   // {"networks":[{"ssid":..,"rssi":..,"secure":..}]}
   bool (*save_wifi)(const char* ssid, const char* password, const char* timezone, char* err, size_t err_len);

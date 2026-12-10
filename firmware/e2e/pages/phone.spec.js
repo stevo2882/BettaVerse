@@ -202,3 +202,24 @@ test.describe('Import a CSV', () => {
     await expect(page.locator('#ihint')).toHaveText('Import stopped: send at most 500 rows at a time. Importing the file again is safe.');
   });
 });
+
+test.describe('microSD card', () => {
+  test.use({ scenario: 'cardmissing' });
+
+  test('a missing card says where saving goes and what to do', async ({ page }) => {
+    await page.goto('/');
+    await expect(page.locator('#cwarn')).toHaveText(/^The microSD card the readings are kept on isn't in: saving to the device's flash\./);
+  });
+
+  // One page load per state: a reload while the page is still fetching makes WebKit log the
+  // cancelled requests as console errors.
+  for (const [card, text] of [['failed', /^The microSD card can't be used/], ['ok', /^$/]]) {
+    test(`a card ${card == 'ok' ? 'in use: no notice' : 'that fails'} (stubbed status)`, async ({ page, api }) => {
+      const real = await (await api.get('/api/status')).json();
+      await page.route('**/api/status', (route) => route.fulfill({ json: { ...real, storage: { ...real.storage, card } } }));
+      await page.goto('/');
+      await expect(page.locator('#unow')).not.toHaveText('Checking...');   // the status has been read
+      await expect(page.locator('#cwarn')).toHaveText(text);
+    });
+  }
+});
