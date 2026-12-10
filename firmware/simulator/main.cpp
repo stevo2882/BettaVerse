@@ -278,7 +278,9 @@ static int compare_golden(const char* golden, const Frame& fr, const char* shot)
 }
 
 int main(int, char**) {
-  setvbuf(stdout, nullptr, _IOLBF, 0);   // line by line, also into a pipe (the e2e tests read it)
+  // Line by line even into a file or pipe: smoke.sh reads "[sim] phone page: ..." while it
+  // runs, and the e2e tests read the log.
+  setvbuf(stdout, nullptr, _IOLBF, 0);
   const char* shot = getenv("AQUARIUM_SCREENSHOT");
   g_virtual = shot && *shot;
 

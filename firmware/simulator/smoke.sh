@@ -5,8 +5,11 @@
 #      compares each with its golden image in goldens/, pixel for pixel. A changed pixel, a
 #      crash, a missing golden or a tap that finds no button fails it; a changed frame leaves
 #      NAME-diff.png (changed pixels red) next to NAME.png.
-#   2. starts the phone server and checks it serves the phone page. The API itself is tested
-#      route by route in firmware/e2e (Playwright: cd firmware/e2e && npm ci && npm test).
+#   2. starts the phone server on a free port and checks it serves the phone page (its own
+#      server: a busy port, e.g. another smoke run's, is skipped, never borrowed). The API
+#      itself is tested route by route in firmware/e2e (cd firmware/e2e && npm ci && npm test).
+# Every line also goes to OUT_DIR/smoke.log; a failing shot keeps NAME.png.err (the
+# simulator's stderr) and a failing server check keeps its http log, both named in the FAIL line.
 # After an intended UI change: UPDATE_GOLDENS=1 firmware/simulator/smoke.sh renders each frame
 # twice, refuses one that doesn't repeat, and rewrites goldens/ (review the PNGs in the diff).
 # Frames are the same on macOS and Linux (fixed clock and boot id, virtual time: main.cpp).
@@ -19,7 +22,12 @@ goldens="$here/goldens"
 update="${UPDATE_GOLDENS:-}"
 [ -x "$sim" ] || { echo "build the simulator first: $sim not found"; exit 1; }
 mkdir -p "$out" "$goldens"
+log="$out/smoke.log"
+: >"$log"
+say() { echo "$*"; echo "$*" >>"$log"; }
+say "smoke $(date -u +%Y-%m-%dT%H:%M:%SZ) on $(uname -sm), $(git -C "$here" rev-parse --short HEAD 2>/dev/null || echo '?')${update:+ (UPDATE_GOLDENS)}"
 fails=0
+fail() { say "FAIL  $*"; fails=$((fails + 1)); }
 limit=""; command -v timeout >/dev/null && limit="timeout 30"   # a hung run fails, not hangs
 
 # Fixed clock for every frame: Thu 1 Jan 2026 16:00 UTC (11:00 AM in the simulator's
@@ -33,29 +41,39 @@ render() {   # file, golden ("" = don't compare), then VAR=value settings
     $limit "$sim" >/dev/null 2>"$f.err"
 }
 
+why() {   # file, exit code: the reason a render failed, and where its stderr is kept
+  local f="$1" rc="$2" first
+  first="$(head -1 "$f.err" 2>/dev/null || true)"
+  case $rc in
+    124) first="timed out after 30 s${first:+; $first}" ;;
+    2) first="${first:-a tap found no button}" ;;
+  esac
+  echo "${first:-no message} (exit $rc; stderr: $f.err)"
+}
+
 shot() {   # name, then VAR=value settings
   local name="$1"; shift
   local f="$out/$name.png" g="$goldens/$name.png" rc=0
   shots="$shots$name "
-  rm -f "$f" "$out/$name-diff.png"
+  rm -f "$f" "$f.err" "$out/$name-diff.png" "$f.again.png" "$f.again.png.err"
   if [ -n "$update" ]; then
     render "$f" "" "$@" || rc=$?
-    if [ $rc -ne 0 ]; then echo "FAIL  $name: $(head -1 "$f.err")"; fails=$((fails + 1)); return; fi
+    if [ $rc -ne 0 ]; then fail "$name: $(why "$f" $rc)"; return; fi
     render "$f.again.png" "" "$@" || rc=$?
-    if [ $rc -ne 0 ] || ! cmp -s "$f" "$f.again.png"; then
-      echo "FAIL  $name doesn't repeat (golden not written)"; fails=$((fails + 1)); return
+    if [ $rc -ne 0 ]; then fail "$name (second render): $(why "$f.again.png" $rc)"; return; fi
+    if ! cmp -s "$f" "$f.again.png"; then
+      fail "$name doesn't repeat (golden not written; compare $f and $f.again.png)"; return
     fi
     rm -f "$f.again.png" "$f.again.png.err" "$f.err"
-    if cmp -s "$f" "$g"; then echo "same  $name"
-    else cp "$f" "$g"; echo "wrote $name"; fi
+    if cmp -s "$f" "$g"; then say "same  $name"
+    else cp "$f" "$g"; say "wrote $name"; fi
     return
   fi
   render "$f" "$g" "$@" || rc=$?
   case $rc in
-    0) rm -f "$f.err"; echo "ok    $name" ;;
-    3) echo "FAIL  $name: $(head -1 "$f.err")"; fails=$((fails + 1)) ;;
-    4) echo "FAIL  $name: no golden (run UPDATE_GOLDENS=1 $0 and review it)"; fails=$((fails + 1)) ;;
-    *) echo "FAIL  $name: $(head -1 "$f.err")"; fails=$((fails + 1)) ;;
+    0) rm -f "$f.err"; say "ok    $name" ;;
+    4) fail "$name: no golden (run UPDATE_GOLDENS=1 $0 and review it)" ;;
+    *) fail "$name: $(why "$f" $rc)" ;;
   esac
 }
 
@@ -82,30 +100,92 @@ for g in "$goldens"/*.png; do
   [ -e "$g" ] || continue
   n="$(basename "$g" .png)"
   case "$shots" in *" $n "*) ;; *)
-    if [ -n "$update" ]; then rm -f "$g"; echo "removed golden $n (no shot renders it)"
-    else echo "FAIL  golden $n: no shot renders it (UPDATE_GOLDENS=1 removes it)"; fails=$((fails + 1)); fi ;;
+    if [ -n "$update" ]; then rm -f "$g"; say "removed golden $n (no shot renders it)"
+    else fail "golden $n: no shot renders it (UPDATE_GOLDENS=1 removes it)"; fi ;;
   esac
 done
 if [ -n "$update" ]; then
-  echo "goldens updated in $goldens: review the changed PNGs before committing"
+  say "goldens updated in $goldens: review the changed PNGs before committing"
 fi
 
-# Phone server on a spare port with an empty data folder.
-port=18080
-data="$(mktemp -d)"
-AQUARIUM_DATA="$data" AQUARIUM_HTTP_PORT=$port "$sim" >"$out/http.log" 2>&1 &
-pid=$!
-trap 'kill $pid 2>/dev/null || true; rm -rf "$data"' EXIT
-up=0
-for _ in $(seq 50); do
-  curl -sf "localhost:$port/api/summary" >/dev/null && { up=1; break; }
-  sleep 0.2
+# Phone server with an empty data folder, on a free port. The port is only ours once the
+# simulator's log says it serves there: a port another program (or another smoke run, e.g.
+# from a second checkout) holds makes it log "could not serve", and then we try another one.
+# A fixed port used to fail here when two runs overlapped: the second simulator couldn't bind,
+# its checks reached the first run's server, and failed once that run stopped it.
+pids=""
+datas=""
+cleanup() {
+  local p
+  for p in $pids; do kill "$p" 2>/dev/null || true; done
+  for p in $pids; do wait "$p" 2>/dev/null || true; done
+  [ -z "$datas" ] || rm -rf $datas
+}
+trap cleanup EXIT
+
+start_sim() {   # port, log, then VAR=value settings; sets sim_pid, and serving=1 once it serves
+  local port="$1" plog="$2" data i; shift 2
+  data="$(mktemp -d)"
+  datas="$datas $data"
+  env "$@" AQUARIUM_DATA="$data" AQUARIUM_HTTP_PORT="$port" "$sim" >"$plog" 2>&1 &
+  sim_pid=$!
+  pids="$pids $sim_pid"
+  serving=0
+  for i in $(seq 100); do   # 20 s: it usually serves within half a second
+    if grep -q "phone page: http://localhost:$port\$" "$plog"; then serving=1; return; fi
+    grep -q "could not serve" "$plog" && break
+    kill -0 "$sim_pid" 2>/dev/null || break
+    sleep 0.2
+  done
+  kill "$sim_pid" 2>/dev/null || true
+  wait "$sim_pid" 2>/dev/null || true
+}
+
+phone_check() {   # name, first port: starts a simulator on its own port, checks the phone page
+  local name="$1" port="$2" plog="$out/$1.http.log" tries=0 alog="$out/$1.http.log.attempts"
+  : >"$alog"
+  while :; do
+    tries=$((tries + 1))
+    start_sim "$port" "$plog"
+    { echo "== port $port (try $tries): serving=$serving"; cat "$plog"; } >>"$alog"
+    [ $serving = 1 ] && break
+    if [ $tries -ge 10 ] || ! grep -q "could not serve" "$plog"; then
+      fail "$name: phone server didn't start (last try port $port; logs: $alog)"; return
+    fi
+    port=$((20000 + RANDOM % 20000))
+  done
+  local page=""
+  page="$(curl -sf --max-time 10 "localhost:$port/api/summary" >/dev/null &&
+          curl -sf --max-time 10 "localhost:$port/" || true)"
+  case "$page" in
+    *'Log a reading'*) say "ok    $name: serves the phone page on port $port (API tests: firmware/e2e)"
+                       [ $tries -gt 1 ] || rm -f "$alog" ;;
+    *) fail "$name: no phone page from its server on port $port (logs: $plog, $alog)" ;;
+  esac
+}
+
+phone_check phone_server $((20000 + RANDOM % 20000))
+
+# regression: a busy phone-server port made the check use (and lose) another run's server.
+# Hold a port with a second simulator; the check must still start and use its own server.
+blocker_port=0
+for _ in 1 2 3 4 5; do
+  p=$((20000 + RANDOM % 20000))
+  start_sim "$p" "$out/phone_blocker.http.log"
+  if [ $serving = 1 ]; then blocker_port=$p; break; fi
 done
-if [ $up = 1 ] && curl -sf "localhost:$port/" | grep -q 'Log a reading'; then
-  echo "ok    phone server serves the phone page (API tests: firmware/e2e)"
+if [ $blocker_port = 0 ]; then
+  fail "phone_busy_port: couldn't start the simulator that holds a port (log: $out/phone_blocker.http.log)"
 else
-  echo "FAIL  phone server never answered on port $port (log: $out/http.log)"; fails=$((fails + 1))
+  before=$fails
+  phone_check phone_busy_port $blocker_port
+  b="$out/phone_busy_port.http.log"
+  if [ $fails = $before ] && ! grep -q "could not serve on port $blocker_port" "$b.attempts" 2>/dev/null; then
+    fail "phone_busy_port: never tried the busy port $blocker_port (logs: $b, $b.attempts)"
+  elif [ $fails = $before ] && ! grep -q "phone page: http://localhost:" "$b"; then
+    fail "phone_busy_port: its own simulator never served (log: $b)"
+  fi
 fi
 
-if [ $fails -gt 0 ]; then echo "$fails failed"; exit 1; fi
-echo "simulator smoke test passed; screenshots in $out"
+if [ $fails -gt 0 ]; then say "$fails failed (full output: $log)"; exit 1; fi
+say "simulator smoke test passed; screenshots in $out"
