@@ -4,6 +4,7 @@
 #include "store.h"
 #include "test_support.h"
 #include <math.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <string>
 
