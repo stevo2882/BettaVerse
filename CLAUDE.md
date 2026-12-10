@@ -2,7 +2,7 @@
 
 Betta tank monitoring that runs entirely on one ESP32-S3 touchscreen (Guition JC3248W535,
 Arduino framework, LVGL 9). **The Guition is the computer:** no server, Pi or always-on PC.
-It stores its own data (LittleFS, microSD later) and serves phones over Wi-Fi (HTTP + JSON).
+It stores its own data (microSD card, or LittleFS on flash without one) and serves phones over Wi-Fi (HTTP + JSON).
 Design and phased roadmap: `docs/architecture.md`. Every reading keeps `source_type`
 (sensor / manual / import), `source_id`, a timestamp, unit and status.
 
@@ -15,7 +15,9 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
   Try states with `AQUARIUM_SCENARIO=ok|warning|alert|empty|offline|storagefail|noclock|setup|probe|probemissing`
   (`AQUARIUM_PROBE=1`: a fake temperature probe with saved data too; `AQUARIUM_PASSWORD=...`: a
   device password set at start; `updating`: the firmware update overlay; after an update the
-  simulator acts out the restart, `AQUARIUM_UPDATE_ROLLBACK=1` as a rollback).
+  simulator acts out the restart, `AQUARIUM_UPDATE_ROLLBACK=1` as a rollback; `card` /
+  `cardmissing`: the log on a microSD card / the card missing; `AQUARIUM_CARD=<folder>`: a card in
+  the slot, without a scenario, running the real `card.cpp`).
   Without a scenario it keeps data in `build/sim-data` (override with `AQUARIUM_DATA`).
   It also serves the phone page and API at `http://localhost:8080` (`AQUARIUM_HTTP_PORT`).
   `AQUARIUM_SCREEN=trends|log|settings`, `AQUARIUM_SCREENSHOT=x.png` (or `.bmp`), `AQUARIUM_TAPS="Fed;wait;Undo"`
@@ -86,7 +88,7 @@ Run the lint (`node firmware/tools/lint.js`) before committing anything under `f
 
 | Change | Run locally | CI adds |
 |---|---|---|
-| Portable C++ (`metrics`, `store`, `api_json`, `web_api`, `probe`, `auth`, `fw_update`) | host tests, ASan build | sanitizers, coverage ratchet, ESP32 compile; nightly fuzz, TSan |
+| Portable C++ (`metrics`, `store`, `api_json`, `web_api`, `probe`, `auth`, `fw_update`, `card`) | host tests, ASan build | sanitizers, coverage ratchet, ESP32 compile; nightly fuzz, TSan |
 | Log format or reading (`store.cpp`) | the above, `-tc="*durability*"`, a `replay_log -runs=20000` | the same; a new record type also needs a fixture folder |
 | A route or JSON format | host tests, Playwright `api` | lint `routes`/`contract` rules |
 | `ui.cpp` | rebuild the simulator, `smoke.sh` (goldens) | smoke, journeys incl. the screen golden |
@@ -114,6 +116,7 @@ issue saying why; never rerun until it passes.
   the two), `metrics.cpp/.h` (thresholds, single source), `probe.cpp/.h` (temperature probe logic, portable),
   `auth.cpp/.h` + `sha256.cpp/.h` (device password, portable),
   `fw_update.cpp/.h` (checks firmware updates over Wi-Fi, portable),
+  `card.cpp/.h` (microSD card or flash for the log, keeps them in step; portable),
   `store.cpp/.h` (on-device log, portable),
   `api_json.cpp/.h` (the phone API's JSON), `web_api.cpp/.h` (its routes, portable),
   `web_pages.h` (phone and setup pages), `partitions.csv`, `config.example.h`
@@ -156,8 +159,11 @@ issue saying why; never rerun until it passes.
   (`LOGM` stepper settings, `TRM` Trends chips, value formatting in `apply_metric`), the simulator's seed data in
   `sim_api.cpp`, `docs/contract/summary_ok.json`, and the host tests. The phone page reads
   metrics from `/api/metrics`.
-- Storage: `store.cpp` writes plain-C files under a base folder (`/littlefs` on the board;
-  microSD later would be `/sdcard`). The log format is versioned (`docs/architecture.md`):
+- Storage: `store.cpp` writes plain-C files under a base folder (`/littlefs` on the board,
+  or `/sdcard/aquarium-hq` with a microSD card in). `card.cpp` picks the folder at boot: a
+  first card gets a byte-for-byte copy of flash's log (entry ids carry over); with the card
+  missing, saving goes on in flash, and those entries go onto the card later as imports.
+  Never move or delete the log in flash: it's the fallback. The device password stays in flash. The log format is versioned (`docs/architecture.md`):
   never change v1 lines in place; add new record types or a v2, so data on boards survives
   firmware updates. Changing `partitions.csv` offsets or sizes erases boards' data.
 - The device's own records are appended in time order (`recent()` relies on it): take a

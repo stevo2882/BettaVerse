@@ -89,6 +89,10 @@ fw_test(test_fw_update test_fw_update.cpp ${FW_DIR}/fw_update.cpp)
 add_test(NAME fw_update COMMAND test_fw_update)
 
 # The log against power cuts, failing writes, old formats and several tasks (store.cpp)
+# microSD card storage (card.cpp): copy, card missing, merge back
+fw_test(test_card test_card.cpp ${FW_DIR}/card.cpp ${FW_DIR}/store.cpp ${FW_DIR}/metrics.cpp)
+add_test(NAME card COMMAND test_card)
+
 fw_test(test_durability test_durability.cpp ${FW_DIR}/store.cpp ${FW_DIR}/metrics.cpp)
 find_package(Threads REQUIRED)
 target_link_libraries(test_durability PRIVATE Threads::Threads)
@@ -137,13 +141,13 @@ endforeach()
 
 if(COVERAGE)
   # One profile per test process (%p), merged by tools/coverage.js.
-  set_tests_properties(api_json probe auth fw_update store durability edges web PROPERTIES ENVIRONMENT
+  set_tests_properties(api_json probe auth fw_update card store durability edges web PROPERTIES ENVIRONMENT
     "LLVM_PROFILE_FILE=${CMAKE_BINARY_DIR}/profiles/%p.profraw")
 endif()
 
 if(SANITIZE)
   # Stack traces for UB reports; leak checks where the platform has them (Linux, not Apple arm64).
-  set_tests_properties(api_json probe auth fw_update store durability edges web fuzz_log_seeds fuzz_csv_seeds fuzz_web_seeds
+  set_tests_properties(api_json probe auth fw_update card store durability edges web fuzz_log_seeds fuzz_csv_seeds fuzz_web_seeds
     PROPERTIES ENVIRONMENT
     "UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1;ASAN_OPTIONS=strict_string_checks=1:detect_stack_use_after_return=1:check_initialization_order=1;TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1")
 endif()

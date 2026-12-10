@@ -29,6 +29,8 @@ Flash the commit being released (`firmware/tools/flash.sh aquarium_hq_screen`, n
 - [ ] Device password: set one on the phone page; a second phone (or private tab) is asked
       for it on Save; restart the board: still set, the first phone still saves. Settings on
       the screen: **Remove**, tap again; phones save without it.
+- [ ] microSD card (if one is in): Settings shows `microSD: ... MB used`; serial `[store] log in
+      /sdcard/aquarium-hq`. (First card, card missing, card back: BRINGUP section 12.)
 - [ ] Update over Wi-Fi: send this build's `aquarium_hq_screen.ino.bin` from the phone page;
       `Updating firmware`, restart, the page shows the new build, `[ota] new firmware kept`
       after a minute. (First time: all of BRINGUP section 11.)

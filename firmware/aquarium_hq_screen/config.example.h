@@ -11,6 +11,14 @@
 // See BRINGUP.md for which pins are free on the board.
 #define PROBE_PIN   -1
 
+// microSD card slot (SPI). With a card in (FAT32 or exFAT), the log is kept on it: the
+// first time, the readings already in flash are copied onto it. These are the slot's
+// pins on the JC3248W535; check them on day one (BRINGUP.md 12). SD_CS -1: never use a card.
+#define SD_CS       10
+#define SD_MOSI     11
+#define SD_SCK      12
+#define SD_MISO     13
+
 // Clock (set over Wi-Fi by NTP). TIMEZONE is a POSIX TZ string; it only changes how
 // times are shown (stored times are UTC). The setup page can change it. Examples:
 //   "EST5EDT,M3.2.0,M11.1.0"  US Eastern      "CST6CDT,M3.2.0,M11.1.0"  US Central

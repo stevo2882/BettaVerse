@@ -4,10 +4,17 @@
 // AQUARIUM_SCENARIO unset: data persists in AQUARIUM_DATA (default build/sim-data), so
 //   readings you save survive restarts, as on the board.
 // AQUARIUM_SCENARIO = ok | warning | alert | empty | offline | storagefail | noclock | setup |
-//   probe | probemissing | updating: a fresh temporary folder is seeded with that state, so screenshots
+//   probe | probemissing | updating | card | cardmissing: a fresh temporary folder is seeded with that state, so screenshots
 //   are repeatable. setup: no home network yet, the setup hotspot is on (the page at / is the
 //   setup page). probe: ok's data plus a live temperature probe; probemissing: ok's data and
 //   a probe that stopped answering. updating: ok's data while a firmware file arrives (42%).
+//   card: ok's data on a microSD card; cardmissing: ok's data, saved to flash because the
+//   card the log moved to isn't in.
+// AQUARIUM_CARD=<folder>: a microSD card in the slot, as that folder (the board's
+//   /sdcard/aquarium-hq). The real card.cpp runs at start, as on the board: a first card
+//   gets a copy of the data folder's log; start without AQUARIUM_CARD afterwards and the
+//   card is missing (saving to the data folder), start with it again and what was saved
+//   meanwhile goes onto it. Not with a scenario.
 // AQUARIUM_PROBE=1: a fake probe in any mode (also with saved data): around 78.6 F, drifting
 //   slowly, stored like the board's (probe.cpp decides when).
 // AQUARIUM_PASSWORD=<8-64 characters>: start with that device password set (auth.h), so
@@ -24,6 +31,7 @@
 // except with the password "wrongpass").
 #include "api.h"
 #include "auth.h"
+#include "card.h"
 #include "metrics.h"
 #include "probe.h"
 #include "store.h"
@@ -41,7 +49,7 @@
 #include <algorithm>
 
 enum Scenario { S_NONE, S_OK, S_WARNING, S_ALERT, S_EMPTY, S_OFFLINE, S_STORAGEFAIL, S_NOCLOCK, S_SETUP, S_PROBE,
-                S_PROBEMISSING, S_UPDATING };
+                S_PROBEMISSING, S_UPDATING, S_CARD, S_CARDMISSING };
 
 static Store    g_store;
 static Scenario g_scn = S_NONE;
@@ -55,6 +63,9 @@ static int      g_pending_kind = 0;   // 0 reading, 1 care, 2 undo
 static EntryId  g_last_saved;         // the screen's last save, for Undo
 static char     g_pending_name[24];
 static float    g_pending_value = 0;
+static StorageWhere g_where = STORE_FLASH;   // card.h, decided at start
+static char     g_card_error[96] = "";
+static std::string g_log_dir;            // the card folder when the log is on it
 static int      g_http_port = 0;    // 0 = not serving
 static bool     g_wifi = true;      // "on the home network"
 static bool     g_hotspot = false;
@@ -94,6 +105,8 @@ static Scenario parse_scenario(const char* s) {
   if (!strcmp(s, "probe"))       return S_PROBE;
   if (!strcmp(s, "probemissing")) return S_PROBEMISSING;
   if (!strcmp(s, "updating"))     return S_UPDATING;
+  if (!strcmp(s, "card"))         return S_CARD;
+  if (!strcmp(s, "cardmissing"))  return S_CARDMISSING;
   fprintf(stderr, "Unknown AQUARIUM_SCENARIO '%s', using 'ok'\n", s);
   return S_OK;
 }
@@ -149,6 +162,8 @@ static void seed_scenario() {
     case S_PROBE:
     case S_PROBEMISSING:
     case S_UPDATING:
+    case S_CARD:
+    case S_CARDMISSING:
       seed_histories(79.2f, 7.0f, 0, 0, 10);
       seed(M_TEMP, 79.2f, "sensor", 45);
       seed(M_PH, 7.0f, "manual", 2 * 3600);
@@ -315,6 +330,7 @@ static WebEnv make_env() {
   e.auth = &g_auth;
   e.random_bytes = random_bytes;
   e.update = &g_upd_sink;
+  e.storage_where = g_where;
   e.firmware = g_updated ? "simulator, updated" : g_fixed_now ? "simulator" : __DATE__ " " __TIME__;
   probe_tick();
   e.probe = g_probe.status(probe_ms());
@@ -363,11 +379,28 @@ void api_begin() {
     const char* env = getenv("AQUARIUM_DATA");
     dir = env && *env ? env : "build/sim-data";
   }
-  if (g_store.open(dir.c_str())) {
+  const char* card = getenv("AQUARIUM_CARD");
+  if (g_scn == S_CARD) g_where = STORE_CARD;
+  else if (g_scn == S_CARDMISSING) g_where = STORE_CARD_MISSING;
+  else if (g_scn == S_NONE) {
+    // As on the board: the card (if any) decides where the log is; the password stays put.
+    CardResult cr = card_prepare(dir.c_str(), card && *card ? card : nullptr, now());
+    if (cr.copied) printf("[sim] card: copied the log onto %s\n", card);
+    if (cr.merged || cr.unmerged || cr.voids)
+      printf("[sim] card: from the data folder: %u added, %u removes, %u without a known time\n",
+             (unsigned)cr.merged, (unsigned)cr.voids, (unsigned)cr.unmerged);
+    if (cr.error[0]) printf("[sim] card: %s: saving to %s\n", cr.error, dir.c_str());
+    if (cr.card_missing) printf("[sim] card: the log is on a card that isn't in (AQUARIUM_CARD): saving to %s\n", dir.c_str());
+    snprintf(g_card_error, sizeof g_card_error, "%s", cr.error);
+    g_where = cr.on_card ? STORE_CARD : cr.error[0] ? STORE_CARD_FAILED : cr.card_missing ? STORE_CARD_MISSING : STORE_FLASH;
+    if (cr.on_card) g_log_dir = card;
+  }
+  std::string log_dir = g_log_dir.empty() ? dir : g_log_dir;
+  if (g_store.open(log_dir.c_str())) {
     Store::Stats s = g_store.stats();
-    printf("[sim] data in %s: %u records\n", dir.c_str(), (unsigned)s.records);
+    printf("[sim] data in %s: %u records\n", log_dir.c_str(), (unsigned)s.records);
   } else {
-    printf("[sim] could not open data folder %s\n", dir.c_str());
+    printf("[sim] could not open data folder %s\n", log_dir.c_str());
   }
   seed_scenario();
   g_auth.begin(dir.c_str());
@@ -421,6 +454,7 @@ static void finish_pending() {
 bool api_get_snapshot(Snapshot* out) {
   finish_pending();
   probe_tick();
+  *out = Snapshot();   // like the board, every field set: updating 0 unless a file is arriving
   g_store.snapshot(now(), out);
   probe_apply(g_probe.status(probe_ms()), out);
   out->wifi_ok = g_wifi;
@@ -429,6 +463,7 @@ bool api_get_snapshot(Snapshot* out) {
     out->update_pct = 42;
   }
   if (g_fake_restart) out->updating = 2;
+  out->storage_where = g_where;
   out->ap_active = g_hotspot && !g_wifi;   // the board turns it off after connecting
   if (g_hotspot && !g_wifi)
     snprintf(out->net_hint, sizeof out->net_hint,
@@ -480,10 +515,17 @@ bool api_get_device_info(DeviceInfo* d) {
   Snapshot snap = {};
   g_store.snapshot(n, &snap);
   d->storage_ok = snap.storage_ok;
+  d->storage_where = g_where;
+  snprintf(d->card_error, sizeof d->card_error, "%s", g_card_error);
   d->records = s.records;
   d->log_kb = (s.bytes + 1023) / 1024;
-  d->fs_used_kb = d->storage_ok ? 8 + d->log_kb : 0;   // like a fresh LittleFS on the board
-  d->fs_total_kb = d->storage_ok ? 10048 : 0;
+  if (g_where == STORE_CARD) {   // like a 32 GB card
+    d->fs_used_kb = d->storage_ok ? 4096 + d->log_kb : 0;
+    d->fs_total_kb = d->storage_ok ? 30436u * 1024 : 0;
+  } else {
+    d->fs_used_kb = d->storage_ok ? 8 + d->log_kb : 0;   // like a fresh LittleFS on the board
+    d->fs_total_kb = d->storage_ok ? 10048 : 0;
+  }
   d->password_set = g_auth.is_set();
   snprintf(d->build, sizeof d->build, "%s", g_fixed_now ? "simulator" : __DATE__ " " __TIME__);   // a build stamp would change every image
   return true;

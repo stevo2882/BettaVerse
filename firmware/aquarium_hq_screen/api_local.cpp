@@ -1,5 +1,8 @@
 // The board's data layer behind api.h: readings and care events are stored on the
-// board's own flash (LittleFS). One task on core 0 does all the slow work: saves from
+// microSD card when one is in (SD over SPI, /sdcard/aquarium-hq), else on the board's own
+// flash (LittleFS). card.cpp decides at boot and keeps the two in step: a first card gets
+// a copy of flash's log; without the card, saving goes on in flash and is handed back to
+// the card when it returns. The device password always stays in flash. One task on core 0 does all the slow work: saves from
 // the UI queue, Wi-Fi, the clock and the phone web server (net_local.cpp). Aquarium HQ
 // works without Wi-Fi: until the clock is set, records are stored with epoch 0 and
 // dated once it is.
@@ -16,6 +19,7 @@
 // below.
 #include "api.h"
 #include "auth.h"
+#include "card.h"
 #include "config.h"
 #include "local.h"
 #include "metrics.h"
@@ -25,12 +29,30 @@
 #include <DallasTemperature.h>
 #include <OneWire.h>
 #include <LittleFS.h>
+#include <SD.h>
+#include <SPI.h>
 #include <esp_random.h>
 #include <esp_timer.h>
 #include <string.h>
 #include <time.h>
 
 static const char* DATA_DIR = "/littlefs";   // LittleFS's mount point in the C file system
+static const char* CARD_MOUNT = "/sdcard";
+static const char* CARD_DIR = "/sdcard/aquarium-hq";
+
+// The microSD slot's SPI pins (config.example.h). SD_CS -1: don't look for a card.
+#ifndef SD_CS
+#define SD_CS 10
+#endif
+#ifndef SD_MOSI
+#define SD_MOSI 11
+#endif
+#ifndef SD_SCK
+#define SD_SCK 12
+#endif
+#ifndef SD_MISO
+#define SD_MISO 13
+#endif
 
 #ifndef PROBE_PIN
 #define PROBE_PIN -1   // no temperature probe (config.example.h)
@@ -52,6 +74,8 @@ static volatile bool     g_result_ok = false;
 static volatile bool     g_forget_wifi = false;   // set by the UI, done by the data task
 static volatile bool     g_clear_password = false;   // the same
 static Auth              g_auth;                  // under g_lock
+static StorageWhere      g_where = STORE_FLASH;   // set once at boot
+static char              g_card_error[96] = "";
 static DeviceInfo        g_info;                  // Settings screen data, refreshed every 2 s
 static portMUX_TYPE      g_info_mux = portMUX_INITIALIZER_UNLOCKED;
 // Trends: the UI asks (metric, window), the data task reads the log and fills g_trend.
@@ -79,6 +103,8 @@ void   local_lock()   { xSemaphoreTake(g_lock, portMAX_DELAY); }
 void   local_unlock() { xSemaphoreGive(g_lock); }
 Now    local_now()    { return now(); }
 Auth&  local_auth()   { return g_auth; }
+StorageWhere local_storage_where() { return g_where; }
+
 const char* local_build() { return __DATE__ " " __TIME__; }   // one file, so one time
 
 static const char* status_name(AddStatus s) {
@@ -176,6 +202,23 @@ static bool save(const Job& j) {
   return st == AddStatus::Stored || st == AddStatus::Duplicate;
 }
 
+// The microSD card, if one is in (FAT32 or exFAT, formatted on a computer).
+static bool mount_card() {
+  if (SD_CS < 0) return false;
+  static SPIClass spi(HSPI);   // SPI3: the display has SPI2 (QSPI)
+  spi.begin(SD_SCK, SD_MISO, SD_MOSI, SD_CS);
+  if (!SD.begin(SD_CS, spi, 20000000, CARD_MOUNT)) {
+    Serial.println("[card] no microSD card (or it can't be read)");
+    spi.end();
+    return false;
+  }
+  static const char* const TYPES[] = {"none", "MMC", "SD", "SDHC/SDXC", "unknown"};
+  int t = SD.cardType();
+  Serial.printf("[card] microSD %s, %u MB, %u MB used\n", TYPES[t >= 0 && t <= 4 ? t : 4],
+                (unsigned)(SD.totalBytes() >> 20), (unsigned)(SD.usedBytes() >> 20));
+  return true;
+}
+
 static void mount_storage() {
   // Long reads of a big log (the import check reads all of it) pause 1 tick per segment,
   // so core 0's idle task runs and the 5 s task watchdog doesn't reset the board.
@@ -187,11 +230,24 @@ static void mount_storage() {
   }
   Serial.printf("[store] LittleFS: %u KB used of %u KB\n", (unsigned)(LittleFS.usedBytes() >> 10),
                 (unsigned)(LittleFS.totalBytes() >> 10));
-  if (!g_store.open(DATA_DIR)) {
+  g_auth.begin(DATA_DIR);   // the device password stays in flash, card or not
+  bool card = mount_card();
+  uint32_t t0 = millis();
+  CardResult cr = card_prepare(DATA_DIR, card ? CARD_DIR : nullptr, now());
+  if (cr.copied) Serial.printf("[card] copied the log from flash onto the card (%u ms)\n", (unsigned)(millis() - t0));
+  if (cr.merged || cr.unmerged || cr.voids)
+    Serial.printf("[card] from flash, saved while the card was out: %u added, %u removes; %u without a known time stay in flash only\n",
+                  (unsigned)cr.merged, (unsigned)cr.voids, (unsigned)cr.unmerged);
+  if (cr.error[0]) Serial.printf("[card] %s: saving to flash\n", cr.error);
+  if (cr.card_missing) Serial.println("[card] the log is on a microSD card that isn't in: saving to flash until it's back");
+  strlcpy(g_card_error, cr.error, sizeof g_card_error);
+  g_where = cr.on_card ? STORE_CARD : cr.error[0] ? STORE_CARD_FAILED : cr.card_missing ? STORE_CARD_MISSING : STORE_FLASH;
+  const char* dir = cr.on_card ? CARD_DIR : DATA_DIR;
+  Serial.printf("[store] log in %s\n", dir);
+  if (!g_store.open(dir)) {
     Serial.println("[store] could not open the log folder");
     return;
   }
-  g_auth.begin(DATA_DIR);
   Serial.printf("[auth] device password: %s\n", g_auth.is_set() ? "set" : "none (phones can save without one)");
   Store::Stats s = g_store.stats();
   Serial.printf("[store] loaded %u records from %u segments (%u KB)", (unsigned)s.records,
@@ -239,13 +295,15 @@ static void refresh_info() {
   d.password_set = g_auth.is_set();
   local_unlock();
   d.storage_ok = snap.storage_ok;
+  d.storage_where = g_where;
+  strlcpy(d.card_error, g_card_error, sizeof d.card_error);
   d.records = s.records;
   d.log_kb = (s.bytes + 1023) / 1024;
   static uint32_t fs_used = 0, fs_total = 0, fs_at = 0;   // walks the filesystem: every 30 s
   static bool fs_read = false;
   if (!fs_read || millis() - fs_at > 30000) {
-    fs_used = (uint32_t)(LittleFS.usedBytes() >> 10);
-    fs_total = (uint32_t)(LittleFS.totalBytes() >> 10);
+    fs_used = (uint32_t)((g_where == STORE_CARD ? SD.usedBytes() : LittleFS.usedBytes()) >> 10);
+    fs_total = (uint32_t)((g_where == STORE_CARD ? SD.totalBytes() : LittleFS.totalBytes()) >> 10);
     fs_at = millis();
     fs_read = true;
   }
@@ -340,6 +398,7 @@ bool api_get_snapshot(Snapshot* out) {
   if (xSemaphoreTake(g_lock, pdMS_TO_TICKS(30)) == pdTRUE) {
     g_store.snapshot(now(), out);
     xSemaphoreGive(g_lock);
+    out->storage_where = g_where;
     probe_apply(local_probe(), out);
     out->fetched_ms = millis();
     last = *out;
@@ -351,6 +410,7 @@ bool api_get_snapshot(Snapshot* out) {
     out->water_change_age_s = -1;
     out->feeding_age_s = -1;
     out->storage_ok = true;
+    out->storage_where = g_where;
     out->fetched_ms = millis();
   }
   net_fill(out);

@@ -175,6 +175,11 @@ static std::string status_json(WebEnv& env) {
   st["records"] = s.records;
   st["segments"] = s.segments;
   st["bytes"] = s.bytes;
+  static const char* const WHERE[] = {"flash", "card", "flash", "flash"};
+  static const char* const CARD[] = {"none", "ok", "missing", "failed"};
+  int where = env.storage_where <= STORE_CARD_FAILED ? env.storage_where : 0;
+  st["where"] = WHERE[where];
+  st["card"] = CARD[where];
   doc["wifi_setup"] = env.save_wifi != nullptr;
   doc["password_set"] = env.auth && env.auth->is_set();
   doc["updates"] = env.update != nullptr;

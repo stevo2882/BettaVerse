@@ -15,6 +15,7 @@ Now    local_now();
 ProbeStatus local_probe();   // the temperature probe now (any task)
 Auth&  local_auth();         // the device password (hold the store lock)
 const char* local_build();   // this firmware's build date and time
+StorageWhere local_storage_where();   // where the log is kept, set once at boot (card.h)
 
 // Wi-Fi (home network + setup hotspot), mDNS, NTP and the web server (net_local.cpp).
 void net_begin();                  // once, before the data task starts

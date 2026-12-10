@@ -646,3 +646,21 @@ TEST_CASE("web: a firmware update needs the device password when one is set") {
   CHECK_FALSE(web_update_allowed(req, e, &res));
   CHECK(res.status == 405);
 }
+
+TEST_CASE("web: status says where the log is kept: flash, the card, or flash because of the card") {
+  struct { StorageWhere w; const char* where; const char* card; } cases[] = {
+      {STORE_FLASH, "flash", "none"},
+      {STORE_CARD, "card", "ok"},
+      {STORE_CARD_MISSING, "flash", "missing"},
+      {STORE_CARD_FAILED, "flash", "failed"},
+      {(StorageWhere)9, "flash", "none"},   // out of range: as if no card
+  };
+  for (const auto& c : cases) {
+    WebEnv e = env();
+    e.storage_where = c.w;
+    JsonDocument d = parse(call("GET", "/api/status", "", e));
+    CAPTURE((int)c.w);
+    CHECK(!strcmp(d["storage"]["where"] | "", c.where));
+    CHECK(!strcmp(d["storage"]["card"] | "", c.card));
+  }
+}

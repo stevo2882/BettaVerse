@@ -47,6 +47,7 @@ svg{display:block;width:100%;height:auto;border-radius:6px;margin-top:8px}
 <div id="tiles" class="grid"></div>
 <p id="change" class="m" style="color:var(--muted);font-size:13px"></p>
 <p id="warn" class="err"></p>
+<p id="cwarn" class="err"></p>
 
 <section class="card"><h2>Trends</h2>
 <form id="tform"><select id="tmetric"></select><select id="tdays"><option value="7">7 days</option>
@@ -129,6 +130,9 @@ async function pwStatus(){try{const s=await getJSON('/api/status');const on=s.pa
 // then the device restarts: wait for it to come back and say which build it runs.
 let FW='';
 async function fwStatus(){try{const s=await getJSON('/api/status');FW=s.firmware||'';
+ // Where the log is kept is decided at boot (card.h), so once per page load is enough.
+ $('cwarn').textContent={missing:"The microSD card the readings are kept on isn't in: saving to the device's flash. Put it back and restart the screen; what was saved meanwhile goes onto it.",
+  failed:"The microSD card can't be used: saving to the device's flash. Check the card (FAT32 or exFAT) and restart the screen."}[s.storage.card]||'';
  $('unow').textContent=s.updates?'Running the build of '+FW+'. Pick aquarium_hq_screen.ino.bin from firmware/tools/build.sh.':'Updates over Wi-Fi are not available here.';
  $('uform').querySelector('button').disabled=!s.updates}catch(e){$('unow').textContent='Could not check the firmware'}}
 function upload(f){return new Promise((ok,no)=>{const x=new XMLHttpRequest();x.open('POST','/api/update');

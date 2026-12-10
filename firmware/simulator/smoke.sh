@@ -77,7 +77,9 @@ shot() {   # name, then VAR=value settings
   esac
 }
 
-for s in ok warning alert empty offline storagefail noclock setup probe probemissing updating; do
+# regression: the firmware update overlay covered every screen when the simulator left
+# Snapshot.updating unset and the UI didn't zero its Snapshot: every golden here catches it.
+for s in ok warning alert empty offline storagefail noclock setup probe probemissing updating card cardmissing; do
   shot "home_$s" AQUARIUM_SCENARIO=$s
 done
 shot log_ok          AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=log
@@ -90,6 +92,8 @@ shot trends_warning  AQUARIUM_SCENARIO=warning AQUARIUM_SCREEN=trends AQUARIUM_T
 shot trends_empty    AQUARIUM_SCENARIO=empty AQUARIUM_SCREEN=trends
 shot settings_ok     AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=settings
 shot settings_setup  AQUARIUM_SCENARIO=setup AQUARIUM_SCREEN=settings
+shot settings_card   AQUARIUM_SCENARIO=card AQUARIUM_SCREEN=settings
+shot settings_cardmissing AQUARIUM_SCENARIO=cardmissing AQUARIUM_SCREEN=settings
 shot settings_armed  AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=settings AQUARIUM_TAPS="Forget Wi-Fi and start setup"
 shot settings_password_armed AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=settings AQUARIUM_PASSWORD=fishfood42 AQUARIUM_TAPS="Remove"
 shot settings_password_removed AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=settings AQUARIUM_PASSWORD=fishfood42 \
