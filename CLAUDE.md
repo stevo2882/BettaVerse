@@ -157,6 +157,8 @@ issue saying why; never rerun until it passes.
   microSD later would be `/sdcard`). The log format is versioned (`docs/architecture.md`):
   never change v1 lines in place; add new record types or a v2, so data on boards survives
   firmware updates. Changing `partitions.csv` offsets or sizes erases boards' data.
+- The device's own records are appended in time order (`recent()` relies on it): take a
+  record's `Now` while holding the store lock, and seed test data oldest first.
 - Records store epoch 0 until the clock is set, plus boot id and uptime; keep that working.
   A `T` clock record (once per boot, when NTP first sets the clock) dates that boot's
   clockless records when read; never rewrite old lines to fix their times.
