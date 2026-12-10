@@ -20,10 +20,11 @@ simulator serves the same routes at `http://localhost:8080`.
 | GET | `/api/export.csv` | everything, oldest first, for a spreadsheet or Python on the Mac | `export.csv` |
 | POST | `/api/import?line=2&done=1` | restore from a CSV (`Content-Type: text/csv`): the header line, then at most 500 rows. Columns are found by name (`type`, `metric_or_event`, `value`, and `epoch` or `time_utc`; `unit` is checked if given). `time_utc` is `2024-12-04T08:13:20Z` or `2024-12-04 08:13:20` (UTC), optionally with fractional seconds and a UTC offset (`+05:00`, `-0330`); a day the month lacks or anything else after the time makes the row `undated`, and a time from 2100 on is `rejected`. Rows already on the device (same type, metric or event, time and value) are counted as `duplicates`, rows without a time as `undated`; bad rows as `rejected`, with the first 5 reasons by file line (`line`: the first row's line in the file). `done=1` on the last piece frees the duplicate index | body `export.csv`, reply `import_result.json` |
 | GET | `/api/metrics` | metric keys, labels, units and ranges (from `metrics.cpp`), care event types | |
-| GET | `/api/status` | Wi-Fi (incl. `problem`: why joining failed, e.g. `wrong password?`), hostname, timezone, clock, uptime, storage use, whether a device password is set (`password_set`) | |
+| GET | `/api/status` | Wi-Fi (incl. `problem`: why joining failed, e.g. `wrong password?`), hostname, timezone, clock, uptime, storage use, whether a device password is set (`password_set`), this firmware's build (`firmware`) and whether it takes updates over Wi-Fi (`updates`) | |
 | GET | `/api/wifi/scan` | nearby networks (takes a few seconds) | |
 | POST | `/api/wifi` | `{"ssid", "password", "timezone"}`: save and join a home network. An empty password for the saved network keeps its password; a timezone-only change doesn't reconnect | |
 | POST | `/api/login` | `{"password"}`: the device password's token, for the `Authorization` header. 401 for a wrong password; after 5 wrong ones in a row, 429 for a minute (and again after each further wrong one). 400 if no password is set | reply `login.json` |
+| POST | `/api/update` | a firmware update: the body is the file itself (`aquarium_hq_screen.ino.bin` from `build.sh`, `Content-Type: application/octet-stream`, at most 3 MB). Needs the device password's token if one is set. It must be an ESP32-S3 image built from Aquarium HQ, and arrive whole; the board then checks the image's own SHA-256, replies, and restarts into it about 1.5 s later. 400 for a file it refuses, 503 if the flash write fails (the running firmware is untouched either way) | reply `update.json` |
 | POST | `/api/password` | `{"password"}`: set or change the device password (8-64 printable ASCII characters), or remove it (`""`). Needs the current token if one is set. The reply's `token` replaces every earlier one (`""` once removed) | reply `login.json` |
 
 Errors are `{"ok": false, "error": "..."}` (`error.json`) with status 400 (bad input),
@@ -59,6 +60,11 @@ Errors are `{"ok": false, "error": "..."}` (`error.json`) with status 400 (bad i
   (or the last water change) if it's newer than what the device has; `/api/readings`
   and `/api/care-events` list by time, so old imports don't hide new entries.
   Importing the same file twice, or the device's own export, stores nothing.
+- Firmware updates (`POST /api/update`) go to the spare app slot; the running firmware is
+  never touched. After the restart the new firmware is kept once it has run for a minute
+  and reached the home network (or answered a phone). If it crashes first, or never gets
+  there within 10 minutes, the board goes back to the old firmware by itself.
+  `curl -H "Authorization: Bearer $TOKEN" --data-binary @aquarium_hq_screen.ino.bin -H "Content-Type: application/octet-stream" http://aquarium.local/api/update`
 - Device password (optional; none on a new device). Once set, every POST except
   `/api/login` needs `Authorization: Bearer <token>`, with the token from `POST /api/login`
   (or from setting the password); otherwise 401. Reading (every GET, the CSV export too) stays

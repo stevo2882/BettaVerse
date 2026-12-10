@@ -24,8 +24,9 @@ Rebuild after every edit to `ui.cpp` (`cmake --build build -j`).
 
 | Variable | Values | Effect |
 |---|---|---|
-| `AQUARIUM_SCENARIO` | `ok`, `warning`, `alert`, `empty`, `offline`, `storagefail`, `noclock`, `setup`, `probe`, `probemissing` | Seed a fresh temporary folder with that state (repeatable screenshots). `setup`: no home network, hotspot on. `probe`: `ok` plus a live temperature probe; `probemissing`: one that stopped answering |
+| `AQUARIUM_SCENARIO` | `ok`, `warning`, `alert`, `empty`, `offline`, `storagefail`, `noclock`, `setup`, `probe`, `probemissing`, `updating` | Seed a fresh temporary folder with that state (repeatable screenshots). `setup`: no home network, hotspot on. `probe`: `ok` plus a live temperature probe; `probemissing`: one that stopped answering; `updating`: a firmware update arriving (the screen's overlay) |
 | `AQUARIUM_PROBE` | `1` | A fake temperature probe (~78.6 °F), stored like the board's; works with saved data too |
+| `AQUARIUM_UPDATE_ROLLBACK` | `1` | After a firmware update (`POST /api/update`) the simulator acts out the restart; with this it comes back with the old build, as after a rollback |
 | `AQUARIUM_PASSWORD` | 8-64 characters | Sets the device password at start (kept in the data folder): saves from phones then need a login |
 | `AQUARIUM_HTTP_PORT` | port (default `8080`, `0` = off) | Phone page / API server (off when taking a screenshot) |
 | `AQUARIUM_DATA` | folder (default `build/sim-data`) | Where data persists when no scenario is set |

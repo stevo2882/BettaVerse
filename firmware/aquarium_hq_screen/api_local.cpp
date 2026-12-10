@@ -79,6 +79,7 @@ void   local_lock()   { xSemaphoreTake(g_lock, portMAX_DELAY); }
 void   local_unlock() { xSemaphoreGive(g_lock); }
 Now    local_now()    { return now(); }
 Auth&  local_auth()   { return g_auth; }
+const char* local_build() { return __DATE__ " " __TIME__; }   // one file, so one time
 
 static const char* status_name(AddStatus s) {
   switch (s) {
@@ -250,7 +251,7 @@ static void refresh_info() {
   }
   d.fs_used_kb = fs_used;
   d.fs_total_kb = fs_total;
-  strlcpy(d.build, __DATE__ " " __TIME__, sizeof d.build);
+  strlcpy(d.build, local_build(), sizeof d.build);
   portENTER_CRITICAL(&g_info_mux);
   g_info = d;
   portEXIT_CRITICAL(&g_info_mux);

@@ -8,7 +8,13 @@
 //  - aquarium.local (mDNS) and NTP once on the home network.
 //  - The web server: every request goes to web_handle() (web_api.cpp) under the store lock,
 //    with its Authorization header (the device password's token, auth.h).
+//  - Firmware updates over Wi-Fi (POST /api/update): the body is streamed into the spare
+//    app slot (fw_update.cpp checks it, the Update library writes it), then the board
+//    restarts into it. The new firmware is kept once it has run a minute and reached the
+//    home network (or answered a phone); a crash before that, or 10 minutes without it,
+//    brings the old one back (the bootloader's rollback, CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE).
 #include "config.h"
+#include "api_json.h"
 #include "local.h"
 #include "web_api.h"
 #include <Arduino.h>
@@ -17,7 +23,9 @@
 #include <ESPmDNS.h>
 #include <Preferences.h>
 #include <WebServer.h>
+#include <Update.h>
 #include <WiFi.h>
+#include <esp_ota_ops.h>
 #include <esp_random.h>
 #include <string.h>
 #include <time.h>
@@ -215,7 +223,133 @@ static void fill_net(NetStatus* n) {
 
 static void random_bytes(uint8_t* out, size_t n) { esp_fill_random(out, n); }
 
+// ---- firmware updates over Wi-Fi ----
+
+static volatile uint8_t g_upd_state = 0, g_upd_pct = 0;   // for the screen (net_fill)
+static uint32_t g_restart_at = 0;            // millis() to restart at, 0 = none
+static bool     g_served = false;            // answered a request since boot
+static bool     g_pending_verify = false;    // running a new firmware not yet kept
+
+// Ours, not initArduino()'s: keeping a new firmware waits for ota_guard().
+extern "C" bool verifyRollbackLater() { return true; }
+
+static bool sink_begin(size_t size, char* err, size_t n) {
+  if (Update.begin(size)) return true;
+  strlcpy(err, Update.errorString(), n);
+  return false;
+}
+static bool sink_write(const uint8_t* d, size_t len, char* err, size_t n) {
+  if (Update.write((uint8_t*)d, len) == len) return true;
+  strlcpy(err, Update.errorString(), n);
+  return false;
+}
+static bool sink_finish(bool commit, char* err, size_t n) {
+  if (!commit) { Update.abort(); return true; }
+  if (Update.end()) return true;   // checks the image's checksum and SHA-256, then switches slots
+  strlcpy(err, Update.errorString(), n);
+  return false;
+}
+static const UpdateSink g_sink = {sink_begin, sink_write, sink_finish};
+
+static void ota_guard(uint32_t now) {
+  if (!g_pending_verify) return;
+  bool online = (g_connected && now - g_connected_ms > 30000) || g_served;
+  if (now > 60000 && online) {
+    esp_ota_mark_app_valid_cancel_rollback();
+    g_pending_verify = false;
+    Serial.println("[ota] new firmware kept (ran a minute, reached the network)");
+  } else if (now > 10 * 60000) {
+    Serial.println("[ota] new firmware never reached the network in 10 min: going back to the old one");
+    delay(100);
+    esp_ota_mark_app_invalid_rollback_and_reboot();
+  }
+}
+
 static void send_chunk(void*, const char* data, size_t n) { g_server.sendContent(data, n); }
+
+static void fill_env(WebEnv* env) {
+  *env = WebEnv();
+  env->store = &local_store();
+  env->tank_name = TANK_NAME;
+  fill_net(&env->net);
+  env->scan_json = scan_json;
+  env->save_wifi = save_wifi;
+  env->probe = local_probe();
+  env->auth = &local_auth();   // used under the store lock, like the store
+  env->random_bytes = random_bytes;
+  env->update = &g_sink;
+  env->firmware = local_build();
+}
+
+// POST /api/update: the body arrives here in pieces (WebServer's raw mode), outside the
+// store lock, so the screen and the probe carry on while it's written.
+static FwUpdate    g_up;
+static WebResponse g_up_res;
+static bool        g_up_started = false, g_up_allowed = false;
+
+static void update_body() {
+  HTTPRaw& raw = g_server.raw();
+  static uint32_t pieces = 0;
+  switch (raw.status) {
+    case RAW_START: {
+      g_up_started = true;
+      WebRequest req;
+      req.method = "POST";
+      req.path = "/api/update";
+      req.auth = g_server.header("Authorization").c_str();
+      WebEnv env;
+      fill_env(&env);
+      local_lock();
+      env.now = local_now();
+      g_up_allowed = web_update_allowed(req, env, &g_up_res);
+      local_unlock();
+      size_t size = (size_t)g_server.clientContentLength();
+      if (g_up_allowed && g_up.begin(size, &g_sink)) {
+        g_upd_pct = 0;
+        g_upd_state = 1;
+        pieces = 0;
+        Serial.printf("[ota] receiving %u bytes\n", (unsigned)size);
+      }
+      break;
+    }
+    case RAW_WRITE:
+      if (!g_up.active()) break;
+      g_up.write(raw.buf, raw.currentSize);
+      g_upd_pct = (uint8_t)(g_up.received() * 100 / g_up.size());
+      if (++pieces % 16 == 0) vTaskDelay(1);   // let core 0's idle task run (task watchdog)
+      break;
+    case RAW_END:
+      if (g_up.active()) g_up.finish(true);
+      break;
+    case RAW_ABORTED:
+      if (g_up.active()) g_up.finish(false);
+      break;
+  }
+}
+
+static void update_done() {
+  WebResponse res;
+  if (!g_up_started) {   // a multipart form: WebServer doesn't stream those raw
+    res.status = 400;
+    res.body = api_error_json("send the file itself as the body (Content-Type: application/octet-stream)");
+  } else if (!g_up_allowed) {
+    res = g_up_res;
+  } else {
+    web_update_reply(g_up, &res);
+  }
+  g_up_started = false;
+  g_served = true;
+  g_server.sendHeader("Cache-Control", "no-store");
+  g_server.send(res.status, res.type, res.body.c_str());
+  if (res.status == 200) {
+    g_upd_state = 2;
+    g_restart_at = millis() + 1500;   // after the reply has left
+    Serial.printf("[ota] firmware of %u bytes written and checked: restarting into it\n", (unsigned)g_up.size());
+  } else {
+    g_upd_state = 0;
+    Serial.printf("[ota] update refused (%d): %s\n", res.status, res.body.c_str());
+  }
+}
 
 static void handle_request() {
   WebRequest req;
@@ -233,15 +367,9 @@ static void handle_request() {
   if (g_server.hasArg("plain")) req.body = g_server.arg("plain").c_str();
   req.auth = g_server.header("Authorization").c_str();
 
-  WebEnv env = {};
-  env.store = &local_store();
-  env.tank_name = TANK_NAME;
-  fill_net(&env.net);
-  env.scan_json = scan_json;
-  env.save_wifi = save_wifi;
-  env.probe = local_probe();
-  env.auth = &local_auth();   // used under the store lock, like the store
-  env.random_bytes = random_bytes;
+  WebEnv env;
+  fill_env(&env);
+  g_served = true;
 
   WebResponse res;
   uint32_t t0 = millis();   // for the log: how long the store work took (LittleFS speed)
@@ -276,6 +404,12 @@ static void handle_request() {
 // ---- public ----
 
 void net_begin() {
+  const esp_partition_t* running = esp_ota_get_running_partition();
+  esp_ota_img_states_t st;
+  if (running && esp_ota_get_state_partition(running, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY) {
+    g_pending_verify = true;
+    Serial.printf("[ota] running new firmware from %s: kept once it reaches the network\n", running->label);
+  }
   load_settings();
   apply_timezone();
   WiFi.persistent(false);   // credentials live in our own settings, not the Wi-Fi driver's
@@ -288,6 +422,7 @@ void net_begin() {
   else { Serial.println("[wifi] no home network set"); hotspot_on(); }
   static const char* headers[] = {"Authorization"};   // WebServer keeps only the headers asked for
   g_server.collectHeaders(headers, 1);
+  g_server.on("/api/update", HTTP_POST, update_done, update_body);   // streamed, not buffered
   g_server.onNotFound(handle_request);   // every path: web_api.cpp does the routing
   g_server.begin();
 }
@@ -357,6 +492,12 @@ void net_loop() {
     hotspot_on();
   if (g_ap && c && now - g_connected_ms > AP_OFF_AFTER_MS) hotspot_off();
 
+  ota_guard(now);
+  if (g_restart_at && (int32_t)(now - g_restart_at) >= 0) {
+    Serial.println("[ota] restarting");
+    Serial.flush();
+    ESP.restart();
+  }
   if (g_ap) g_dns.processNextRequest();
   g_server.handleClient();
   // Signal strength and the screen's hint: once a second, or straight away when the
@@ -409,6 +550,8 @@ void net_fill(Snapshot* s) {
   portENTER_CRITICAL(&g_mux);
   s->wifi_ok = g_connected;
   s->ap_active = g_ap;
+  s->updating = g_upd_state;
+  s->update_pct = g_upd_pct;
   memcpy(s->net_hint, g_hint, sizeof s->net_hint);
   portEXIT_CRITICAL(&g_mux);
 }

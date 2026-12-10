@@ -1,0 +1,62 @@
+// A firmware update from the phone page, against the real simulator: it checks the file
+// like the board, then acts out the restart (sim_api.cpp, "Firmware updates").
+const { test, expect } = require('../fixtures');
+
+function image({ marker = true } = {}) {
+  const b = Buffer.alloc(20000, 0x5a);
+  b[0] = 0xe9;
+  b[12] = 9;
+  b[13] = 0;
+  if (marker) b.write('AQUARIUM-HQ-FIRMWARE/1', 9000, 'latin1');
+  return b;
+}
+const file = (buffer, name = 'aquarium_hq_screen.ino.bin') => ({ name, mimeType: 'application/octet-stream', buffer });
+
+test('update: sent, restarted, running the new build', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('#unow')).toHaveText(/^Running the build of simulator\./);
+  await page.locator('#ufile').setInputFiles(file(image()));
+  await page.locator('#uform').getByRole('button', { name: 'Update' }).click();
+  await expect(page.locator('#uhint')).toHaveText('Installed. The device is restarting...');
+  await expect(page.locator('#uhint')).toHaveText(
+    'Updated: now running the build of simulator, updated. It keeps it once it has run for a minute on Wi-Fi.',
+    { timeout: 15000 });
+  await expect(page.locator('#unow')).toHaveText(/^Running the build of simulator, updated\./);
+});
+
+test('a refused file says why, and nothing restarts', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('#uform').getByRole('button', { name: 'Update' }).click();
+  await expect(page.locator('#uhint')).toHaveText('Pick the firmware file first');
+  await page.locator('#ufile').setInputFiles(file(image({ marker: false }), 'bringup_test.ino.bin'));
+  await page.locator('#uform').getByRole('button', { name: 'Update' }).click();
+  await expect(page.locator('#uhint')).toHaveText('Not updated: not Aquarium HQ firmware (aquarium_hq_screen.ino.bin is needed)');
+  await expect(page.locator('#uform').getByRole('button', { name: 'Update' })).toBeEnabled();
+});
+
+test.describe('with a device password', () => {
+  test.use({ password: 'fishfood42' });
+
+  test('the update asks for it, then goes ahead', async ({ page }) => {
+    await page.goto('/');
+    await page.locator('#ufile').setInputFiles(file(image()));
+    await page.locator('#uform').getByRole('button', { name: 'Update' }).click();
+    await expect(page.locator('#lcard')).toBeVisible();
+    await page.locator('#lpass').fill('fishfood42');
+    await page.locator('#lform').getByRole('button', { name: 'Log in' }).click();
+    await expect(page.locator('#uhint')).toHaveText(/^Updated: now running the build of simulator, updated\./, { timeout: 15000 });
+  });
+});
+
+test.describe('a new firmware that goes back by itself', () => {
+  test.use({ simEnv: { AQUARIUM_UPDATE_ROLLBACK: '1' } });
+
+  test('the page says so', async ({ page }) => {
+    await page.goto('/');
+    await page.locator('#ufile').setInputFiles(file(image()));
+    await page.locator('#uform').getByRole('button', { name: 'Update' }).click();
+    await expect(page.locator('#uhint')).toHaveText(
+      "The device came back with the old firmware: the new one didn't start properly, so it went back by itself.",
+      { timeout: 15000 });
+  });
+});

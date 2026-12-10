@@ -254,6 +254,31 @@ the LVGL config (`lv_conf.board.h`):
 
 The checklist itself is `docs/test-runs/TEMPLATE.md`.
 
+## 11. Updates over Wi-Fi (the first time)
+Updates go to the spare app slot and the board restarts into them; the old firmware stays
+until the new one has run a minute on the network. Keep the USB cable at hand the first
+time: if anything goes wrong, `firmware/tools/flash.sh aquarium_hq_screen` (never
+`--erase`) puts it right and keeps the readings.
+
+1. Flash the current commit over USB as usual, so both slots start from a known state.
+2. Change something you can see (e.g. `TANK_NAME` in `config.h`), run `firmware/tools/build.sh`
+   (it ends with `check_bin: aquarium_hq_screen.ino.bin: ... installable over Wi-Fi`).
+3. Phone page, **Firmware update**: pick
+   `firmware/.arduino/out/aquarium_hq_screen/aquarium_hq_screen.ino.bin`, **Update**. The
+   screen shows `Updating firmware` with a percentage, then `Restarting`. Serial:
+   `[ota] receiving ... bytes`, `[ota] firmware of ... bytes written and checked`, and after
+   the restart `[ota] running new firmware from app1` and, a minute later,
+   `[ota] new firmware kept`.
+4. The page says `Updated: now running the build of ...`; Settings shows the new build; the
+   change from step 2 is there; the readings are all still there.
+5. Refused files: pick `bringup_test.ino.bin` (`not Aquarium HQ firmware`), and any other
+   file (`not a firmware file`). Nothing restarts.
+6. Rollback (once): build a firmware that crashes at start (e.g. `abort();` as the first
+   line of `setup()`), update to it. The board restarts, crashes, and comes back on the
+   old firmware by itself; the page says `The device came back with the old firmware`.
+   Serial shows the bootloader picking the old slot. Remove the `abort();`.
+7. Unplug during an update (while the percentage runs): it starts again on the old firmware.
+
 **Starting over**: `firmware/tools/flash.sh --erase aquarium_hq_screen` deletes every
 stored reading and the saved Wi-Fi network and timezone. Download the CSV first, then
 after setup use **Import a CSV** on the phone page to put the readings back (they show

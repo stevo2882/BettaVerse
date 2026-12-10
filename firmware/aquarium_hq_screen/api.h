@@ -31,6 +31,8 @@ struct Snapshot {
   bool       storage_ok;             // false: flash couldn't be mounted or the last write failed
   bool       clock_ok;               // the clock has been set (NTP)
   ProbeState probe;                  // PROBE_OK: m[M_TEMP] is its live value (source "sensor")
+  uint8_t    updating;               // firmware update: 0 none, 1 receiving, 2 written, restarting
+  uint8_t    update_pct;             // while receiving
   int64_t    now_epoch;              // device time when taken (UTC), 0 if not set
   uint32_t   fetched_ms;             // tick when taken, for live-ageing in the UI
 };

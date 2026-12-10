@@ -77,7 +77,7 @@ shot() {   # name, then VAR=value settings
   esac
 }
 
-for s in ok warning alert empty offline storagefail noclock setup probe probemissing; do
+for s in ok warning alert empty offline storagefail noclock setup probe probemissing updating; do
   shot "home_$s" AQUARIUM_SCENARIO=$s
 done
 shot log_ok          AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=log

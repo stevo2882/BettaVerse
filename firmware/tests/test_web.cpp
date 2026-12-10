@@ -563,3 +563,86 @@ TEST_CASE("web: a password that can't be saved is a 503, and nothing changes") {
   CHECK((r.status == 503 && parse(r)["error"] == "storage error: password not saved"));
   CHECK_FALSE(auth.is_set());
 }
+
+// ---- firmware updates over Wi-Fi (fw_update.h) ----
+
+static size_t g_fw_bytes = 0;
+static int g_fw_commits = 0;
+static bool fw_begin(size_t, char*, size_t) { g_fw_bytes = 0; return true; }
+static bool fw_write(const uint8_t*, size_t n, char*, size_t) { g_fw_bytes += n; return true; }
+static bool fw_finish(bool commit, char*, size_t) { g_fw_commits += commit; return true; }
+static const UpdateSink FW_SINK = {fw_begin, fw_write, fw_finish};
+
+static std::string fw_image(bool marker = true, uint8_t chip = 9) {
+  std::string v(20000, 'x');
+  v[0] = (char)0xE9;
+  v[12] = (char)chip;
+  v[13] = 0;
+  if (marker) v.replace(9000, strlen(FwUpdate::MARKER), FwUpdate::MARKER);
+  return v;
+}
+
+TEST_CASE("web: firmware updates: status, a good file, refused files") {
+  // a server without updates (env() leaves update null)
+  JsonDocument st = parse(call("GET", "/api/status"));
+  CHECK(st["updates"] == false);
+  CHECK(st["firmware"].isNull());
+  CHECK(call("POST", "/api/update", fw_image()).status == 404);
+  CHECK(call("GET", "/api/update").status == 405);
+
+  WebEnv e = env();
+  e.update = &FW_SINK;
+  e.firmware = "Dec 10 2026 14:03:11";
+  st = parse(call("GET", "/api/status", "", e));
+  CHECK(st["updates"] == true);
+  CHECK(st["firmware"] == "Dec 10 2026 14:03:11");
+
+  g_fw_commits = 0;
+  WebResponse r = call("POST", "/api/update", fw_image(), e);
+  CHECK(r.status == 200);
+  CHECK(r.body == R"({"ok":true,"restarting":true})");
+  JsonDocument example;
+  REQUIRE_FALSE(deserializeJson(example, test::read_file(std::string(CONTRACT_DIR) + "/update.json")));
+  CHECK(parse(r) == example);
+  CHECK(g_fw_bytes == 20000);
+  CHECK(g_fw_commits == 1);
+
+  r = call("POST", "/api/update", fw_image(false), e);
+  CHECK((r.status == 400 && parse(r)["error"] == "not Aquarium HQ firmware (aquarium_hq_screen.ino.bin is needed)"));
+  r = call("POST", "/api/update", fw_image(true, 0), e);
+  CHECK((r.status == 400 && parse(r)["error"] == "firmware for another chip: this board is an ESP32-S3"));
+  r = call("POST", "/api/update", "", e);
+  CHECK((r.status == 400 && parse(r)["error"] == "not an Aquarium HQ firmware file: the size is wrong (at most 3 MB)"));
+  CHECK(g_fw_commits == 1);
+}
+
+TEST_CASE("web: a firmware update needs the device password when one is set") {
+  test::TempDir dir("aqhq-web-auth");
+  Auth auth;
+  auth.begin(dir.path.c_str());
+  uint8_t salt[16] = {};
+  REQUIRE(auth.set("fishfood42", salt));
+  WebEnv e = env();
+  e.auth = &auth;
+  e.update = &FW_SINK;
+  g_fw_commits = 0;
+  WebResponse r = call("POST", "/api/update", fw_image(), e);
+  CHECK((r.status == 401 && parse(r)["error"] == "password needed: log in first"));
+  CHECK(call_as("POST", "/api/update", fw_image(), e, "Bearer nope").status == 401);
+  CHECK(g_fw_commits == 0);
+  CHECK(call_as("POST", "/api/update", fw_image(), e, "Bearer " + auth.token()).status == 200);
+  CHECK(g_fw_commits == 1);
+
+  // the board's streaming path asks the same question before the first byte
+  WebRequest req;
+  req.method = "POST";
+  req.path = "/api/update";
+  WebResponse res;
+  CHECK_FALSE(web_update_allowed(req, e, &res));
+  CHECK(res.status == 401);
+  req.auth = "Bearer " + auth.token();
+  CHECK(web_update_allowed(req, e, &res));
+  req.method = "PUT";
+  CHECK_FALSE(web_update_allowed(req, e, &res));
+  CHECK(res.status == 405);
+}

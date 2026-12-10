@@ -1,7 +1,7 @@
 #pragma once
 // The two pages Aquarium HQ serves itself (no internet needed, no external files):
 //   PHONE_HTML  "/"       summary, log a reading or care event, recent history, CSV,
-//                         the device password
+//                         the device password, firmware updates
 //   SETUP_HTML  "/setup"  join the home Wi-Fi and pick a timezone (opened by the hotspot)
 // They only use the JSON API (docs/api.md). Thresholds come from /api/metrics.
 // With a device password set, saves send "Authorization: Bearer <token>" (POST /api/login);
@@ -73,6 +73,10 @@ Restores an export (or a file in its format). Entries already here are skipped.<
 <input id="pnew" type="password" autocomplete="new-password" maxlength="64" style="width:180px" placeholder="New password">
 <button>Save</button><button type="button" id="premove" class="plain" hidden>Remove</button>
 <button type="button" id="plogout" class="plain" hidden>Log out here</button><div id="phint" class="hint"></div></form></section>
+<section class="card"><h2>Firmware update</h2>
+<form id="uform"><div id="unow" class="hint unknown">Checking...</div>
+<input id="ufile" type="file" accept=".bin,application/octet-stream"><button>Update</button>
+<div id="uhint" class="hint"></div></form></section>
 <footer><a href="/api/export.csv">Download CSV</a><a href="/setup">Wi-Fi setup</a></footer>
 </main>
 <script>
@@ -121,6 +125,31 @@ async function pwStatus(){try{const s=await getJSON('/api/status');const on=s.pa
  $('pnow').textContent=on?'Password on: saving from a phone needs it.'+(TOKEN?' This phone is logged in.':''):'No password: anyone on your home Wi-Fi can save or change settings.';
  $('pnow').className='hint '+(on?'ok':'warning');$('pnew').placeholder=on?'New password':'Password (8-64 characters)';
  $('premove').hidden=!on;$('plogout').hidden=!(on&&TOKEN)}catch(e){$('pnow').textContent='Could not check the password'}}
+// Firmware update (POST /api/update): the file as the body, with progress (XMLHttpRequest),
+// then the device restarts: wait for it to come back and say which build it runs.
+let FW='';
+async function fwStatus(){try{const s=await getJSON('/api/status');FW=s.firmware||'';
+ $('unow').textContent=s.updates?'Running the build of '+FW+'. Pick aquarium_hq_screen.ino.bin from firmware/tools/build.sh.':'Updates over Wi-Fi are not available here.';
+ $('uform').querySelector('button').disabled=!s.updates}catch(e){$('unow').textContent='Could not check the firmware'}}
+function upload(f){return new Promise((ok,no)=>{const x=new XMLHttpRequest();x.open('POST','/api/update');
+ x.setRequestHeader('Content-Type','application/octet-stream');if(TOKEN)x.setRequestHeader('Authorization','Bearer '+TOKEN);
+ x.upload.onprogress=e=>{if(e.lengthComputable)$('uhint').textContent='Sending... '+Math.floor(e.loaded*100/e.total)+'%'};
+ x.onload=()=>{let j={};try{j=JSON.parse(x.responseText)}catch(e){}ok({status:x.status,j:j})};
+ x.onerror=()=>no(new Error('no connection'));x.send(f)})}
+async function update(ev){ev.preventDefault();const f=$('ufile').files[0],h=$('uhint'),b=$('uform').querySelector('button');
+ if(!f){h.textContent='Pick the firmware file first';h.className='hint alert';return}
+ if(f.size>3*1024*1024){h.textContent='Too big for the device (at most 3 MB): is it the right file?';h.className='hint alert';return}
+ b.disabled=true;h.className='hint unknown';h.textContent='Sending...';const old=FW;
+ try{let r=await upload(f);
+  if(r.status==401){setToken('');await askLogin();r=await upload(f)}
+  if(r.status!=200)throw new Error(r.j.error||('HTTP '+r.status));
+  h.textContent='Installed. The device is restarting...';let away=false;
+  for(let i=0;i<45;i++){await new Promise(r=>setTimeout(r,2000));let s=null;
+   try{s=await getJSON('/api/status')}catch(e){away=true;continue}
+   if(s.firmware!=old){h.textContent='Updated: now running the build of '+s.firmware+'. It keeps it once it has run for a minute on Wi-Fi.';h.className='hint ok';fwStatus();b.disabled=false;return}
+   if(away){h.textContent='The device came back with the old firmware: the new one didn\'t start properly, so it went back by itself.';h.className='hint alert';b.disabled=false;return}}
+  h.textContent='The device hasn\'t come back yet. Check the screen: it goes back to the old firmware by itself if the new one can\'t reach Wi-Fi.';h.className='hint warning'}
+ catch(e){h.textContent='Not updated: '+e.message;h.className='hint alert'}b.disabled=false}
 async function setPassword(pw,done){const h=$('phint');h.textContent='Saving...';h.className='hint unknown';
  try{const j=await retry('/api/password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:pw})});
   setToken(j.token);$('pnew').value='';h.textContent=done;h.className='hint ok'}catch(e){h.textContent='Not changed: '+e.message;h.className='hint alert'}pwStatus()}
@@ -193,6 +222,7 @@ $('pform').onsubmit=ev=>{ev.preventDefault();const p=$('pnew').value;
  setPassword(p,'Password saved. Other phones log in with it.')};
 $('premove').onclick=()=>{if(confirm('Remove the device password? Anyone on your home Wi-Fi can then save and change settings.'))setPassword('','Password removed.')};
 $('plogout').onclick=()=>{setToken('');pwStatus()};pwStatus();
+$('uform').onsubmit=update;fwStatus();
 (async()=>{try{const m=await getJSON('/api/metrics');METRICS=m.metrics;
  // the Log form lists water tests first, temperature last (like the screen)
  LOGM=METRICS.filter(x=>x.key!='temperature_f').concat(METRICS.filter(x=>x.key=='temperature_f'));
