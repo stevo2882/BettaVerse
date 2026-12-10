@@ -8,10 +8,14 @@
 // takes 750 ms, so it never holds up saves or phones. probe.cpp decides what counts and
 // when a reading is stored.
 //
+// The device password (auth.h) lives in the same folder and under the same lock as the
+// store: web requests are handled holding it, and Settings' "Remove" is done by the data task.
+//
 // Threading: the store is shared, so every use holds g_lock; the probe's state is under
 // g_probe_lock. The data task never touches LVGL; the UI only calls the api_* functions
 // below.
 #include "api.h"
+#include "auth.h"
 #include "config.h"
 #include "local.h"
 #include "metrics.h"
@@ -46,6 +50,8 @@ static uint32_t          g_boot_id;
 static volatile uint32_t g_result_seq = 0;
 static volatile bool     g_result_ok = false;
 static volatile bool     g_forget_wifi = false;   // set by the UI, done by the data task
+static volatile bool     g_clear_password = false;   // the same
+static Auth              g_auth;                  // under g_lock
 static DeviceInfo        g_info;                  // Settings screen data, refreshed every 2 s
 static portMUX_TYPE      g_info_mux = portMUX_INITIALIZER_UNLOCKED;
 // Trends: the UI asks (metric, window), the data task reads the log and fills g_trend.
@@ -72,6 +78,7 @@ Store& local_store() { return g_store; }
 void   local_lock()   { xSemaphoreTake(g_lock, portMAX_DELAY); }
 void   local_unlock() { xSemaphoreGive(g_lock); }
 Now    local_now()    { return now(); }
+Auth&  local_auth()   { return g_auth; }
 
 static const char* status_name(AddStatus s) {
   switch (s) {
@@ -183,6 +190,8 @@ static void mount_storage() {
     Serial.println("[store] could not open the log folder");
     return;
   }
+  g_auth.begin(DATA_DIR);
+  Serial.printf("[auth] device password: %s\n", g_auth.is_set() ? "set" : "none (phones can save without one)");
   Store::Stats s = g_store.stats();
   Serial.printf("[store] loaded %u records from %u segments (%u KB)", (unsigned)s.records,
                 (unsigned)s.segments, (unsigned)(s.bytes >> 10));
@@ -226,6 +235,7 @@ static void refresh_info() {
   Store::Stats s = g_store.stats();
   Snapshot snap = {};
   g_store.snapshot(n, &snap);
+  d.password_set = g_auth.is_set();
   local_unlock();
   d.storage_ok = snap.storage_ok;
   d.records = s.records;
@@ -280,6 +290,14 @@ static void data_task(void*) {
       g_forget_wifi = false;
       net_forget();
       info_due = true;   // show it straight away
+    }
+    if (g_clear_password) {
+      g_clear_password = false;
+      local_lock();
+      bool ok = g_auth.clear();
+      local_unlock();
+      Serial.printf("[auth] device password %s on the screen\n", ok ? "removed" : "NOT removed (flash error)");
+      info_due = true;
     }
     serve_trend();
     if (millis() - last_stack_log > 60000) {   // with the [sys] status line: margin left
@@ -361,6 +379,7 @@ bool api_get_device_info(DeviceInfo* out) {
 }
 
 void api_forget_wifi() { g_forget_wifi = true; }
+void api_clear_password() { g_clear_password = true; }
 
 void api_request_trend(int metric, uint32_t window_s) {
   portENTER_CRITICAL(&g_info_mux);

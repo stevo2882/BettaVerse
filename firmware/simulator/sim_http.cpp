@@ -45,6 +45,8 @@ static const char* reason(int status) {
   switch (status) {
     case 200: return "OK";          case 201: return "Created";
     case 302: return "Found";       case 400: return "Bad Request";
+    case 401: return "Unauthorized";
+    case 429: return "Too Many Requests";
     case 404: return "Not Found";   case 405: return "Method Not Allowed";
     case 413: return "Payload Too Large";
     case 500: return "Internal Server Error";
@@ -81,6 +83,10 @@ static void serve(int fd, WebEnv env) {
     size_t e = in.find("\r\n", p);
     std::string line = in.substr(p, e - p);
     if (strncasecmp(line.c_str(), "content-length:", 15) == 0) length = strtoul(line.c_str() + 15, nullptr, 10);
+    if (strncasecmp(line.c_str(), "authorization:", 14) == 0) {
+      size_t v = line.find_first_not_of(' ', 14);
+      req.auth = v == std::string::npos ? "" : line.substr(v);
+    }
     p = e + 2;
   }
   req.body = in.substr(head_end + 4);

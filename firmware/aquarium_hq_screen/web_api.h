@@ -3,6 +3,7 @@
 // response out. No Wi-Fi or HTTP library here, so the same routes run on the board
 // (net_local.cpp, Arduino WebServer), in the simulator (a small socket server) and in
 // the host tests. The caller holds the store lock while calling these.
+#include "auth.h"
 #include "probe.h"
 #include "store.h"
 #include <stddef.h>
@@ -13,6 +14,7 @@ struct WebRequest {
   std::string path;     // "/api/readings"
   std::string query;    // "metric=ph&limit=20" (no '?')
   std::string body;
+  std::string auth;     // the Authorization header ("Bearer <token>" from POST /api/login)
 };
 
 struct WebResponse {
@@ -44,6 +46,8 @@ struct WebEnv {
   const char* tank_name;
   NetStatus   net;
   ProbeStatus probe;            // the temperature probe now (zeroed: none)
+  Auth*       auth;             // the device password; null = none (everything open)
+  void (*random_bytes)(uint8_t* out, size_t n);   // for a new password's salt
   // Wi-Fi setup, provided by the board (the simulator fakes it); null = not available.
   std::string (*scan_json)();   // {"networks":[{"ssid":..,"rssi":..,"secure":..}]}
   bool (*save_wifi)(const char* ssid, const char* password, const char* timezone, char* err, size_t err_len);

@@ -73,6 +73,9 @@ shot trends_empty    AQUARIUM_SCENARIO=empty AQUARIUM_SCREEN=trends
 shot settings_ok     AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=settings
 shot settings_setup  AQUARIUM_SCENARIO=setup AQUARIUM_SCREEN=settings
 shot settings_armed  AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=settings AQUARIUM_TAPS="Forget Wi-Fi and start setup"
+shot settings_password_armed AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=settings AQUARIUM_PASSWORD=fishfood42 AQUARIUM_TAPS="Remove"
+shot settings_password_removed AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=settings AQUARIUM_PASSWORD=fishfood42 \
+  AQUARIUM_TAPS="Remove;Tap again;wait"
 
 # Goldens that no shot renders any more (renamed or removed screens).
 for g in "$goldens"/*.png; do

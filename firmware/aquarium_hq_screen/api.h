@@ -70,6 +70,7 @@ struct DeviceInfo {
   int64_t  now_epoch;          // when filled (0 if no clock)
   uint32_t uptime_s;
   bool     storage_ok;
+  bool     password_set;       // a device password protects saves from phones (auth.h)
   uint32_t records;            // readings + care events stored
   uint32_t log_kb;             // size of the log files
   uint32_t fs_used_kb, fs_total_kb;
@@ -85,6 +86,7 @@ uint32_t api_result_seq();                                    // bumps after eac
 bool     api_result_ok();
 bool     api_get_device_info(DeviceInfo* out);                // thread-safe copy
 void     api_forget_wifi();   // forget the saved home network and start the setup hotspot
+void     api_clear_password();   // remove the device password (when it's forgotten)
 // Trends: ask for a metric's history (computed in the background, it reads the log), then
 // poll api_get_trend() until it returns one for that metric and window.
 void     api_request_trend(int metric, uint32_t window_s);

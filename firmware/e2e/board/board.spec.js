@@ -7,7 +7,8 @@
 // another host and a clean console. They don't call /api/wifi/scan (a real scan) or change
 // Wi-Fi. With BOARD_WRITES=1 they also save one reading and one care event marked
 // smoke-<time>, check a retry stores nothing, and remove both, so the visible data ends as
-// it began (the log keeps the removal records, as designed).
+// it began (the log keeps the removal records, as designed). A board with a device password
+// needs BOARD_PASSWORD for the writes (it logs in first; nothing else changes).
 const { test: base, expect, request } = require('@playwright/test');
 const { expectShape, readContract } = require('../fixtures');
 
@@ -125,7 +126,18 @@ test('phone page: loads, nothing from another host, clean console', async ({ pag
 test.describe('writes (--writes)', () => {
   test.skip(!WRITES, 'read-only run: pass --writes to board_smoke.sh');
 
-  test('a reading and a care event: saved once, retry stores nothing, removed again', async ({ api }) => {
+  test('a reading and a care event: saved once, retry stores nothing, removed again', async ({ baseURL }) => {
+    // With a device password: log in, then send its token with every save.
+    const status = await (await fetch(`${baseURL}/api/status`)).json();
+    const headers = {};
+    if (status.password_set) {
+      const pw = process.env.BOARD_PASSWORD;
+      expect(pw, 'the board has a device password: set BOARD_PASSWORD for --writes').toBeTruthy();
+      const r = await fetch(`${baseURL}/api/login`, { method: 'POST', body: JSON.stringify({ password: pw }) });
+      expect(r.status, 'login with BOARD_PASSWORD').toBe(200);
+      headers.Authorization = 'Bearer ' + (await r.json()).token;
+    }
+    const api = await request.newContext({ baseURL, timeout: 15000, extraHTTPHeaders: headers });
     const stamp = new Date().toISOString().replace(/\D/g, '').slice(0, 14);
     const before = await (await api.get('/api/summary')).json();
     // The current latest value of a metric, so its status never changes; else a mid-ok value.
@@ -164,6 +176,7 @@ test.describe('writes (--writes)', () => {
     const ids = (await (await api.get('/api/readings?limit=50')).json()).readings.map((x) => x.id);
     expect(ids).not.toContain(mine.id);
     console.log('  both removed: the visible data is as before');
+    await api.dispose();
   });
 });
 

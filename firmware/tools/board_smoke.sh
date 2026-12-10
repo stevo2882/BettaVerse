@@ -7,6 +7,7 @@
 #                                                    # and one care event (smoke-<time>)
 #   firmware/tools/board_smoke.sh --record --writes  # and write docs/test-runs/<date>-<commit>.md:
 #                                                    # this output + the release checklist to tick
+#   BOARD_PASSWORD=... firmware/tools/board_smoke.sh --writes   # a board with a device password
 #
 # Read-only checks: status (storage ok, clock set and within 2 min of this computer, on the
 # home network), every GET route in its docs/contract/ shape and under 2 s, the export header,
@@ -25,7 +26,7 @@ for a in "$@"; do
   case "$a" in
     --writes) writes=1 ;;
     --record) record=1 ;;
-    -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "unknown option $a (see --help)" >&2; exit 2 ;;
     *) host="$a" ;;
   esac
