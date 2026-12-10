@@ -68,3 +68,28 @@ class FwUpdate {
   uint8_t     digest_[32];      // the file's last 32 bytes
   char        id_[ID_HEX + 1] = "";
 };
+
+// One upload as the board's web server streams it (WebServer raw mode), and what the
+// screen shows meanwhile (Snapshot.updating / update_pct). WebServer calls the route's
+// reply handler only when the whole body arrived: for a connection that drops part way it
+// reports RAW_ABORTED and stops, so aborted() must undo everything started() did, or the
+// screen stays on "Updating firmware" (issue #36). state() and pct() are read by the UI
+// core while core 0 changes them, hence volatile.
+class UpdateUpload {
+ public:
+  enum : uint8_t { NONE = 0, RECEIVING = 1, RESTARTING = 2 };   // Snapshot.updating
+
+  // RAW_START. receiving: the file is accepted so far and being written.
+  void started(bool receiving);
+  void progress(size_t received, size_t size);
+  void aborted();            // RAW_ABORTED: the connection dropped before the end
+  void replied(int status);  // the reply was sent: 200 restarts into it, anything else is over
+
+  bool    began() const { return began_; }   // started() since the last reply or abort
+  uint8_t state() const { return state_; }
+  uint8_t pct() const { return pct_; }
+
+ private:
+  bool             began_ = false;
+  volatile uint8_t state_ = NONE, pct_ = 0;
+};

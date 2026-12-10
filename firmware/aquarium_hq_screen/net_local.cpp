@@ -225,7 +225,6 @@ static void random_bytes(uint8_t* out, size_t n) { esp_fill_random(out, n); }
 
 // ---- firmware updates over Wi-Fi ----
 
-static volatile uint8_t g_upd_state = 0, g_upd_pct = 0;   // for the screen (net_fill)
 static uint32_t g_restart_at = 0;            // millis() to restart at, 0 = none
 static bool     g_served = false;            // answered a request since boot
 static bool     g_pending_verify = false;    // running a new firmware not yet kept
@@ -288,14 +287,14 @@ static void fill_env(WebEnv* env) {
 // store lock, so the screen and the probe carry on while it's written.
 static FwUpdate    g_up;
 static WebResponse g_up_res;
-static bool        g_up_started = false, g_up_allowed = false;
+static UpdateUpload g_upload;   // this upload's progress, and what the screen shows (net_fill)
+static bool        g_up_allowed = false;
 
 static void update_body() {
   HTTPRaw& raw = g_server.raw();
   static uint32_t pieces = 0;
   switch (raw.status) {
     case RAW_START: {
-      g_up_started = true;
       WebRequest req;
       req.method = "POST";
       req.path = "/api/update";
@@ -307,32 +306,33 @@ static void update_body() {
       g_up_allowed = web_update_allowed(req, env, &g_up_res);
       local_unlock();
       size_t size = (size_t)g_server.clientContentLength();
-      if (g_up_allowed && g_up.begin(size, &g_sink)) {
-        g_upd_pct = 0;
-        g_upd_state = 1;
-        pieces = 0;
-        Serial.printf("[ota] receiving %u bytes\n", (unsigned)size);
-      }
+      bool receiving = g_up_allowed && g_up.begin(size, &g_sink);
+      g_upload.started(receiving);
+      pieces = 0;
+      if (receiving) Serial.printf("[ota] receiving %u bytes\n", (unsigned)size);
       break;
     }
     case RAW_WRITE:
       if (!g_up.active()) break;
       g_up.write(raw.buf, raw.currentSize);
-      g_upd_pct = (uint8_t)(g_up.received() * 100 / g_up.size());
+      g_upload.progress(g_up.received(), g_up.size());
       if (++pieces % 16 == 0) vTaskDelay(1);   // let core 0's idle task run (task watchdog)
       break;
     case RAW_END:
       if (g_up.active()) g_up.finish(true);
       break;
     case RAW_ABORTED:
+      // WebServer stops here: update_done() is never called for a cut-off upload (#36).
       if (g_up.active()) g_up.finish(false);
+      g_upload.aborted();
+      Serial.printf("[ota] upload cut off after %u bytes: nothing installed\n", (unsigned)g_up.received());
       break;
   }
 }
 
 static void update_done() {
   WebResponse res;
-  if (!g_up_started) {   // a multipart form: WebServer doesn't stream those raw
+  if (!g_upload.began()) {   // a multipart form: WebServer doesn't stream those raw
     res.status = 400;
     res.body = api_error_json("send the file itself as the body (Content-Type: application/octet-stream)");
   } else if (!g_up_allowed) {
@@ -340,16 +340,14 @@ static void update_done() {
   } else {
     web_update_reply(g_up, &res);
   }
-  g_up_started = false;
+  g_upload.replied(res.status);
   g_served = true;
   g_server.sendHeader("Cache-Control", "no-store");
   g_server.send(res.status, res.type, res.body.c_str());
   if (res.status == 200) {
-    g_upd_state = 2;
     g_restart_at = millis() + 1500;   // after the reply has left
     Serial.printf("[ota] firmware of %u bytes written and checked: restarting into it\n", (unsigned)g_up.size());
   } else {
-    g_upd_state = 0;
     Serial.printf("[ota] update refused (%d): %s\n", res.status, res.body.c_str());
   }
 }
@@ -559,8 +557,8 @@ void net_fill(Snapshot* s) {
   portENTER_CRITICAL(&g_mux);
   s->wifi_ok = g_connected;
   s->ap_active = g_ap;
-  s->updating = g_upd_state;
-  s->update_pct = g_upd_pct;
+  s->updating = g_upload.state();
+  s->update_pct = g_upload.pct();
   memcpy(s->net_hint, g_hint, sizeof s->net_hint);
   portEXIT_CRITICAL(&g_mux);
 }
