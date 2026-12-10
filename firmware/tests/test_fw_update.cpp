@@ -232,3 +232,45 @@ TEST_CASE("fw_update: a session can be used again") {
   CHECK(up.finish(true));
   CHECK(g_sink.written == good);
 }
+
+TEST_CASE("regression: a cut-off upload left the screen on \"Updating firmware\" (#36)") {
+  UpdateUpload u;
+  u.started(true);
+  u.progress(500000, 1000000);
+  CHECK(u.state() == UpdateUpload::RECEIVING);
+  CHECK(u.pct() == 50);
+  u.aborted();   // WebServer never calls the reply handler after this
+  CHECK(u.state() == UpdateUpload::NONE);
+  CHECK(u.pct() == 0);
+  CHECK_FALSE(u.began());   // the next request isn't mistaken for this upload
+}
+
+TEST_CASE("update upload: what the screen shows from start to reply") {
+  UpdateUpload u;
+  CHECK((u.state() == UpdateUpload::NONE && !u.began()));
+  SUBCASE("accepted") {
+    u.started(true);
+    CHECK(u.began());
+    u.progress(0, 0);   // no size: nothing to show
+    CHECK(u.pct() == 0);
+    u.progress(1000, 1000);
+    CHECK(u.pct() == 100);
+    u.replied(200);
+    CHECK(u.state() == UpdateUpload::RESTARTING);
+    CHECK_FALSE(u.began());
+  }
+  SUBCASE("refused before any byte (no password): the screen never changes") {
+    u.started(false);
+    CHECK(u.began());
+    u.progress(10, 100);
+    CHECK((u.state() == UpdateUpload::NONE && u.pct() == 0));
+    u.replied(401);
+    CHECK((u.state() == UpdateUpload::NONE && !u.began()));
+  }
+  SUBCASE("refused part way (another chip)") {
+    u.started(true);
+    u.progress(10, 100);
+    u.replied(400);
+    CHECK(u.state() == UpdateUpload::NONE);
+  }
+}

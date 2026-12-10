@@ -278,6 +278,9 @@ time: if anything goes wrong, `firmware/tools/flash.sh aquarium_hq_screen` (neve
    old firmware by itself; the page says `The device came back with the old firmware`.
    Serial shows the bootloader picking the old slot. Remove the `abort();`.
 7. Unplug during an update (while the percentage runs): it starts again on the old firmware.
+8. Cut the upload instead (turn the phone's Wi-Fi off while the percentage runs): within
+   about a minute the screen leaves `Updating firmware` and works again, still on the old
+   firmware. Serial: `[ota] upload cut off after ... bytes: nothing installed` (issue #36).
 
 ## 12. microSD card (the first time)
 With a card in, the log lives on it; flash keeps what it had as a fallback. Use a card
