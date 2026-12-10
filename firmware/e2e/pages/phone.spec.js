@@ -211,14 +211,15 @@ test.describe('microSD card', () => {
     await expect(page.locator('#cwarn')).toHaveText(/^The microSD card the readings are kept on isn't in: saving to the device's flash\./);
   });
 
-  test('a card that fails, and a card in use (stubbed status)', async ({ page, api }) => {
-    const real = await (await api.get('/api/status')).json();
-    let card = 'failed';
-    await page.route('**/api/status', (route) => route.fulfill({ json: { ...real, storage: { ...real.storage, card } } }));
-    await page.goto('/');
-    await expect(page.locator('#cwarn')).toHaveText(/^The microSD card can't be used/);
-    card = 'ok';
-    await page.reload();
-    await expect(page.locator('#cwarn')).toHaveText('');
-  });
+  // One page load per state: a reload while the page is still fetching makes WebKit log the
+  // cancelled requests as console errors.
+  for (const [card, text] of [['failed', /^The microSD card can't be used/], ['ok', /^$/]]) {
+    test(`a card ${card == 'ok' ? 'in use: no notice' : 'that fails'} (stubbed status)`, async ({ page, api }) => {
+      const real = await (await api.get('/api/status')).json();
+      await page.route('**/api/status', (route) => route.fulfill({ json: { ...real, storage: { ...real.storage, card } } }));
+      await page.goto('/');
+      await expect(page.locator('#unow')).not.toHaveText('Checking...');   // the status has been read
+      await expect(page.locator('#cwarn')).toHaveText(text);
+    });
+  }
 });
