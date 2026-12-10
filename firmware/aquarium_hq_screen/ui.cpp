@@ -107,6 +107,7 @@ static void status_look(const char* st, lv_color_t* col, const char** txt) {
 struct Tile { lv_obj_t *box, *value, *status, *meta; };
 static Tile g_tile[M_COUNT];
 static lv_obj_t *g_temp_bar, *g_wifi, *g_change, *g_net;
+static const char* TEMP_EMPTY_META = "68 - 90 F scale";   // the bar's range, while there's no temperature
 
 
 static void refresh_settings();
@@ -180,7 +181,7 @@ static void build_home() {
   lv_bar_set_value(g_temp_bar, 680, LV_ANIM_OFF);
   lv_obj_set_style_bg_color(g_temp_bar, C_TRACK, LV_PART_MAIN);
   lv_obj_set_style_bg_color(g_temp_bar, C_MUTED, LV_PART_INDICATOR);
-  g_tile[M_TEMP].meta = make_label(hero, "68 - 90 F scale", &lv_font_montserrat_12, C_MUTED);
+  g_tile[M_TEMP].meta = make_label(hero, TEMP_EMPTY_META, &lv_font_montserrat_12, C_MUTED);
 
   // 2x2 water-test tiles
   lv_obj_t* grid = lv_obj_create(g_home);
@@ -217,7 +218,14 @@ static void apply_metric(int i, const MetricData& d, uint32_t extra_s) {
 
   if (!d.valid) {
     lv_label_set_text(t.value, "--");
-    if (i != M_TEMP) lv_label_set_text(t.meta, "");
+    // Back to how it starts, also after its readings were removed (#42). With a probe,
+    // apply_probe() then writes the temperature's meta line.
+    lv_label_set_text(t.meta, i == M_TEMP ? TEMP_EMPTY_META : "");
+    if (i == M_TEMP) {
+      lv_obj_set_style_text_color(t.meta, C_MUTED, 0);
+      lv_bar_set_value(g_temp_bar, 680, LV_ANIM_OFF);
+      lv_obj_set_style_bg_color(g_temp_bar, C_MUTED, LV_PART_INDICATOR);
+    }
     lv_obj_set_style_border_color(t.box, C_CARD, 0);
     return;
   }

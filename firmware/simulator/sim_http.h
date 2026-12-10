@@ -11,3 +11,6 @@ void sim_http_poll(WebEnv (*make_env)());
 
 // sim_api.cpp: answers waiting requests against the simulator's store (main loop).
 void sim_api_poll();
+// AQUARIUM_TAPS "remove:<metric>": removes every reading of that metric, as the phone's
+// Remove would (a void record each). Returns how many; -1 for an unknown metric.
+int sim_api_remove_metric(const char* key);

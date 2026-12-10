@@ -94,6 +94,11 @@ static void find_buttons(lv_obj_t* o, const std::string& name, std::vector<lv_ob
 // One AQUARIUM_TAPS step. False (with a message) if it can't be done.
 static bool step(const std::string& s) {
   if (s == "wait" || s.empty()) return true;
+  if (s.compare(0, 7, "remove:") == 0) {   // as the phone's Remove, on every reading of a metric
+    if (sim_api_remove_metric(s.c_str() + 7) > 0) return true;
+    fprintf(stderr, "Remove '%s': no such metric, or none of its readings\n", s.c_str() + 7);
+    return false;
+  }
   int x, y;
   char end;
   if (sscanf(s.c_str(), "%d,%d%c", &x, &y, &end) == 2) {   // a point, as a click would

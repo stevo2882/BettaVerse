@@ -352,6 +352,23 @@ static WebEnv make_env() {
   return e;
 }
 
+int sim_api_remove_metric(const char* key) {
+  int metric = metric_from_key(key);
+  if (metric < 0) return -1;
+  int n = 0;
+  for (;;) {   // 200 at a time, until none are left
+    std::vector<Entry> v;
+    g_store.recent('R', metric, 200, &v);
+    int got = 0;
+    for (const Entry& e : v)
+      if (g_store.void_entry(now(), e.id) == AddStatus::Stored) got++;
+    n += got;
+    if (!got) break;
+  }
+  printf("[sim] removed %d %s readings\n", n, key);
+  return n;
+}
+
 void sim_api_poll() {
   if (g_fake_restart && (int32_t)(lv_tick_get() - g_fake_restart_at) >= 0) {
     if (g_fake_restart == 1) {
