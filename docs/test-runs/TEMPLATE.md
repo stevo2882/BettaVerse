@@ -29,6 +29,9 @@ Flash the commit being released (`firmware/tools/flash.sh aquarium_hq_screen`, n
 - [ ] Device password: set one on the phone page; a second phone (or private tab) is asked
       for it on Save; restart the board: still set, the first phone still saves. Settings on
       the screen: **Remove**, tap again; phones save without it.
+- [ ] Update over Wi-Fi: send this build's `aquarium_hq_screen.ino.bin` from the phone page;
+      `Updating firmware`, restart, the page shows the new build, `[ota] new firmware kept`
+      after a minute. (First time: all of BRINGUP section 11.)
 - [ ] Temperature probe (if fitted): Home shows `Probe - live`; unplug it: `Probe missing`
       within ~30 s; plug it back: live again within ~10 s.
 - [ ] `[sys] status:` after 30 min: heap ____ min ____ (flat, not dropping).

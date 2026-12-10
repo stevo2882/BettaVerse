@@ -44,4 +44,7 @@ for name in "${SKETCHES[@]}"; do
   echo "==> Compiling $name for $FQBN"
   arduino-cli compile --fqbn "$FQBN" --warnings default \
     --build-path "$WORK/build/$name" --output-dir "$WORK/out/$name" "$sketch"
+  # The file updates over Wi-Fi take (POST /api/update): checked like the board will.
+  if [[ $name == aquarium_hq_screen ]]; then node "$FW_DIR/tools/check_bin.js" "$WORK/out/$name/$name.ino.bin"
+  else node "$FW_DIR/tools/check_bin.js" "$WORK/out/$name/$name.ino.bin" --no-marker; fi
 done

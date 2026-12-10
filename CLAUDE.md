@@ -14,7 +14,8 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
   `cd firmware/simulator && cmake -B build && cmake --build build -j && ./build/aquarium_sim`
   Try states with `AQUARIUM_SCENARIO=ok|warning|alert|empty|offline|storagefail|noclock|setup|probe|probemissing`
   (`AQUARIUM_PROBE=1`: a fake temperature probe with saved data too; `AQUARIUM_PASSWORD=...`: a
-  device password set at start).
+  device password set at start; `updating`: the firmware update overlay; after an update the
+  simulator acts out the restart, `AQUARIUM_UPDATE_ROLLBACK=1` as a rollback).
   Without a scenario it keeps data in `build/sim-data` (override with `AQUARIUM_DATA`).
   It also serves the phone page and API at `http://localhost:8080` (`AQUARIUM_HTTP_PORT`).
   `AQUARIUM_SCREEN=trends|log|settings`, `AQUARIUM_SCREENSHOT=x.png` (or `.bmp`), `AQUARIUM_TAPS="Fed;wait;Undo"`
@@ -85,7 +86,7 @@ Run the lint (`node firmware/tools/lint.js`) before committing anything under `f
 
 | Change | Run locally | CI adds |
 |---|---|---|
-| Portable C++ (`metrics`, `store`, `api_json`, `web_api`, `probe`, `auth`) | host tests, ASan build | sanitizers, coverage ratchet, ESP32 compile; nightly fuzz, TSan |
+| Portable C++ (`metrics`, `store`, `api_json`, `web_api`, `probe`, `auth`, `fw_update`) | host tests, ASan build | sanitizers, coverage ratchet, ESP32 compile; nightly fuzz, TSan |
 | Log format or reading (`store.cpp`) | the above, `-tc="*durability*"`, a `replay_log -runs=20000` | the same; a new record type also needs a fixture folder |
 | A route or JSON format | host tests, Playwright `api` | lint `routes`/`contract` rules |
 | `ui.cpp` | rebuild the simulator, `smoke.sh` (goldens) | smoke, journeys incl. the screen golden |
@@ -112,13 +113,15 @@ issue saying why; never rerun until it passes.
   `net_local.cpp` (board: Wi-Fi, setup hotspot, mDNS, NTP, web server), `local.h` (glue between
   the two), `metrics.cpp/.h` (thresholds, single source), `probe.cpp/.h` (temperature probe logic, portable),
   `auth.cpp/.h` + `sha256.cpp/.h` (device password, portable),
+  `fw_update.cpp/.h` (checks firmware updates over Wi-Fi, portable),
   `store.cpp/.h` (on-device log, portable),
   `api_json.cpp/.h` (the phone API's JSON), `web_api.cpp/.h` (its routes, portable),
   `web_pages.h` (phone and setup pages), `partitions.csv`, `config.example.h`
 - `firmware/bringup_test/` : standalone panel/touch/Wi-Fi hardware check (no LVGL)
 - `firmware/tests/` : desktop tests for portable code, against `docs/contract/`; `fixtures/logs/` old logs;
   `fuzz/` fuzz targets and their seeds
-- `firmware/tools/` : `env.sh` (pinned versions, FQBN), `build.sh`, `flash.sh`, `board_smoke.sh`, `lint.js` (+ `lint.test.js`), `coverage.js`
+- `firmware/tools/` : `env.sh` (pinned versions, FQBN), `build.sh`, `flash.sh`, `board_smoke.sh`, `lint.js` (+ `lint.test.js`), `coverage.js`,
+  `check_bin.js` (run by `build.sh`: the built `.bin` is one updates over Wi-Fi accept)
 - `firmware/lv_conf.board.h` : the board's LVGL config; `firmware/BRINGUP.md` : day-one checklist
 - `firmware/e2e/` : Playwright tests (`api/`, `pages/`, `journeys/`, `goldens/`; `fixtures.js` starts the
   simulator), `lint-pages.js`
@@ -185,6 +188,10 @@ issue saying why; never rerun until it passes.
 - The board's LVGL config is `firmware/lv_conf.board.h` (`build.sh` copies it to `libraries/lv_conf.h`;
   IDE users copy it to their Arduino `libraries/` folder). The simulator has its own
   `simulator/lv_conf.h` (32-bit colour, SDL on). Don't mix them. Keep their font lists in sync.
+- Updates over Wi-Fi need `FwUpdate::MARKER` in every build (`build.sh` checks it) and
+  the two app slots in `partitions.csv`. Never make a build that can't take the next
+  update: test it in the simulator, and the first time on a board with USB at hand
+  (BRINGUP.md 11).
 - Keep code portable where it can be (no Arduino/LVGL/Wi-Fi in the data core) so it runs in
   host tests and the simulator; keep Arduino-specific parts thin.
 - `firmware/aquarium_hq_screen/config.h` holds Wi-Fi credentials and is gitignored. Only edit

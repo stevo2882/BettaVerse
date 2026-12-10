@@ -3,6 +3,7 @@
 //   test('...', async ({ api, sim }) => { ... });          empty store
 //   test.use({ scenario: 'ok' });                            a seeded scenario (sim_api.cpp)
 //   test.use({ password: 'fishfood42' });                    starts with that device password set
+//   test.use({ simEnv: { AQUARIUM_UPDATE_ROLLBACK: '1' } }); more simulator settings
 //   test('...', async ({ page }) => { await page.goto('/'); });   browser tests (pages/, journeys/)
 // In browser tests, page's baseURL is the simulator, and every page fails the test if it
 // requests any other host (the pages must work offline), throws, or logs a console error
@@ -84,8 +85,9 @@ async function startSim({ scenario, dataDir, env = {} } = {}) {
 const test = base.extend({
   scenario: [undefined, { option: true }],
   password: [undefined, { option: true }],
-  sim: async ({ scenario, password }, use, testInfo) => {
-    const sim = await startSim({ scenario, env: password ? { AQUARIUM_PASSWORD: password } : {} });
+  simEnv: [{}, { option: true }],
+  sim: async ({ scenario, password, simEnv }, use, testInfo) => {
+    const sim = await startSim({ scenario, env: { ...(password ? { AQUARIUM_PASSWORD: password } : {}), ...simEnv } });
     await use(sim);
     if (testInfo.status !== testInfo.expectedStatus) await testInfo.attach('simulator log', { body: sim.log() });
     await sim.stop();

@@ -4,6 +4,7 @@
 // (net_local.cpp, Arduino WebServer), in the simulator (a small socket server) and in
 // the host tests. The caller holds the store lock while calling these.
 #include "auth.h"
+#include "fw_update.h"
 #include "probe.h"
 #include "store.h"
 #include <stddef.h>
@@ -48,12 +49,21 @@ struct WebEnv {
   ProbeStatus probe;            // the temperature probe now (zeroed: none)
   Auth*       auth;             // the device password; null = none (everything open)
   void (*random_bytes)(uint8_t* out, size_t n);   // for a new password's salt
+  const UpdateSink* update;     // firmware updates over Wi-Fi; null = not available here
+  const char* firmware;         // this firmware's build ("Dec 10 2026 14:03:11")
   // Wi-Fi setup, provided by the board (the simulator fakes it); null = not available.
   std::string (*scan_json)();   // {"networks":[{"ssid":..,"rssi":..,"secure":..}]}
   bool (*save_wifi)(const char* ssid, const char* password, const char* timezone, char* err, size_t err_len);
 };
 
 void web_handle(const WebRequest& req, WebEnv& env, WebResponse* res);
+
+// POST /api/update for a server that streams the body (the board): before the first byte,
+// web_update_allowed() (false: *res is the error to send; ignore the body); then
+// FwUpdate::begin / write / finish; then web_update_reply() for the response.
+// web_handle() does the same with the whole body, for the simulator and the host tests.
+bool web_update_allowed(const WebRequest& req, const WebEnv& env, WebResponse* res);
+void web_update_reply(const FwUpdate& up, WebResponse* res);
 
 // The CSV export, in chunks: out() is called with each piece (a few hundred bytes).
 void web_stream_csv(const Store& store, void (*out)(void* ctx, const char* data, size_t n), void* ctx);

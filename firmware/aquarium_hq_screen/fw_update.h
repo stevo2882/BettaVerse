@@ -1,0 +1,56 @@
+#pragma once
+// Firmware updates over Wi-Fi (POST /api/update), the portable part: checks a firmware
+// file as it arrives and passes it on to a sink, which on the board writes the spare app
+// slot (Update library, net_local.cpp) and in the simulator only counts bytes.
+//
+// A file is accepted only if it is an ESP32-S3 app image (magic byte 0xE9, chip id 9),
+// fits an app slot, arrived whole, and contains MARKER, a string every Aquarium HQ build
+// carries (so bringup_test or another project's .bin is refused). The image's own
+// checksum and SHA-256 are checked by the board's sink before it switches slots.
+// After the restart the new firmware is only kept once it has run for a minute on the
+// network; if it crashes or never gets there, the board goes back to the old one
+// (net_local.cpp, BRINGUP.md section 11).
+#include <stddef.h>
+#include <stdint.h>
+#include <string>
+
+struct UpdateSink {
+  bool (*begin)(size_t size, char* err, size_t n);
+  bool (*write)(const uint8_t* data, size_t len, char* err, size_t n);
+  // commit: everything arrived and checked, so switch to it; false: throw it away.
+  bool (*finish)(bool commit, char* err, size_t n);
+};
+
+class FwUpdate {
+ public:
+  static const size_t MAX_SIZE = 0x300000;   // an app slot (partitions.csv)
+  static const size_t MIN_SIZE = 4096;
+  static const char   MARKER[];              // "AQUARIUM-HQ-FIRMWARE/1"
+  static const uint8_t  IMAGE_MAGIC = 0xE9;
+  static const uint16_t CHIP_ESP32S3 = 9;
+
+  // size: the whole file (Content-Length). false: refused (see status() and error()).
+  bool begin(size_t size, const UpdateSink* sink);
+  bool write(const uint8_t* data, size_t len);
+  // complete: the connection delivered every byte. true: committed, restart to run it.
+  bool finish(bool complete);
+
+  bool        active() const { return active_; }
+  int         status() const { return status_; }   // HTTP status of the failure: 400 or 503
+  const char* error() const { return err_; }
+  size_t      received() const { return got_; }
+  size_t      size() const { return size_; }
+
+ private:
+  bool fail(int status, const char* msg);
+  const UpdateSink* sink_ = nullptr;
+  bool        active_ = false;
+  size_t      size_ = 0, got_ = 0;
+  uint8_t     head_[16];        // held back until the header is checked
+  size_t      head_n_ = 0;
+  bool        head_ok_ = false;
+  bool        marker_ = false;
+  std::string tail_;            // the last bytes of the previous chunk, for MARKER across chunks
+  int         status_ = 0;
+  char        err_[96] = "";
+};

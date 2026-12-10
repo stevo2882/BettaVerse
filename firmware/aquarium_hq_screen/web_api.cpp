@@ -177,6 +177,9 @@ static std::string status_json(WebEnv& env) {
   st["bytes"] = s.bytes;
   doc["wifi_setup"] = env.save_wifi != nullptr;
   doc["password_set"] = env.auth && env.auth->is_set();
+  doc["updates"] = env.update != nullptr;
+  if (env.firmware) doc["firmware"] = env.firmware;
+  else doc["firmware"] = nullptr;
   std::string out;
   serializeJson(doc, out);
   return out;
@@ -273,6 +276,35 @@ static void post_password(const WebRequest& req, WebEnv& env, WebResponse* res) 
   ok_token(res, env.auth->token());
 }
 
+// ---- firmware updates (fw_update.h) ----
+
+bool web_update_allowed(const WebRequest& req, const WebEnv& env, WebResponse* res) {
+  *res = WebResponse();
+  if (req.method != "POST") { error(res, 405, "method not allowed"); return false; }
+  if (!authorized(req, env)) { error(res, 401, "password needed: log in first"); return false; }
+  if (!env.update) { error(res, 404, "updates over Wi-Fi aren't available here"); return false; }
+  return true;
+}
+
+void web_update_reply(const FwUpdate& up, WebResponse* res) {
+  *res = WebResponse();
+  if (up.status()) return error(res, up.status(), up.error());
+  JsonDocument doc;
+  doc["ok"] = true;
+  doc["restarting"] = true;
+  std::string out;
+  serializeJson(doc, out);
+  json(res, 200, out);
+}
+
+static void post_update(const WebRequest& req, WebEnv& env, WebResponse* res) {
+  if (!web_update_allowed(req, env, res)) return;
+  FwUpdate up;
+  if (up.begin(req.body.size(), env.update) && up.write((const uint8_t*)req.body.data(), req.body.size()))
+    up.finish(true);
+  web_update_reply(up, res);
+}
+
 void web_handle(const WebRequest& req, WebEnv& env, WebResponse* res) {
   *res = WebResponse();
   const std::string& p = req.path;
@@ -317,7 +349,8 @@ void web_handle(const WebRequest& req, WebEnv& env, WebResponse* res) {
     return json(res, 200, api_care_json(v, env.now));
   }
   bool needs_password = post && (p == "/api/readings" || p == "/api/import" || p == "/api/care-events" ||
-                                 p == "/api/void" || p == "/api/wifi" || p == "/api/password");
+                                 p == "/api/void" || p == "/api/wifi" || p == "/api/password" ||
+                                 p == "/api/update");
   if (needs_password && !authorized(req, env)) return error(res, 401, "password needed: log in first");
   if (p == "/api/readings" && post) return post_reading(req, env, res);
   if (p == "/api/import" && post) return post_import(req, env, res);
@@ -336,10 +369,11 @@ void web_handle(const WebRequest& req, WebEnv& env, WebResponse* res) {
   if (p == "/api/wifi" && post) return post_wifi(req, env, res);
   if (p == "/api/login" && post) return post_login(req, env, res);
   if (p == "/api/password" && post) return post_password(req, env, res);
+  if (p == "/api/update" && post) return post_update(req, env, res);
 
   static const char* known[] = {"/api/summary", "/api/metrics", "/api/status", "/api/readings", "/api/trend", "/api/import",
                                 "/api/care-events", "/api/void", "/api/export.csv", "/api/wifi/scan", "/api/wifi",
-                                "/api/login", "/api/password"};
+                                "/api/login", "/api/password", "/api/update"};
   for (const char* k : known)
     if (p == k) return error(res, 405, "method not allowed");
   // Captive portal: on the setup hotspot, any other page (phones probe a few) opens setup.

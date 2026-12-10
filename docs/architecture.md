@@ -116,5 +116,13 @@ Values outside "plausible" are rejected as typos or sensor glitches.
    locks logging in for a minute after 5 wrong passwords, and is removed from the screen
    (Settings) when forgotten. Plain HTTP still: it keeps others on the Wi-Fi from changing
    data, not from watching it. This is the first step towards updates over Wi-Fi.
+13. **Updates over Wi-Fi** (built; the first real update is BRINGUP.md section 11): the
+   phone page sends `aquarium_hq_screen.ino.bin` to `POST /api/update` (device password
+   needed if set). `fw_update.cpp` (portable, host-tested) checks it as it streams in: an
+   ESP32-S3 image that fits an app slot and carries Aquarium HQ's marker (`build.sh` checks
+   every build has it). The board writes it to the spare app slot, checks the image's own
+   SHA-256, and restarts into it. It's kept once it has run a minute on the network; a crash
+   before that, or 10 minutes without the network, brings the old firmware back (bootloader
+   rollback). USB (`flash.sh`, without `--erase`) stays the way back from anything else.
 
-Later: microSD storage, more sensors, updates over Wi-Fi.
+Later: microSD storage, more sensors.
