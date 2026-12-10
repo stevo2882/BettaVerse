@@ -5,6 +5,7 @@
 #include <JC3248W535.h>
 #include <esp_system.h>
 #include "api.h"
+#include "local.h"
 #include "ui.h"
 
 JC3248W535_Display display;   // portrait, 320x480 (native; no software rotation cost)
@@ -60,6 +61,12 @@ static void touch_cb(lv_indev_t*, lv_indev_data_t* data) {
     data->state = LV_INDEV_STATE_RELEASED;
   }
 }
+
+// The build stamp: when this file was compiled. arduino-cli regenerates the sketch's
+// .ino.cpp on every build, so this file, unlike the others, is always recompiled and the
+// stamp is always this build's. It's only a label: the image's id (/api/status
+// firmware_id, its appended SHA-256) is what tells builds apart (issue #37).
+const char* local_build() { return __DATE__ " " __TIME__; }
 
 void setup() {
   Serial.begin(115200);

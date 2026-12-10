@@ -15,7 +15,7 @@
     },
     "web_api.cpp": {
       "lines": 98.6,
-      "branches": 92.2
+      "branches": 92.3
     },
     "probe.cpp": {
       "lines": 100,
@@ -31,7 +31,7 @@
     },
     "fw_update.cpp": {
       "lines": 100,
-      "branches": 90.4
+      "branches": 92.2
     },
     "card.cpp": {
       "lines": 96.7,

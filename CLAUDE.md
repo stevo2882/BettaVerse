@@ -115,7 +115,7 @@ issue saying why; never rerun until it passes.
   `net_local.cpp` (board: Wi-Fi, setup hotspot, mDNS, NTP, web server), `local.h` (glue between
   the two), `metrics.cpp/.h` (thresholds, single source), `probe.cpp/.h` (temperature probe logic, portable),
   `auth.cpp/.h` + `sha256.cpp/.h` (device password, portable),
-  `fw_update.cpp/.h` (checks firmware updates over Wi-Fi, portable),
+  `fw_update.cpp/.h` (checks firmware updates over Wi-Fi and gives each image its id, portable),
   `card.cpp/.h` (microSD card or flash for the log, keeps them in step; portable),
   `store.cpp/.h` (on-device log, portable),
   `api_json.cpp/.h` (the phone API's JSON), `web_api.cpp/.h` (its routes, portable),

@@ -28,6 +28,12 @@ class FwUpdate {
   static const char   MARKER[];              // "AQUARIUM-HQ-FIRMWARE/1"
   static const uint8_t  IMAGE_MAGIC = 0xE9;
   static const uint16_t CHIP_ESP32S3 = 9;
+  // An app image whose header says (byte 23 = 1) its last 32 bytes are the SHA-256 of the
+  // rest: Arduino builds always are. That digest is the image's id: the board reads the
+  // same value for the app it runs (esp_partition_get_sha256), so a page can tell the new
+  // firmware from the old one even when the build stamp didn't change (issue #37).
+  static const size_t HASH_FLAG_OFFSET = 23;
+  static const size_t ID_HEX = 16;   // the id: the digest's first 8 bytes, as hex
 
   // size: the whole file (Content-Length). false: refused (see status() and error()).
   bool begin(size_t size, const UpdateSink* sink);
@@ -40,6 +46,11 @@ class FwUpdate {
   const char* error() const { return err_; }
   size_t      received() const { return got_; }
   size_t      size() const { return size_; }
+  // After a finish() that committed: the image's id (ID_HEX hex digits), or "" for an image
+  // without the digest appended.
+  const char* image_id() const { return id_; }
+  // The id from a 32-byte SHA-256 digest (out: at least ID_HEX + 1 chars).
+  static void id_from_digest(const uint8_t* digest, char* out);
 
  private:
   bool fail(int status, const char* msg);
@@ -53,4 +64,7 @@ class FwUpdate {
   std::string tail_;            // the last bytes of the previous chunk, for MARKER across chunks
   int         status_ = 0;
   char        err_[96] = "";
+  int         hash_flag_ = -1;  // header byte 23, once seen
+  uint8_t     digest_[32];      // the file's last 32 bytes
+  char        id_[ID_HEX + 1] = "";
 };

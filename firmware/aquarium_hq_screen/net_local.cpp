@@ -229,6 +229,7 @@ static volatile uint8_t g_upd_state = 0, g_upd_pct = 0;   // for the screen (net
 static uint32_t g_restart_at = 0;            // millis() to restart at, 0 = none
 static bool     g_served = false;            // answered a request since boot
 static bool     g_pending_verify = false;    // running a new firmware not yet kept
+static char     g_firmware_id[FwUpdate::ID_HEX + 1] = "";   // set in net_begin
 
 // Ours, not initArduino()'s: keeping a new firmware waits for ota_guard().
 extern "C" bool verifyRollbackLater() { return true; }
@@ -280,6 +281,7 @@ static void fill_env(WebEnv* env) {
   env->update = &g_sink;
   env->storage_where = local_storage_where();
   env->firmware = local_build();
+  env->firmware_id = g_firmware_id;
 }
 
 // POST /api/update: the body arrives here in pieces (WebServer's raw mode), outside the
@@ -407,6 +409,12 @@ static void handle_request() {
 void net_begin() {
   const esp_partition_t* running = esp_ota_get_running_partition();
   esp_ota_img_states_t st;
+  // The running image's id: the SHA-256 its build appended, the value an update's reply
+  // gives for the image it installed (fw_update.h).
+  uint8_t digest[32];
+  if (running && esp_partition_get_sha256(running, digest) == ESP_OK) FwUpdate::id_from_digest(digest, g_firmware_id);
+  Serial.printf("[ota] running %s, build %s, id %s\n", running ? running->label : "?", local_build(),
+                g_firmware_id[0] ? g_firmware_id : "unknown");
   if (running && esp_ota_get_state_partition(running, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY) {
     g_pending_verify = true;
     Serial.printf("[ota] running new firmware from %s: kept once it reaches the network\n", running->label);

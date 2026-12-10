@@ -232,3 +232,45 @@ TEST_CASE("fw_update: a session can be used again") {
   CHECK(up.finish(true));
   CHECK(g_sink.written == good);
 }
+
+TEST_CASE("regression: a good update was reported as a rollback when the build stamp didn't change (#37)") {
+  // The page now tells the new firmware from the old by the image's id (its appended
+  // SHA-256), which changes with any change to the code, unlike the build stamp.
+  std::vector<uint8_t> v = image();
+  v[FwUpdate::HASH_FLAG_OFFSET] = 1;
+  for (int i = 0; i < 32; i++) v[v.size() - 32 + i] = (uint8_t)(0xa0 + i);
+  for (size_t piece : {1u, 7u, 24u, 31u, 33u, 1436u, 20000u}) {   // the flag and the digest split any way
+    g_sink.reset();
+    FwUpdate up;
+    REQUIRE(up.begin(v.size(), &SINK));
+    CHECK(send(up, v, piece));
+    REQUIRE(up.finish(true));
+    CAPTURE(piece);
+    CHECK(std::string(up.image_id()) == "a0a1a2a3a4a5a6a7");
+  }
+  // One byte changed anywhere changes the digest the build appends, so the id.
+  v[v.size() - 32] = 0x11;
+  FwUpdate up;
+  REQUIRE(up.begin(v.size(), &SINK));
+  CHECK(send(up, v, 4096));
+  REQUIRE(up.finish(true));
+  CHECK(std::string(up.image_id()) == "11a1a2a3a4a5a6a7");
+}
+
+TEST_CASE("fw_update: no id for an image without a digest, or one that wasn't installed") {
+  std::vector<uint8_t> v = image();   // byte 23 isn't 1: no digest appended
+  FwUpdate up;
+  REQUIRE(up.begin(v.size(), &SINK));
+  CHECK(send(up, v, 1436));
+  REQUIRE(up.finish(true));
+  CHECK(std::string(up.image_id()).empty());
+  v[FwUpdate::HASH_FLAG_OFFSET] = 1;
+  REQUIRE(up.begin(v.size(), &SINK));
+  CHECK(send(up, v, 1436, 10000));
+  CHECK_FALSE(up.finish(false));   // cut off
+  CHECK(std::string(up.image_id()).empty());
+  uint8_t d[32] = {0xde, 0xad, 0xbe, 0xef, 0x01, 0x23, 0x45, 0x67};
+  char id[FwUpdate::ID_HEX + 1];
+  FwUpdate::id_from_digest(d, id);
+  CHECK(std::string(id) == "deadbeef01234567");
+}

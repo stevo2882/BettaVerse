@@ -579,6 +579,8 @@ static std::string fw_image(bool marker = true, uint8_t chip = 9) {
   v[12] = (char)chip;
   v[13] = 0;
   if (marker) v.replace(9000, strlen(FwUpdate::MARKER), FwUpdate::MARKER);
+  v[FwUpdate::HASH_FLAG_OFFSET] = 1;   // digest appended: the last 32 bytes, 00 01 02 ...
+  for (int i = 0; i < 32; i++) v[v.size() - 32 + i] = (char)i;
   return v;
 }
 
@@ -596,16 +598,27 @@ TEST_CASE("web: firmware updates: status, a good file, refused files") {
   st = parse(call("GET", "/api/status", "", e));
   CHECK(st["updates"] == true);
   CHECK(st["firmware"] == "Dec 10 2026 14:03:11");
+  CHECK(st["firmware_id"].isNull());
+  e.firmware_id = "";   // the board couldn't read its image's digest
+  CHECK(parse(call("GET", "/api/status", "", e))["firmware_id"].isNull());
+  e.firmware_id = "1a12a7ceb2ff4765";
+  st = parse(call("GET", "/api/status", "", e));
+  CHECK(st["firmware_id"] == "1a12a7ceb2ff4765");
 
   g_fw_commits = 0;
   WebResponse r = call("POST", "/api/update", fw_image(), e);
   CHECK(r.status == 200);
-  CHECK(r.body == R"({"ok":true,"restarting":true})");
+  CHECK(r.body == R"({"ok":true,"restarting":true,"firmware_id":"0001020304050607"})");
   JsonDocument example;
   REQUIRE_FALSE(deserializeJson(example, test::read_file(std::string(CONTRACT_DIR) + "/update.json")));
   CHECK(parse(r) == example);
   CHECK(g_fw_bytes == 20000);
   CHECK(g_fw_commits == 1);
+  std::string plain = fw_image();
+  plain[FwUpdate::HASH_FLAG_OFFSET] = 0;   // no SHA-256 appended: installed, but no id
+  r = call("POST", "/api/update", plain, e);
+  CHECK(r.body == R"({"ok":true,"restarting":true,"firmware_id":null})");
+  g_fw_commits = 1;
 
   r = call("POST", "/api/update", fw_image(false), e);
   CHECK((r.status == 400 && parse(r)["error"] == "not Aquarium HQ firmware (aquarium_hq_screen.ino.bin is needed)"));
