@@ -32,6 +32,11 @@ bool sim_http_begin(int port) {
   return true;
 }
 
+void sim_http_stop() {
+  if (g_listen >= 0) close(g_listen);
+  g_listen = -1;
+}
+
 static void send_all(int fd, const char* d, size_t n) {
   while (n) {
     ssize_t w = send(fd, d, n, 0);
@@ -90,7 +95,8 @@ static void serve(int fd, WebEnv env) {
     p = e + 2;
   }
   req.body = in.substr(head_end + 4);
-  const size_t MAX_BODY = 1 << 20;   // the phone page sends imports in ~10 KB pieces
+  // The phone page sends imports in ~10 KB pieces; a firmware file is up to 3 MB.
+  const size_t MAX_BODY = req.path == "/api/update" ? (4u << 20) : (1u << 20);
   bool too_big = length > MAX_BODY;
   while (!too_big && req.body.size() < length) {
     ssize_t r = recv(fd, buf, sizeof buf, 0);

@@ -3,9 +3,10 @@
 //
 // Environment:
 //   AQUARIUM_SCENARIO   ok | warning | alert | empty | offline | storagefail | noclock | setup | probe |
-//                       probemissing  (see sim_api.cpp)
+//                       probemissing | updating  (see sim_api.cpp)
 //   AQUARIUM_PROBE=1    a fake temperature probe (see sim_api.cpp)
 //   AQUARIUM_PASSWORD   a device password, set at start (8-64 characters)
+//   AQUARIUM_UPDATE_ROLLBACK=1  after a firmware update, come back with the old build
 //   AQUARIUM_HTTP_PORT  phone page / API port (default 8080, 0 = off)
 //   AQUARIUM_SCREEN     home (default) | trends | log | settings   - screen to open on
 //   AQUARIUM_SCREENSHOT path.png | path.bmp    - render, save the frame, and exit
@@ -128,7 +129,8 @@ static std::vector<std::string> split_steps(const char* s) {
   return out;
 }
 
-// The active screen as RGBA pixels (top row first).
+// The active screen as RGBA pixels (top row first), with LVGL's top layer (the firmware
+// update overlay) blended over it, as the panel shows them.
 struct Frame {
   uint32_t w = 0, h = 0;
   std::vector<uint8_t> rgba;
@@ -147,6 +149,23 @@ static bool capture(Frame* f) {
       q[0] = p[2]; q[1] = p[1]; q[2] = p[0]; q[3] = p[3];
     }
   lv_draw_buf_destroy(buf);
+  lv_obj_t* top = lv_layer_top();
+  bool shown = false;
+  for (uint32_t i = 0; i < lv_obj_get_child_count(top); i++)
+    if (!lv_obj_has_flag(lv_obj_get_child(top, i), LV_OBJ_FLAG_HIDDEN)) shown = true;
+  if (!shown) return true;
+  lv_draw_buf_t* over = lv_snapshot_take(top, LV_COLOR_FORMAT_ARGB8888);
+  if (!over) return false;
+  for (uint32_t y = 0; y < f->h && y < over->header.h; y++)
+    for (uint32_t x = 0; x < f->w && x < over->header.w; x++) {
+      const uint8_t* p = over->data + y * over->header.stride + x * 4;   // B G R A
+      uint8_t* q = &f->rgba[((size_t)y * f->w + x) * 4];
+      unsigned a = p[3];
+      q[0] = (uint8_t)((p[2] * a + q[0] * (255 - a)) / 255);
+      q[1] = (uint8_t)((p[1] * a + q[1] * (255 - a)) / 255);
+      q[2] = (uint8_t)((p[0] * a + q[2] * (255 - a)) / 255);
+    }
+  lv_draw_buf_destroy(over);
   return true;
 }
 
@@ -259,6 +278,7 @@ static int compare_golden(const char* golden, const Frame& fr, const char* shot)
 }
 
 int main(int, char**) {
+  setvbuf(stdout, nullptr, _IOLBF, 0);   // line by line, also into a pipe (the e2e tests read it)
   const char* shot = getenv("AQUARIUM_SCREENSHOT");
   g_virtual = shot && *shot;
 

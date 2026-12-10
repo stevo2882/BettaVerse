@@ -5,6 +5,7 @@
 #include "web_api.h"
 
 bool sim_http_begin(int port);
+void sim_http_stop();   // stop listening (sim_http_begin again to come back)
 // Answers any waiting requests. make_env gives the store and state for each request.
 void sim_http_poll(WebEnv (*make_env)());
 

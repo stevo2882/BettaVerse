@@ -14,8 +14,8 @@
       "branches": 91.6
     },
     "web_api.cpp": {
-      "lines": 98.5,
-      "branches": 91.6
+      "lines": 98.6,
+      "branches": 92.1
     },
     "probe.cpp": {
       "lines": 100,
@@ -28,6 +28,10 @@
     "sha256.cpp": {
       "lines": 100,
       "branches": 100
+    },
+    "fw_update.cpp": {
+      "lines": 100,
+      "branches": 90.4
     }
   }
 }

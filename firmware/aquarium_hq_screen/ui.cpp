@@ -913,10 +913,46 @@ static void build_settings() {
   make_nav(g_settings, 3);
 }
 
+// ---------- firmware update overlay ----------
+// Over every screen (LVGL's top layer) while a phone sends a firmware file, and while the
+// board restarts into it. It takes the taps too: saves wait until the update is done.
+static lv_obj_t *g_upd, *g_upd_lbl;
+
+static void build_update_overlay() {
+  g_upd = lv_obj_create(lv_layer_top());
+  lv_obj_remove_style_all(g_upd);
+  lv_obj_set_size(g_upd, LV_PCT(100), LV_PCT(100));
+  lv_obj_set_style_bg_color(g_upd, C_BG, 0);
+  lv_obj_set_style_bg_opa(g_upd, LV_OPA_COVER, 0);
+  lv_obj_add_flag(g_upd, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_add_flag(g_upd, LV_OBJ_FLAG_HIDDEN);
+  g_upd_lbl = make_label(g_upd, "", &lv_font_montserrat_16, C_TEXT);
+  lv_obj_set_width(g_upd_lbl, LV_PCT(90));
+  lv_label_set_long_mode(g_upd_lbl, LV_LABEL_LONG_WRAP);
+  lv_obj_set_style_text_align(g_upd_lbl, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_center(g_upd_lbl);
+}
+
+static void refresh_update_overlay(const Snapshot& s) {
+  if (!s.updating) {
+    lv_obj_add_flag(g_upd, LV_OBJ_FLAG_HIDDEN);
+    return;
+  }
+  char buf[120];
+  if (s.updating == 1)
+    snprintf(buf, sizeof buf, LV_SYMBOL_DOWNLOAD " Updating firmware\n\n%u%%\n\nDon't unplug the screen.",
+             (unsigned)s.update_pct);
+  else
+    snprintf(buf, sizeof buf, LV_SYMBOL_REFRESH " Restarting into\nthe new firmware...");
+  if (strcmp(lv_label_get_text(g_upd_lbl), buf)) lv_label_set_text(g_upd_lbl, buf);
+  lv_obj_remove_flag(g_upd, LV_OBJ_FLAG_HIDDEN);
+}
+
 // ---------- refresh timer ----------
 static void tick_cb(lv_timer_t*) {
   Snapshot s;
   api_get_snapshot(&s);
+  refresh_update_overlay(s);
   refresh_home(s);
   if (lv_screen_active() == g_settings) refresh_settings();
   // Trends: redraw every minute (ages move on, a phone may have logged one).
@@ -948,6 +984,7 @@ void ui_init() {
   build_log();
   build_settings();
   build_trends();
+  build_update_overlay();
   lv_screen_load(g_home);
   lv_timer_create(tick_cb, 1000, NULL);
 }

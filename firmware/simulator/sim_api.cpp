@@ -4,14 +4,16 @@
 // AQUARIUM_SCENARIO unset: data persists in AQUARIUM_DATA (default build/sim-data), so
 //   readings you save survive restarts, as on the board.
 // AQUARIUM_SCENARIO = ok | warning | alert | empty | offline | storagefail | noclock | setup |
-//   probe | probemissing: a fresh temporary folder is seeded with that state, so screenshots
+//   probe | probemissing | updating: a fresh temporary folder is seeded with that state, so screenshots
 //   are repeatable. setup: no home network yet, the setup hotspot is on (the page at / is the
 //   setup page). probe: ok's data plus a live temperature probe; probemissing: ok's data and
-//   a probe that stopped answering.
+//   a probe that stopped answering. updating: ok's data while a firmware file arrives (42%).
 // AQUARIUM_PROBE=1: a fake probe in any mode (also with saved data): around 78.6 F, drifting
 //   slowly, stored like the board's (probe.cpp decides when).
 // AQUARIUM_PASSWORD=<8-64 characters>: start with that device password set (auth.h), so
 //   saves from phones need a login. It's kept in the data folder like the board's.
+// AQUARIUM_UPDATE_ROLLBACK=1: after a firmware update, come back with the old build (see
+//   "Firmware updates" below).
 // AQUARIUM_NOW=<epoch>: the clock starts there (and the boot id is fixed: 1, or
 //   AQUARIUM_BOOT_ID), so ages, the clock and Settings come out the same on every run.
 //   Local time is shown in the device timezone (TZ set from it), as on the board.
@@ -39,7 +41,7 @@
 #include <algorithm>
 
 enum Scenario { S_NONE, S_OK, S_WARNING, S_ALERT, S_EMPTY, S_OFFLINE, S_STORAGEFAIL, S_NOCLOCK, S_SETUP, S_PROBE,
-                S_PROBEMISSING };
+                S_PROBEMISSING, S_UPDATING };
 
 static Store    g_store;
 static Scenario g_scn = S_NONE;
@@ -91,6 +93,7 @@ static Scenario parse_scenario(const char* s) {
   if (!strcmp(s, "setup"))       return S_SETUP;
   if (!strcmp(s, "probe"))       return S_PROBE;
   if (!strcmp(s, "probemissing")) return S_PROBEMISSING;
+  if (!strcmp(s, "updating"))     return S_UPDATING;
   fprintf(stderr, "Unknown AQUARIUM_SCENARIO '%s', using 'ok'\n", s);
   return S_OK;
 }
@@ -145,6 +148,7 @@ static void seed_scenario() {
     case S_OFFLINE:
     case S_PROBE:
     case S_PROBEMISSING:
+    case S_UPDATING:
       seed_histories(79.2f, 7.0f, 0, 0, 10);
       seed(M_TEMP, 79.2f, "sensor", 45);
       seed(M_PH, 7.0f, "manual", 2 * 3600);
@@ -264,6 +268,32 @@ static void random_bytes(uint8_t* out, size_t n) {
   for (size_t i = got; i < n; i++) out[i] = (uint8_t)rand();
 }
 
+// Firmware updates: the simulator checks the file like the board (fw_update.cpp), then
+// acts out the restart for the phone page: 1.5 s after the reply its web server goes away
+// for 2.5 s, the screen shows "Restarting", and it comes back reporting the build
+// "simulator, updated" (with AQUARIUM_UPDATE_ROLLBACK=1: the old build, as after a
+// rollback). It never changes its own code.
+static size_t   g_upd_bytes = 0;
+static int      g_fake_restart = 0;     // 1: about to go away, 2: away
+static uint32_t g_fake_restart_at = 0;  // lv_tick of the next step
+static bool     g_updated = false;
+static bool upd_begin(size_t size, char*, size_t) {
+  printf("[sim] firmware update: receiving %u bytes\n", (unsigned)size);
+  g_upd_bytes = 0;
+  return true;
+}
+static bool upd_write(const uint8_t*, size_t len, char*, size_t) { g_upd_bytes += len; return true; }
+static bool upd_finish(bool commit, char*, size_t) {
+  printf("[sim] firmware update: %s (%u bytes)\n", commit ? "accepted; acting out the restart"
+                                                    : "thrown away", (unsigned)g_upd_bytes);
+  if (commit) {
+    g_fake_restart = 1;
+    g_fake_restart_at = lv_tick_get() + 1500;
+  }
+  return true;
+}
+static const UpdateSink g_upd_sink = {upd_begin, upd_write, upd_finish};
+
 static WebEnv make_env() {
   WebEnv e = {};
   e.store = &g_store;
@@ -284,12 +314,31 @@ static WebEnv make_env() {
   e.save_wifi = fake_save;
   e.auth = &g_auth;
   e.random_bytes = random_bytes;
+  e.update = &g_upd_sink;
+  e.firmware = g_updated ? "simulator, updated" : g_fixed_now ? "simulator" : __DATE__ " " __TIME__;
   probe_tick();
   e.probe = g_probe.status(probe_ms());
   return e;
 }
 
-void sim_api_poll() { sim_http_poll(make_env); }
+void sim_api_poll() {
+  if (g_fake_restart && (int32_t)(lv_tick_get() - g_fake_restart_at) >= 0) {
+    if (g_fake_restart == 1) {
+      sim_http_stop();
+      g_fake_restart = 2;
+      g_fake_restart_at = lv_tick_get() + 2500;
+      printf("[sim] firmware update: restarting (web server away for 2.5 s)\n");
+    } else {
+      const char* rb = getenv("AQUARIUM_UPDATE_ROLLBACK");
+      g_updated = !(rb && !strcmp(rb, "1"));
+      g_fake_restart = 0;
+      bool up = sim_http_begin(g_http_port);
+      printf("[sim] firmware update: back%s, %s\n", up ? "" : " (COULD NOT LISTEN)",
+             g_updated ? "running the new build" : "rolled back to the old build");
+    }
+  }
+  sim_http_poll(make_env);
+}
 
 void api_begin() {
   g_scn = parse_scenario(getenv("AQUARIUM_SCENARIO"));
@@ -375,6 +424,11 @@ bool api_get_snapshot(Snapshot* out) {
   g_store.snapshot(now(), out);
   probe_apply(g_probe.status(probe_ms()), out);
   out->wifi_ok = g_wifi;
+  if (g_scn == S_UPDATING) {   // the screen while a phone sends a firmware file
+    out->updating = 1;
+    out->update_pct = 42;
+  }
+  if (g_fake_restart) out->updating = 2;
   out->ap_active = g_hotspot && !g_wifi;   // the board turns it off after connecting
   if (g_hotspot && !g_wifi)
     snprintf(out->net_hint, sizeof out->net_hint,
