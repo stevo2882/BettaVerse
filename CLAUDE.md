@@ -13,7 +13,8 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
 - UI simulator (runs the firmware's real `ui.cpp` in an SDL window):
   `cd firmware/simulator && cmake -B build && cmake --build build -j && ./build/aquarium_sim`
   Try states with `AQUARIUM_SCENARIO=ok|warning|alert|empty|offline|storagefail|noclock|setup|probe|probemissing`
-  (`AQUARIUM_PROBE=1`: a fake temperature probe with saved data too).
+  (`AQUARIUM_PROBE=1`: a fake temperature probe with saved data too; `AQUARIUM_PASSWORD=...`: a
+  device password set at start).
   Without a scenario it keeps data in `build/sim-data` (override with `AQUARIUM_DATA`).
   It also serves the phone page and API at `http://localhost:8080` (`AQUARIUM_HTTP_PORT`).
   `AQUARIUM_SCREEN=trends|log|settings`, `AQUARIUM_SCREENSHOT=x.png` (or `.bmp`), `AQUARIUM_TAPS="Fed;wait;Undo"`
@@ -53,7 +54,8 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
   (`--erase` wipes stored readings and the saved Wi-Fi first; never run it unasked)
 - Board smoke test (needs the board on the home network; never CI): `firmware/tools/board_smoke.sh
   [--writes] [--record] [host]` (default `aquarium.local`; local hosts only). Read-only unless `--writes`,
-  which saves, retries and removes one reading and one care event (`smoke-<time>`). `--record` writes
+  which saves, retries and removes one reading and one care event (`smoke-<time>`;
+  `BOARD_PASSWORD=...` for a board with a device password). `--record` writes
   `docs/test-runs/<date>-<commit>.md` with the release checklist (`docs/test-runs/TEMPLATE.md`) to tick.
   Its tests are `firmware/e2e/board/` (the `board` project, only when `BOARD_URL` is set).
 - Host tests include `pages` (needs node): `web_pages.h` scripts parse and every `$('id')` exists.
@@ -83,7 +85,7 @@ Run the lint (`node firmware/tools/lint.js`) before committing anything under `f
 
 | Change | Run locally | CI adds |
 |---|---|---|
-| Portable C++ (`metrics`, `store`, `api_json`, `web_api`, `probe`) | host tests, ASan build | sanitizers, coverage ratchet, ESP32 compile; nightly fuzz, TSan |
+| Portable C++ (`metrics`, `store`, `api_json`, `web_api`, `probe`, `auth`) | host tests, ASan build | sanitizers, coverage ratchet, ESP32 compile; nightly fuzz, TSan |
 | Log format or reading (`store.cpp`) | the above, `-tc="*durability*"`, a `replay_log -runs=20000` | the same; a new record type also needs a fixture folder |
 | A route or JSON format | host tests, Playwright `api` | lint `routes`/`contract` rules |
 | `ui.cpp` | rebuild the simulator, `smoke.sh` (goldens) | smoke, journeys incl. the screen golden |
@@ -109,6 +111,7 @@ issue saying why; never rerun until it passes.
   `api.h` (what the UI sees), `api_local.cpp` (board data task: LittleFS, save queue; probe task),
   `net_local.cpp` (board: Wi-Fi, setup hotspot, mDNS, NTP, web server), `local.h` (glue between
   the two), `metrics.cpp/.h` (thresholds, single source), `probe.cpp/.h` (temperature probe logic, portable),
+  `auth.cpp/.h` + `sha256.cpp/.h` (device password, portable),
   `store.cpp/.h` (on-device log, portable),
   `api_json.cpp/.h` (the phone API's JSON), `web_api.cpp/.h` (its routes, portable),
   `web_pages.h` (phone and setup pages), `partitions.csv`, `config.example.h`
@@ -159,7 +162,10 @@ issue saying why; never rerun until it passes.
   clockless records when read; never rewrite old lines to fix their times.
 - Times are stored in UTC; `TIMEZONE` (POSIX TZ, `config.h`) only changes how they're shown.
 - Clients get ages in seconds (`age_seconds`), so the phone page needs no date maths.
-- No authentication yet (not even for Wi-Fi setup). Keep Aquarium HQ on the home network;
+- Device password (`auth.cpp`, optional): with one set, every POST except `/api/login`
+  needs `Authorization: Bearer <token>` (checked in `web_handle`; a new write route goes in
+  its `needs_password` list); GETs stay open. Only a salted hash is stored (`auth.txt`).
+  The screen can always remove it. It's plain HTTP: keep Aquarium HQ on the home network;
   never expose it to the internet.
 - The web pages work offline (the hotspot has no internet): no CDNs or external files, and
   plain HTTP, so no `crypto.randomUUID` or other secure-context-only browser APIs.

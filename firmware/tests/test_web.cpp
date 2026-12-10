@@ -414,3 +414,152 @@ TEST_CASE("web: the summary shows a working probe's live temperature, and a miss
   CHECK(d["probe"] == "missing");
   CHECK((d["metrics"]["temperature_f"]["value"] != 85.0f));   // what's stored, not the last live value
 }
+
+// ---- the device password (auth.h) ----
+
+static void fake_random(uint8_t* out, size_t n) {
+  for (size_t i = 0; i < n; i++) out[i] = (uint8_t)(i * 31 + 7);
+}
+
+static WebResponse call_as(const char* method, const char* path, const std::string& body, WebEnv e,
+                           const std::string& auth) {
+  WebRequest r;
+  r.method = method;
+  std::string p = path;
+  size_t q = p.find('?');
+  r.path = p.substr(0, q);
+  if (q != std::string::npos) r.query = p.substr(q + 1);
+  r.body = body;
+  r.auth = auth;
+  WebResponse res;
+  web_handle(r, e, &res);
+  return res;
+}
+
+TEST_CASE("web: with no password set, saves need no login, and login says so") {
+  test::TempDir dir("aqhq-web-auth");
+  Auth auth;
+  auth.begin(dir.path.c_str());
+  WebEnv e = env();
+  e.auth = &auth;
+  e.random_bytes = fake_random;
+  CHECK(parse(call("GET", "/api/status", "", e))["password_set"] == false);
+  CHECK(call("POST", "/api/readings", R"({"metric":"ph","value":7.0,"client_ref":"auth-open-1"})", e).status == 201);
+  WebResponse r = call("POST", "/api/login", R"({"password":"fishfood42"})", e);
+  CHECK((r.status == 400 && parse(r)["error"] == "no device password is set"));
+  // a server without password support (e.auth null): everything open, no password route
+  CHECK(call("POST", "/api/password", R"({"password":"fishfood42"})").status == 404);
+  CHECK(call("POST", "/api/login", R"({"password":"fishfood42"})").status == 400);
+}
+
+TEST_CASE("web: a device password protects saves and settings, not viewing") {
+  test::TempDir dir("aqhq-web-auth");
+  Auth auth;
+  auth.begin(dir.path.c_str());
+  WebEnv e = env();
+  e.auth = &auth;
+  e.random_bytes = fake_random;
+
+  // set it (no password yet: no login needed)
+  WebResponse r = call("POST", "/api/password", R"({"password":"fishfood42"})", e);
+  REQUIRE(r.status == 200);
+  std::string token = parse(r)["token"].as<std::string>();
+  CHECK(token.size() == 64);
+  // the reply has the shape of docs/contract/login.json
+  JsonDocument example;
+  REQUIRE_FALSE(deserializeJson(example, test::read_file(std::string(CONTRACT_DIR) + "/login.json")));
+  JsonDocument got = parse(r);
+  CHECK(got.as<JsonObject>().size() == example.as<JsonObject>().size());
+  for (JsonPair kv : example.as<JsonObject>()) {
+    CHECK_MESSAGE(got[kv.key()].is<JsonVariant>(), kv.key().c_str());
+    CHECK((got[kv.key()].is<bool>() == kv.value().is<bool>() &&
+           got[kv.key()].is<const char*>() == kv.value().is<const char*>()));
+  }
+  CHECK(example["token"].as<std::string>().size() == 64);
+  CHECK(parse(call("GET", "/api/status", "", e))["password_set"] == true);
+
+  // every save and setting now needs it
+  struct { const char* path; const char* body; } writes[] = {
+      {"/api/readings", R"({"metric":"ph","value":7.1,"client_ref":"auth-1"})"},
+      {"/api/care-events", R"({"event_type":"feeding","client_ref":"auth-2"})"},
+      {"/api/void", R"({"id":"1.1"})"},
+      {"/api/import", "type,metric_or_event,value,epoch\n"},
+      {"/api/wifi", R"({"ssid":"Home","password":"","timezone":""})"},
+      {"/api/password", R"({"password":""})"},
+  };
+  for (auto& w : writes) {
+    r = call("POST", w.path, w.body, e);
+    CHECK_MESSAGE(r.status == 401, w.path);
+    CHECK(parse(r)["error"] == "password needed: log in first");
+    CHECK_MESSAGE(call_as("POST", w.path, w.body, e, "Bearer nope").status == 401, w.path);
+    CHECK_MESSAGE(call_as("POST", w.path, w.body, e, token).status == 401, w.path);   // "Bearer " is needed
+  }
+  CHECK(auth.is_set());   // the unauthorized removal above did nothing
+  // viewing stays open
+  for (const char* p : {"/", "/setup", "/api/summary", "/api/metrics", "/api/status", "/api/readings",
+                        "/api/trend?metric=ph", "/api/care-events", "/api/export.csv", "/api/wifi/scan"})
+    CHECK_MESSAGE(call("GET", p, "", e).status == 200, p);
+
+  // with the token, saves work
+  std::string bearer = "Bearer " + token;
+  CHECK(call_as("POST", "/api/readings", writes[0].body, e, bearer).status == 201);
+  CHECK(call_as("POST", "/api/care-events", writes[1].body, e, bearer).status == 201);
+  CHECK(call_as("POST", "/api/wifi", writes[4].body, e, bearer).status == 200);
+
+  // log in from another phone
+  r = call("POST", "/api/login", R"({"password":"fishfood42"})", e);
+  CHECK((r.status == 200 && parse(r)["ok"] == true && parse(r)["token"] == token));
+  r = call("POST", "/api/login", R"({"password":"fishfood43"})", e);
+  CHECK((r.status == 401 && parse(r)["error"] == "wrong password"));
+  CHECK(call("POST", "/api/login", R"({"pass":"fishfood42"})", e).status == 400);
+  CHECK(call("POST", "/api/login", R"({"password":42})", e).status == 400);
+  CHECK(call("POST", "/api/login", "not json", e).status == 400);
+  CHECK(call("GET", "/api/login", "", e).status == 405);
+  CHECK(call("GET", "/api/password", "", e).status == 405);
+
+  // change it: the reply's token works, the old one doesn't
+  CHECK(call_as("POST", "/api/password", R"({"password":"short"})", e, bearer).status == 400);
+  CHECK(call_as("POST", "/api/password", R"({"nope":1})", e, bearer).status == 400);
+  r = call_as("POST", "/api/password", R"({"password":"bloodworms7"})", e, bearer);
+  REQUIRE(r.status == 200);
+  std::string bearer2 = "Bearer " + parse(r)["token"].as<std::string>();
+  CHECK(bearer2 != bearer);
+  CHECK(call_as("POST", "/api/readings", R"({"metric":"ph","value":7.2,"client_ref":"auth-3"})", e, bearer).status == 401);
+  CHECK(call_as("POST", "/api/readings", R"({"metric":"ph","value":7.2,"client_ref":"auth-3"})", e, bearer2).status == 201);
+
+  // remove it: open again
+  r = call_as("POST", "/api/password", R"({"password":""})", e, bearer2);
+  CHECK((r.status == 200 && parse(r)["token"] == ""));
+  CHECK(parse(call("GET", "/api/status", "", e))["password_set"] == false);
+  CHECK(call("POST", "/api/readings", R"({"metric":"ph","value":7.3,"client_ref":"auth-4"})", e).status == 201);
+}
+
+TEST_CASE("web: too many wrong passwords lock logging in, with the wait in the reply") {
+  test::TempDir dir("aqhq-web-auth");
+  Auth auth;
+  auth.begin(dir.path.c_str());
+  uint8_t salt[16] = {};
+  REQUIRE(auth.set("fishfood42", salt));
+  WebEnv e = env();
+  e.auth = &auth;
+  e.random_bytes = fake_random;
+  e.now.up_s = 1000;
+  for (int i = 0; i < 5; i++) CHECK(call("POST", "/api/login", R"({"password":"guess-guess"})", e).status == 401);
+  e.now.up_s = 1015;
+  WebResponse r = call("POST", "/api/login", R"({"password":"fishfood42"})", e);
+  CHECK(r.status == 429);
+  CHECK(parse(r)["error"] == "too many wrong passwords: try again in 45 s");
+  e.now.up_s = 1060;
+  CHECK(call("POST", "/api/login", R"({"password":"fishfood42"})", e).status == 200);
+}
+
+TEST_CASE("web: a password that can't be saved is a 503, and nothing changes") {
+  Auth auth;
+  auth.begin("/nonexistent-aqhq-dir/data");
+  WebEnv e = env();
+  e.auth = &auth;
+  e.random_bytes = fake_random;
+  WebResponse r = call("POST", "/api/password", R"({"password":"fishfood42"})", e);
+  CHECK((r.status == 503 && parse(r)["error"] == "storage error: password not saved"));
+  CHECK_FALSE(auth.is_set());
+}

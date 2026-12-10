@@ -2,6 +2,7 @@
 // Board-only glue between the data task (api_local.cpp) and the network side
 // (net_local.cpp). Both run on core 0; the UI only sees api.h.
 #include "api.h"
+#include "auth.h"
 #include "probe.h"
 #include "store.h"
 #include <stddef.h>
@@ -12,6 +13,7 @@ void   local_lock();
 void   local_unlock();
 Now    local_now();
 ProbeStatus local_probe();   // the temperature probe now (any task)
+Auth&  local_auth();         // the device password (hold the store lock)
 
 // Wi-Fi (home network + setup hotspot), mDNS, NTP and the web server (net_local.cpp).
 void net_begin();                  // once, before the data task starts

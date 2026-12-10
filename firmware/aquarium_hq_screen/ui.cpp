@@ -733,12 +733,17 @@ static void build_trends() {
 }
 
 // ---------- Settings ----------
-// Device status (Wi-Fi, clock, storage) and "Forget Wi-Fi", which starts the setup
-// hotspot. The data comes from api_get_device_info(), refreshed by the data task.
+// Device status (Wi-Fi, clock, storage), "Forget Wi-Fi", which starts the setup
+// hotspot, and "Remove device password" (shown when one is set, for when it's forgotten:
+// whoever can touch the screen is trusted). The data comes from api_get_device_info(),
+// refreshed by the data task.
 static lv_obj_t *g_set_wifi, *g_set_wifi2, *g_set_clock, *g_set_store, *g_set_dev;
 static lv_obj_t *g_forget, *g_forget_lbl;
 static bool     g_forget_armed = false;   // first tap done, waiting for the second
 static uint32_t g_forget_armed_at;        // tick of the first tap
+static lv_obj_t *g_set_pw, *g_pw, *g_pw_lbl;   // the password line and its Remove button (two taps)
+static bool     g_pw_armed = false;
+static uint32_t g_pw_armed_at;
 
 static lv_obj_t* make_info_card(lv_obj_t* parent, const char* title) {
   lv_obj_t* c = make_card(parent, LV_PCT(100), LV_SIZE_CONTENT, 8);
@@ -823,8 +828,9 @@ static void refresh_settings() {
 
   char up[24];
   fmt_uptime(up, sizeof up, d.uptime_s);
-  snprintf(buf, sizeof buf, "Up %s\nBuilt %s", up, d.build);
+  snprintf(buf, sizeof buf, "Up %s, built %s", up, d.build);
   set_text(g_set_dev, buf);
+  set_text(g_set_pw, d.password_set ? "Password on: phones log in" : "No password: set one on the phone page");
 
   // Forget button: needs a second tap within 5 s; nothing to forget = disabled.
   if (g_forget_armed && lv_tick_elaps(g_forget_armed_at) > 5000) g_forget_armed = false;
@@ -836,6 +842,30 @@ static void refresh_settings() {
   } else {
     forget_look("Forget Wi-Fi and start setup", C_CHIP, C_ALERT);
   }
+
+  if (g_pw_armed && lv_tick_elaps(g_pw_armed_at) > 5000) g_pw_armed = false;
+  if (!d.password_set) {
+    g_pw_armed = false;
+    lv_obj_add_flag(g_pw, LV_OBJ_FLAG_HIDDEN);
+  } else {
+    lv_obj_remove_flag(g_pw, LV_OBJ_FLAG_HIDDEN);
+    set_text(g_pw_lbl, g_pw_armed ? "Tap again" : "Remove");
+    lv_obj_set_style_bg_color(g_pw, g_pw_armed ? C_ALERT_BORDER : C_CHIP, 0);
+    lv_obj_set_style_text_color(g_pw_lbl, g_pw_armed ? C_TEXT : C_ALERT, 0);
+  }
+}
+
+static void pw_cb(lv_event_t*) {
+  if (!g_pw_armed) {
+    g_pw_armed = true;
+    g_pw_armed_at = lv_tick_get();
+  } else {
+    g_pw_armed = false;
+    api_clear_password();
+    set_text(g_pw_lbl, "...");
+    return;
+  }
+  refresh_settings();
 }
 
 static void forget_cb(lv_event_t*) {
@@ -863,7 +893,14 @@ static void build_settings() {
   g_set_wifi2 = make_info_line(wifi, &lv_font_montserrat_12, C_MUTED);
   g_set_clock = make_info_line(make_info_card(g_settings, "Clock"), &lv_font_montserrat_14, C_TEXT);
   g_set_store = make_info_line(make_info_card(g_settings, "Storage"), &lv_font_montserrat_14, C_TEXT);
-  g_set_dev = make_info_line(make_info_card(g_settings, "Device"), &lv_font_montserrat_12, C_MUTED);
+  lv_obj_t* dev = make_info_card(g_settings, "Device");
+  g_set_dev = make_info_line(dev, &lv_font_montserrat_12, C_MUTED);
+  lv_obj_t* pw_row = make_row(dev, 28);
+  g_set_pw = make_label(pw_row, "", &lv_font_montserrat_12, C_MUTED);
+  g_pw = make_button(pw_row, "", &lv_font_montserrat_12, C_CHIP, C_ALERT, 84, 28);
+  g_pw_lbl = lv_obj_get_child(g_pw, 0);
+  lv_obj_add_event_cb(g_pw, pw_cb, LV_EVENT_CLICKED, NULL);
+  lv_obj_add_flag(g_pw, LV_OBJ_FLAG_HIDDEN);
 
   g_forget = make_button(g_settings, "", &lv_font_montserrat_14, C_CHIP, C_ALERT, LV_PCT(100), 44);
   g_forget_lbl = lv_obj_get_child(g_forget, 0);

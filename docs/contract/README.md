@@ -18,6 +18,7 @@ format fails a test.
 | `export.csv` | `GET /api/export.csv` | header and rows from `api_csv_row()` match exactly |
 | `export.csv` | `POST /api/import` body | `api_csv_import_row()` reads its rows (the two without a time are skipped) |
 | `import_result.json` | reply to `POST /api/import` | `api_import_json()` builds the same JSON |
+| `login.json` | reply to `POST /api/login` and `POST /api/password` | `test_web.cpp`: the replies have its keys and types |
 
 Changing a format: edit the example, then update `api_json.cpp`, the tests and
 `docs/api.md` in the same commit (see CLAUDE.md).

@@ -1,8 +1,11 @@
 #pragma once
 // The two pages Aquarium HQ serves itself (no internet needed, no external files):
-//   PHONE_HTML  "/"       summary, log a reading or care event, recent history, CSV
+//   PHONE_HTML  "/"       summary, log a reading or care event, recent history, CSV,
+//                         the device password
 //   SETUP_HTML  "/setup"  join the home Wi-Fi and pick a timezone (opened by the hotspot)
 // They only use the JSON API (docs/api.md). Thresholds come from /api/metrics.
+// With a device password set, saves send "Authorization: Bearer <token>" (POST /api/login);
+// the phone page keeps the token in localStorage and asks for the password on a 401.
 
 static const char PHONE_HTML[] = R"HTML(<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
@@ -25,7 +28,7 @@ section{margin-top:16px}
 form{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 select,input,button{font:inherit;padding:9px 10px;border-radius:8px;border:1px solid var(--line);background:#0b121a;color:var(--text)}
 input{width:110px}button{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
-button:disabled{opacity:.5}
+button:disabled{opacity:.5}button.plain{background:none;border-color:var(--line);color:var(--accent);font-weight:400}
 .hint{font-size:13px;min-height:18px;width:100%}
 ul{list-style:none;margin:0;padding:0}li{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--line);font-size:14px}
 li span:last-child{color:var(--muted)}
@@ -37,6 +40,10 @@ svg{display:block;width:100%;height:auto;border-radius:6px;margin-top:8px}
 .axis{display:flex;justify-content:space-between;font-size:12px;color:var(--muted)}
 </style></head><body><main>
 <header><h1>Betta tank</h1><span id="overall" class="pill">Loading...</span></header>
+<section id="lcard" class="card" hidden><h2>Device password needed</h2>
+<form id="lform"><input id="lpass" type="password" autocomplete="current-password" style="width:180px" required>
+<button>Log in</button><button type="button" id="lcancel" class="plain">Cancel</button>
+<div id="lhint" class="hint unknown">Saving on this device needs its password. Forgotten? Remove it on the screen: Settings.</div></form></section>
 <div id="tiles" class="grid"></div>
 <p id="change" class="m" style="color:var(--muted);font-size:13px"></p>
 <p id="warn" class="err"></p>
@@ -61,6 +68,11 @@ svg{display:block;width:100%;height:auto;border-radius:6px;margin-top:8px}
 <section class="card"><h2>Import a CSV</h2>
 <form id="iform"><input id="ifile" type="file" accept=".csv,text/csv"><button>Import</button><div id="ihint" class="hint unknown">
 Restores an export (or a file in its format). Entries already here are skipped.</div></form></section>
+<section class="card"><h2>Device password</h2>
+<form id="pform"><div id="pnow" class="hint unknown">Checking...</div>
+<input id="pnew" type="password" autocomplete="new-password" maxlength="64" style="width:180px" placeholder="New password">
+<button>Save</button><button type="button" id="premove" class="plain" hidden>Remove</button>
+<button type="button" id="plogout" class="plain" hidden>Log out here</button><div id="phint" class="hint"></div></form></section>
 <footer><a href="/api/export.csv">Download CSV</a><a href="/setup">Wi-Fi setup</a></footer>
 </main>
 <script>
@@ -78,17 +90,40 @@ function ref(){return Date.now().toString(36)+'-'+Math.random().toString(36).sli
 let LAST={k:'',r:'',t:0};
 function refFor(path,body){const k=path+' '+JSON.stringify(body),t=Date.now();
  if(k!==LAST.k||t-LAST.t>2000)LAST={k:k,r:ref(),t:t};else LAST.t=t;return LAST.r}
-// POST with a client_ref, retried on network errors and 5xx: the device stores it once.
-async function post(path,body){body.client_ref=refFor(path,body);let last='';
- for(let i=0;i<3;i++){try{const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-  const j=await r.json().catch(()=>({}));if(r.ok)return j;last=j.error||('HTTP '+r.status);if(r.status<500)break}
-  catch(e){last='no connection'}await new Promise(r=>setTimeout(r,1500))}throw new Error(last)}
+// The device password: its token from POST /api/login, kept on this phone.
+let TOKEN='';try{TOKEN=localStorage.getItem('aqhq_token')||''}catch(e){}
+function setToken(t){TOKEN=t||'';try{if(TOKEN)localStorage.setItem('aqhq_token',TOKEN);else localStorage.removeItem('aqhq_token')}catch(e){}}
+// Shows the login card; resolves once logged in, rejects on Cancel. One at a time.
+let LOGIN=null;
+function askLogin(){if(LOGIN)return LOGIN;LOGIN=new Promise((ok,no)=>{const c=$('lcard'),h=$('lhint');c.hidden=false;c.scrollIntoView();$('lpass').value='';$('lpass').focus();
+ $('lform').onsubmit=async ev=>{ev.preventDefault();h.textContent='Checking...';h.className='hint unknown';
+  try{const r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:$('lpass').value})});
+   const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||('HTTP '+r.status));
+   setToken(j.token);c.hidden=true;LOGIN=null;pwStatus();ok()}catch(e){h.textContent=e.message;h.className='hint alert'}};
+ $('lcancel').onclick=()=>{c.hidden=true;LOGIN=null;no(new Error('not logged in'))}});return LOGIN}
+// fetch with the token; a 401 asks for the password and sends it again.
+async function send(path,opts){for(;;){const h=Object.assign({},opts.headers);if(TOKEN)h.Authorization='Bearer '+TOKEN;
+ const r=await fetch(path,Object.assign({},opts,{headers:h}));if(r.status!=401)return r;setToken('');await askLogin()}}
+// Retried on network errors and 5xx (the device stores a save once: client_ref, or the
+// import's duplicate check); not after Cancel on the login card.
+async function retry(path,opts){let last='';
+ for(let i=0;i<3;i++){let r;try{r=await send(path,opts)}catch(e){if(e.message=='not logged in')throw e;last='no connection'}
+  if(r){const j=await r.json().catch(()=>({}));if(r.ok)return j;last=j.error||('HTTP '+r.status);if(r.status<500)break}
+  await new Promise(r=>setTimeout(r,1500))}throw new Error(last)}
+// POST with a client_ref: the device stores it once.
+async function post(path,body){body.client_ref=refFor(path,body);
+ return retry(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})}
 // CSV import: sent in pieces of 100 lines, each with the header. Retrying (or importing
 // the same file again) is safe: the device skips what it already has.
-async function postCSV(path,text){let last='';
- for(let i=0;i<3;i++){try{const r=await fetch(path,{method:'POST',headers:{'Content-Type':'text/csv'},body:text});
-  const j=await r.json().catch(()=>({}));if(r.ok)return j;last=j.error||('HTTP '+r.status);if(r.status<500)break}
-  catch(e){last='no connection'}await new Promise(r=>setTimeout(r,1500))}throw new Error(last)}
+async function postCSV(path,text){return retry(path,{method:'POST',headers:{'Content-Type':'text/csv'},body:text})}
+// The Device password card: set, change or remove it (POST /api/password).
+async function pwStatus(){try{const s=await getJSON('/api/status');const on=s.password_set;
+ $('pnow').textContent=on?'Password on: saving from a phone needs it.'+(TOKEN?' This phone is logged in.':''):'No password: anyone on your home Wi-Fi can save or change settings.';
+ $('pnow').className='hint '+(on?'ok':'warning');$('pnew').placeholder=on?'New password':'Password (8-64 characters)';
+ $('premove').hidden=!on;$('plogout').hidden=!(on&&TOKEN)}catch(e){$('pnow').textContent='Could not check the password'}}
+async function setPassword(pw,done){const h=$('phint');h.textContent='Saving...';h.className='hint unknown';
+ try{const j=await retry('/api/password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:pw})});
+  setToken(j.token);$('pnew').value='';h.textContent=done;h.className='hint ok'}catch(e){h.textContent='Not changed: '+e.message;h.className='hint alert'}pwStatus()}
 async function importCSV(ev){ev.preventDefault();const f=$('ifile').files[0],h=$('ihint'),b=$('iform').querySelector('button');
  if(!f){h.textContent='Pick a CSV file first';h.className='hint alert';return}
  b.disabled=true;try{const lines=(await f.text()).split('\n'),head=lines[0],N=100,t={stored:0,duplicates:0,undated:0,rejected:0};let errs=[];
@@ -153,6 +188,11 @@ $('cform').onsubmit=ev=>{const t=$('ctype').value,b={event_type:t};if(t=='water_
 $('ctype').onchange=()=>{$('amount').style.display=$('ctype').value=='water_change'?'':'none'};
 $('metric').onchange=hint;$('value').oninput=hint;$('tmetric').onchange=trend;$('tdays').onchange=trend;
 $('tform').onsubmit=ev=>ev.preventDefault();$('iform').onsubmit=importCSV;
+$('pform').onsubmit=ev=>{ev.preventDefault();const p=$('pnew').value;
+ if(p.length<8||p.length>64){$('phint').textContent='Use 8-64 characters';$('phint').className='hint alert';return}
+ setPassword(p,'Password saved. Other phones log in with it.')};
+$('premove').onclick=()=>{if(confirm('Remove the device password? Anyone on your home Wi-Fi can then save and change settings.'))setPassword('','Password removed.')};
+$('plogout').onclick=()=>{setToken('');pwStatus()};pwStatus();
 (async()=>{try{const m=await getJSON('/api/metrics');METRICS=m.metrics;
  // the Log form lists water tests first, temperature last (like the screen)
  LOGM=METRICS.filter(x=>x.key!='temperature_f').concat(METRICS.filter(x=>x.key=='temperature_f'));
@@ -188,6 +228,8 @@ a{color:var(--accent)}
 <label for="pass">Password</label><input id="pass" type="password" maxlength="63" autocomplete="off" placeholder="Empty: keep the saved one">
 <label for="tz">Timezone</label><select id="tz"></select>
 <input id="tzc" placeholder="POSIX TZ, e.g. EST5EDT,M3.2.0,M11.1.0" style="display:none;margin-top:8px">
+<label for="dpass" id="dlabel">Device password (optional)</label>
+<input id="dpass" type="password" maxlength="64" autocomplete="off" placeholder="8-64 characters: needed to save from phones">
 <button id="save">Save and connect</button><p id="msg" class="m"></p>
 </form>
 <p class="m">Back to <a href="/">Aquarium HQ</a></p>
@@ -205,7 +247,14 @@ async function status(){const s=await (await fetch('/api/status',{cache:'no-stor
  $('now').innerHTML=w.connected?`<span class="ok">Connected to ${esc(w.ssid)}</span><br><span class="m">Open <a href="http://${s.hostname}.local">http://${s.hostname}.local</a> or <a href="http://${w.ip}">http://${w.ip}</a> on your home Wi-Fi.</span>`
   :(w.ssid?`<span class="alert">Not connected to ${esc(w.ssid)}${w.problem?': '+esc(w.problem):''}</span>`:'<span class="m">No home network set yet.</span>')+(w.hotspot?`<br><span class="m">You're on the setup hotspot "${esc(w.hotspot_ssid)}".</span>`:'');
  return s}
+let PWSET=false;
+// The device password: set with this page if there's none (optional), or needed if there is.
+async function token(){const p=$('dpass').value;if(!p&&!PWSET)return'';
+ if(!PWSET&&(p.length<8||p.length>64))throw new Error('the device password must be 8-64 characters');
+ const r=await fetch(PWSET?'/api/login':'/api/password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:p})});
+ const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(PWSET?'device password: '+(j.error||r.status):(j.error||r.status));PWSET=true;return j.token}
 (async()=>{try{const s=await status();if(!$('ssid').value)$('ssid').value=s.wifi.ssid||'';
+ PWSET=s.password_set;if(PWSET){$('dlabel').textContent='Device password';$('dpass').placeholder='Needed to change settings';$('dpass').required=true}
  const i=ZONES.findIndex(z=>z[1]==s.timezone);if(i>=0)$('tz').value=i;else{$('tz').value=ZONES.length-1;$('tzc').value=s.timezone;$('tzc').style.display=''}
  if(!s.wifi_setup){$('save').disabled=true;$('msg').textContent='Wi-Fi setup is not available here.'}}catch(e){$('now').textContent='Could not reach Aquarium HQ.'}})();
 $('scan').onclick=async()=>{$('scan').textContent='Searching...';try{const r=await (await fetch('/api/wifi/scan')).json();
@@ -214,7 +263,8 @@ $('scan').onclick=async()=>{$('scan').textContent='Searching...';try{const r=awa
  catch(e){$('nets').innerHTML='<li>Scan failed</li>'}$('scan').textContent='Find networks'};
 $('f').onsubmit=async ev=>{ev.preventDefault();const tz=ZONES[$('tz').value][1]||$('tzc').value.trim();const m=$('msg');
  m.className='m';m.textContent='Saving...';$('save').disabled=true;
- try{const r=await fetch('/api/wifi',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ssid:$('ssid').value,password:$('pass').value,timezone:tz})});
+ try{const t=await token(),h={'Content-Type':'application/json'};if(t)h.Authorization='Bearer '+t;
+  const r=await fetch('/api/wifi',{method:'POST',headers:h,body:JSON.stringify({ssid:$('ssid').value,password:$('pass').value,timezone:tz})});
   const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);
   m.textContent='Saved. Connecting to '+$('ssid').value+'...';
   for(let i=0;i<20;i++){await new Promise(r=>setTimeout(r,2000));try{const s=await status();

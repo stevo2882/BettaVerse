@@ -176,6 +176,7 @@ static std::string status_json(WebEnv& env) {
   st["segments"] = s.segments;
   st["bytes"] = s.bytes;
   doc["wifi_setup"] = env.save_wifi != nullptr;
+  doc["password_set"] = env.auth && env.auth->is_set();
   std::string out;
   serializeJson(doc, out);
   return out;
@@ -208,6 +209,68 @@ static void post_wifi(const WebRequest& req, WebEnv& env, WebResponse* res) {
   std::string out;
   serializeJson(ok, out);
   json(res, 200, out);
+}
+
+// ---- the device password (auth.h) ----
+
+static void ok_token(WebResponse* res, const std::string& token) {
+  JsonDocument doc;
+  doc["ok"] = true;
+  doc["token"] = token;
+  std::string out;
+  serializeJson(doc, out);
+  json(res, 200, out);
+}
+
+// With a password set, saves and settings need "Authorization: Bearer <token>". A
+// custom header can't be sent by another website's form or script without the device
+// agreeing (CORS), so a page elsewhere can't save through a phone's browser either.
+static bool authorized(const WebRequest& req, const WebEnv& env) {
+  if (!env.auth || !env.auth->is_set()) return true;
+  if (req.auth.compare(0, 7, "Bearer ") != 0) return false;
+  return env.auth->token_ok(req.auth.substr(7));
+}
+
+// The body's "password" (a string), or null.
+static const char* password_arg(const WebRequest& req, JsonDocument& doc) {
+  if (deserializeJson(doc, req.body) || !doc.is<JsonObject>() || !doc["password"].is<const char*>()) return nullptr;
+  return doc["password"].as<const char*>();
+}
+
+static void post_login(const WebRequest& req, WebEnv& env, WebResponse* res) {
+  if (!env.auth || !env.auth->is_set()) return error(res, 400, "no device password is set");
+  JsonDocument doc;
+  const char* pw = password_arg(req, doc);
+  if (!pw) return error(res, 400, "expected {\"password\": \"...\"}");
+  std::string token;
+  switch (env.auth->login(pw, env.now.up_s, &token)) {
+    case Auth::OK: return ok_token(res, token);
+    case Auth::LOCKED: {
+      char msg[80];
+      snprintf(msg, sizeof msg, "too many wrong passwords: try again in %u s",
+               (unsigned)env.auth->locked_for(env.now.up_s));
+      return error(res, 429, msg);
+    }
+    default: return error(res, 401, "wrong password");
+  }
+}
+
+// Set, change ("password": the new one) or remove ("password": "") the device password.
+// Needs the current token when one is set (checked in web_handle).
+static void post_password(const WebRequest& req, WebEnv& env, WebResponse* res) {
+  if (!env.auth || !env.random_bytes) return error(res, 404, "a device password isn't available here");
+  JsonDocument doc;
+  const char* pw = password_arg(req, doc);
+  if (!pw) return error(res, 400, "expected {\"password\": \"...\"} (empty removes it)");
+  if (!*pw) {
+    if (!env.auth->clear()) return error(res, 503, "storage error: password not removed");
+    return ok_token(res, "");
+  }
+  if (!Auth::valid(pw)) return error(res, 400, "password must be 8-64 characters: letters, digits, spaces or symbols");
+  uint8_t salt[16];
+  env.random_bytes(salt, sizeof salt);
+  if (!env.auth->set(pw, salt)) return error(res, 503, "storage error: password not saved");
+  ok_token(res, env.auth->token());
 }
 
 void web_handle(const WebRequest& req, WebEnv& env, WebResponse* res) {
@@ -253,6 +316,9 @@ void web_handle(const WebRequest& req, WebEnv& env, WebResponse* res) {
     env.store->recent('C', -1, limit_arg(req.query), &v);
     return json(res, 200, api_care_json(v, env.now));
   }
+  bool needs_password = post && (p == "/api/readings" || p == "/api/import" || p == "/api/care-events" ||
+                                 p == "/api/void" || p == "/api/wifi" || p == "/api/password");
+  if (needs_password && !authorized(req, env)) return error(res, 401, "password needed: log in first");
   if (p == "/api/readings" && post) return post_reading(req, env, res);
   if (p == "/api/import" && post) return post_import(req, env, res);
   if (p == "/api/care-events" && post) return post_care(req, env, res);
@@ -268,9 +334,12 @@ void web_handle(const WebRequest& req, WebEnv& env, WebResponse* res) {
     return json(res, 200, env.scan_json());
   }
   if (p == "/api/wifi" && post) return post_wifi(req, env, res);
+  if (p == "/api/login" && post) return post_login(req, env, res);
+  if (p == "/api/password" && post) return post_password(req, env, res);
 
   static const char* known[] = {"/api/summary", "/api/metrics", "/api/status", "/api/readings", "/api/trend", "/api/import",
-                                "/api/care-events", "/api/void", "/api/export.csv", "/api/wifi/scan", "/api/wifi"};
+                                "/api/care-events", "/api/void", "/api/export.csv", "/api/wifi/scan", "/api/wifi",
+                                "/api/login", "/api/password"};
   for (const char* k : known)
     if (p == k) return error(res, 405, "method not allowed");
   // Captive portal: on the setup hotspot, any other page (phones probe a few) opens setup.

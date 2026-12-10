@@ -109,5 +109,12 @@ Values outside "plausible" are rejected as typos or sensor glitches.
    `/api/summary` (`probe`: `ok` / `missing` / `none`), and stores a `sensor` reading
    every 15 minutes or on a 0.5 F change (about 2 MB a year). No good sample for 30 s:
    the probe is missing, and the last stored temperature is shown with a warning.
+12. **Device password** (built; the board check is the release check): optional. Once
+   set (phone page, or the setup page), saves and settings from phones need a token from
+   `POST /api/login`, sent as `Authorization: Bearer`; viewing stays open. `auth.cpp`
+   (portable, host-tested) stores a salted, iterated SHA-256 in `auth.txt` next to the log,
+   locks logging in for a minute after 5 wrong passwords, and is removed from the screen
+   (Settings) when forgotten. Plain HTTP still: it keeps others on the Wi-Fi from changing
+   data, not from watching it. This is the first step towards updates over Wi-Fi.
 
 Later: microSD storage, more sensors, updates over Wi-Fi.

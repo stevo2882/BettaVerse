@@ -15,11 +15,19 @@
     },
     "web_api.cpp": {
       "lines": 98.5,
-      "branches": 90.3
+      "branches": 91.6
     },
     "probe.cpp": {
       "lines": 100,
       "branches": 97.5
+    },
+    "auth.cpp": {
+      "lines": 98,
+      "branches": 84.8
+    },
+    "sha256.cpp": {
+      "lines": 100,
+      "branches": 100
     }
   }
 }

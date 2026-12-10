@@ -20,12 +20,15 @@ simulator serves the same routes at `http://localhost:8080`.
 | GET | `/api/export.csv` | everything, oldest first, for a spreadsheet or Python on the Mac | `export.csv` |
 | POST | `/api/import?line=2&done=1` | restore from a CSV (`Content-Type: text/csv`): the header line, then at most 500 rows. Columns are found by name (`type`, `metric_or_event`, `value`, and `epoch` or `time_utc`; `unit` is checked if given). `time_utc` is `2024-12-04T08:13:20Z` or `2024-12-04 08:13:20` (UTC), optionally with fractional seconds and a UTC offset (`+05:00`, `-0330`); a day the month lacks or anything else after the time makes the row `undated`, and a time from 2100 on is `rejected`. Rows already on the device (same type, metric or event, time and value) are counted as `duplicates`, rows without a time as `undated`; bad rows as `rejected`, with the first 5 reasons by file line (`line`: the first row's line in the file). `done=1` on the last piece frees the duplicate index | body `export.csv`, reply `import_result.json` |
 | GET | `/api/metrics` | metric keys, labels, units and ranges (from `metrics.cpp`), care event types | |
-| GET | `/api/status` | Wi-Fi (incl. `problem`: why joining failed, e.g. `wrong password?`), hostname, timezone, clock, uptime, storage use | |
+| GET | `/api/status` | Wi-Fi (incl. `problem`: why joining failed, e.g. `wrong password?`), hostname, timezone, clock, uptime, storage use, whether a device password is set (`password_set`) | |
 | GET | `/api/wifi/scan` | nearby networks (takes a few seconds) | |
 | POST | `/api/wifi` | `{"ssid", "password", "timezone"}`: save and join a home network. An empty password for the saved network keeps its password; a timezone-only change doesn't reconnect | |
+| POST | `/api/login` | `{"password"}`: the device password's token, for the `Authorization` header. 401 for a wrong password; after 5 wrong ones in a row, 429 for a minute (and again after each further wrong one). 400 if no password is set | reply `login.json` |
+| POST | `/api/password` | `{"password"}`: set or change the device password (8-64 printable ASCII characters), or remove it (`""`). Needs the current token if one is set. The reply's `token` replaces every earlier one (`""` once removed) | reply `login.json` |
 
 Errors are `{"ok": false, "error": "..."}` (`error.json`) with status 400 (bad input),
-404, 405 or 503 (storage failed; nothing was saved).
+401 (a device password is set: log in), 404, 405, 429 (too many wrong passwords) or 503
+(storage failed; nothing was saved).
 
 ## Conventions
 - Every reading has `source_type` (`sensor` / `manual` / `import`, default `manual`) and a
@@ -56,8 +59,15 @@ Errors are `{"ok": false, "error": "..."}` (`error.json`) with status 400 (bad i
   (or the last water change) if it's newer than what the device has; `/api/readings`
   and `/api/care-events` list by time, so old imports don't hide new entries.
   Importing the same file twice, or the device's own export, stores nothing.
-- No authentication, on any route (including Wi-Fi setup): keep Aquarium HQ on your home
+- Device password (optional; none on a new device). Once set, every POST except
+  `/api/login` needs `Authorization: Bearer <token>`, with the token from `POST /api/login`
+  (or from setting the password); otherwise 401. Reading (every GET, the CSV export too) stays
+  open. The token stays good across restarts until the password changes or is removed. The
+  device stores only a salted, iterated SHA-256 of the password. Forgotten: remove it on the
+  screen (Settings), since whoever can touch the device is trusted. It's plain HTTP, so
+  anyone who can watch your Wi-Fi traffic can see the token: keep Aquarium HQ on your home
   network and never forward a port to it.
+  `curl -H "Authorization: Bearer $(curl -s -d '{"password":"..."}' http://aquarium.local/api/login | sed 's/.*"token":"\([0-9a-f]*\)".*/\1/')" ...`
 
 Changing a format? Update the example in `docs/contract/`, `api_json.cpp` (and
 `web_api.cpp` for routes), the tests in `firmware/tests/` and `firmware/e2e/api/`, and this file

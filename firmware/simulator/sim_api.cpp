@@ -10,6 +10,8 @@
 //   a probe that stopped answering.
 // AQUARIUM_PROBE=1: a fake probe in any mode (also with saved data): around 78.6 F, drifting
 //   slowly, stored like the board's (probe.cpp decides when).
+// AQUARIUM_PASSWORD=<8-64 characters>: start with that device password set (auth.h), so
+//   saves from phones need a login. It's kept in the data folder like the board's.
 // AQUARIUM_NOW=<epoch>: the clock starts there (and the boot id is fixed: 1, or
 //   AQUARIUM_BOOT_ID), so ages, the clock and Settings come out the same on every run.
 //   Local time is shown in the device timezone (TZ set from it), as on the board.
@@ -19,6 +21,7 @@
 // same web_api.cpp the board uses; Wi-Fi setup is faked (any network "connects",
 // except with the password "wrongpass").
 #include "api.h"
+#include "auth.h"
 #include "metrics.h"
 #include "probe.h"
 #include "store.h"
@@ -236,6 +239,16 @@ static bool fake_save(const char* ssid, const char* pass, const char* tz, char*,
   return true;
 }
 
+static Auth g_auth;
+
+// A new password's salt. Not secret, only different per password: /dev/urandom will do.
+static void random_bytes(uint8_t* out, size_t n) {
+  FILE* f = fopen("/dev/urandom", "rb");
+  size_t got = f ? fread(out, 1, n, f) : 0;
+  if (f) fclose(f);
+  for (size_t i = got; i < n; i++) out[i] = (uint8_t)rand();
+}
+
 static WebEnv make_env() {
   WebEnv e = {};
   e.store = &g_store;
@@ -254,6 +267,8 @@ static WebEnv make_env() {
   snprintf(n.problem, sizeof n.problem, "%s", g_wifi ? "" : g_problem);
   e.scan_json = fake_scan;
   e.save_wifi = fake_save;
+  e.auth = &g_auth;
+  e.random_bytes = random_bytes;
   probe_tick();
   e.probe = g_probe.status(probe_ms());
   return e;
@@ -291,6 +306,13 @@ void api_begin() {
     printf("[sim] could not open data folder %s\n", dir.c_str());
   }
   seed_scenario();
+  g_auth.begin(dir.c_str());
+  const char* pw = getenv("AQUARIUM_PASSWORD");
+  if (pw && *pw) {
+    uint8_t salt[16];
+    random_bytes(salt, sizeof salt);
+    printf("[sim] device password %s\n", g_auth.set(pw, salt) ? "set" : "NOT set (8-64 characters, or no storage)");
+  }
   if (g_scn == S_SETUP) g_clock = false;   // no Wi-Fi yet, so no NTP
   // As on the board: once the clock is set, record it for this boot.
   if (g_clock) g_store.note_clock(now());
@@ -393,6 +415,7 @@ bool api_get_device_info(DeviceInfo* d) {
   d->log_kb = (s.bytes + 1023) / 1024;
   d->fs_used_kb = d->storage_ok ? 8 + d->log_kb : 0;   // like a fresh LittleFS on the board
   d->fs_total_kb = d->storage_ok ? 10048 : 0;
+  d->password_set = g_auth.is_set();
   snprintf(d->build, sizeof d->build, "%s", g_fixed_now ? "simulator" : __DATE__ " " __TIME__);   // a build stamp would change every image
   return true;
 }
@@ -406,6 +429,11 @@ void api_forget_wifi() {
   g_saved = false;
   g_wifi = false;
   g_hotspot = true;
+}
+
+// From Settings on the screen: phones no longer need a password.
+void api_clear_password() {
+  printf("[sim] device password %s\n", g_auth.clear() ? "removed" : "NOT removed");
 }
 
 // Trends: computed straight away (the board does it in its data task).

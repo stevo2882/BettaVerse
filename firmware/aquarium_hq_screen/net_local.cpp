@@ -6,7 +6,8 @@
 //    A captive-portal DNS sends phones joining it to the setup page. It turns itself off
 //    2 minutes after the home network connects.
 //  - aquarium.local (mDNS) and NTP once on the home network.
-//  - The web server: every request goes to web_handle() (web_api.cpp) under the store lock.
+//  - The web server: every request goes to web_handle() (web_api.cpp) under the store lock,
+//    with its Authorization header (the device password's token, auth.h).
 #include "config.h"
 #include "local.h"
 #include "web_api.h"
@@ -17,6 +18,7 @@
 #include <Preferences.h>
 #include <WebServer.h>
 #include <WiFi.h>
+#include <esp_random.h>
 #include <string.h>
 #include <time.h>
 #include <algorithm>
@@ -211,6 +213,8 @@ static void fill_net(NetStatus* n) {
   if (!g_connected) problem_text(g_disc_reason, n->problem, sizeof n->problem);
 }
 
+static void random_bytes(uint8_t* out, size_t n) { esp_fill_random(out, n); }
+
 static void send_chunk(void*, const char* data, size_t n) { g_server.sendContent(data, n); }
 
 static void handle_request() {
@@ -227,6 +231,7 @@ static void handle_request() {
     req.query += g_server.arg(i).c_str();
   }
   if (g_server.hasArg("plain")) req.body = g_server.arg("plain").c_str();
+  req.auth = g_server.header("Authorization").c_str();
 
   WebEnv env = {};
   env.store = &local_store();
@@ -236,6 +241,8 @@ static void handle_request() {
   env.scan_json = scan_json;
   env.save_wifi = save_wifi;
   env.probe = local_probe();
+  env.auth = &local_auth();   // used under the store lock, like the store
+  env.random_bytes = random_bytes;
 
   WebResponse res;
   uint32_t t0 = millis();   // for the log: how long the store work took (LittleFS speed)
@@ -277,6 +284,8 @@ void net_begin() {
   g_start_ms = millis();
   if (g_ssid[0]) join_home();
   else { Serial.println("[wifi] no home network set"); hotspot_on(); }
+  static const char* headers[] = {"Authorization"};   // WebServer keeps only the headers asked for
+  g_server.collectHeaders(headers, 1);
   g_server.onNotFound(handle_request);   // every path: web_api.cpp does the routing
   g_server.begin();
 }
