@@ -42,6 +42,7 @@ add_executable(aquarium_sim
   ${FW_DIR}/web_api.cpp
   ${FW_DIR}/api_json.cpp
   ${FW_DIR}/metrics.cpp
+  ${FW_DIR}/probe.cpp
   ${FW_DIR}/store.cpp)
 target_include_directories(aquarium_sim PRIVATE ${FW_DIR})
 target_link_libraries(aquarium_sim PRIVATE lvgl PkgConfig::SDL2 ArduinoJson)

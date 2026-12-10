@@ -91,3 +91,27 @@ test.describe('clock not set', () => {
     expect((await (await api.get('/api/summary')).json()).clock_set).toBe(false);
   });
 });
+
+test.describe('temperature probe', () => {
+  test.describe('live', () => {
+    test.use({ scenario: 'probe' });
+    test('the summary shows its live value, from the device, as a sensor', async ({ api }) => {
+      const s = await (await api.get('/api/summary')).json();
+      expectShape(s, 'summary_ok.json');
+      expect(s.probe).toBe('ok');
+      expect(s.metrics.temperature_f).toMatchObject({ value: 78.6, unit: '°F', status: 'ok', source_type: 'sensor' });
+      expect(s.metrics.temperature_f.age_seconds).toBeLessThan(10);
+    });
+  });
+  test.describe('missing', () => {
+    test.use({ scenario: 'probemissing' });
+    test('the summary says so and keeps the last stored temperature', async ({ api }) => {
+      const s = await (await api.get('/api/summary')).json();
+      expect(s.probe).toBe('missing');
+      expect(s.metrics.temperature_f).toMatchObject({ value: 79.2, source_type: 'sensor' });
+    });
+  });
+  test('a device without one says none', async ({ api }) => {
+    expect((await (await api.get('/api/summary')).json()).probe).toBe('none');
+  });
+});

@@ -11,11 +11,15 @@
     },
     "api_json.cpp": {
       "lines": 100,
-      "branches": 91.4
+      "branches": 91.6
     },
     "web_api.cpp": {
       "lines": 98.5,
       "branches": 90.3
+    },
+    "probe.cpp": {
+      "lines": 100,
+      "branches": 97.5
     }
   }
 }

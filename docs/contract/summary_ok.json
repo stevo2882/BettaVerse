@@ -14,5 +14,6 @@
   "last_feeding_logged": true,
   "last_feeding_age_seconds": 18000,
   "storage_ok": true,
+  "probe": "ok",
   "clock_set": true
 }

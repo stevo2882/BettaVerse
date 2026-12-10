@@ -215,6 +215,26 @@ Leave it running overnight, with the phone page open part of the time.
 - [ ] Wi-Fi stayed connected, or came back by itself after any router restart.
 - [ ] Touch still responsive; screen not flickering; time still right.
 
+## 8b. Temperature probe (once one is fitted)
+A waterproof DS18B20 with a 4.7k resistor. Everything but the wiring and the driver was
+tested in the simulator (`AQUARIUM_SCENARIO=probe` / `probemissing`, `AQUARIUM_PROBE=1`).
+- [ ] Pick a GPIO on the board's expansion connector that the display, touch and microSD
+      don't use. Not a strapping pin (0, 3, 45, 46), USB (19, 20) or the OPI PSRAM's
+      (35-37). Pin ____.
+- [ ] Wire it with the board **unplugged**: red to 3.3 V (not 5 V), black to GND, yellow to
+      the pin, and the 4.7k between the pin and 3.3 V. Set `PROBE_PIN` in `config.h`, flash.
+- [ ] Serial: `[probe] found 28...... on GPIO n`. Nothing, or `none (PROBE_PIN not set)`:
+      check the pin number and the resistor (without it the bus never answers).
+- [ ] Home shows the live temperature with `Probe - live`; compare with an aquarium
+      thermometer: ____ vs ____ (a DS18B20 is +-0.5 C, about +-0.9 F).
+- [ ] About 15 s after boot: `[probe] reading 78.x F: stored`; the phone page's Recent
+      list shows it as a sensor reading. Then no more than one every 15 minutes while
+      steady; warm the probe in your hand: another within a minute or two.
+- [ ] Unplug the probe: within ~30 s `[probe] ... not answering`, Home says
+      `Probe missing - last ... ago` in orange and the phone page warns. Plug it back:
+      live again within ~10 s, no restart needed.
+- [ ] Soak: no `[probe]` errors overnight, and Trends > Temp shows the night's curve.
+
 ## 9. Record the results
 Note anything that differed (colour order, touch mapping, USB edge, flush time, RSSI,
 which phones open the setup page and `aquarium.local`, memory numbers) in an issue or PR,

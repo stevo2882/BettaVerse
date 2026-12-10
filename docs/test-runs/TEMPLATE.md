@@ -26,6 +26,8 @@ Flash the commit being released (`firmware/tools/flash.sh aquarium_hq_screen`, n
 - [ ] Setup hotspot (only if `net_local.cpp` or the pages changed): Settings, **Forget
       Wi-Fi**, tap again; join `AquariumHQ` from a phone and set Wi-Fi again (BRINGUP step 4).
       It comes back on the home network with the readings intact.
+- [ ] Temperature probe (if fitted): Home shows `Probe - live`; unplug it: `Probe missing`
+      within ~30 s; plug it back: live again within ~10 s.
 - [ ] `[sys] status:` after 30 min: heap ____ min ____ (flat, not dropping).
 - [ ] No unexpected resets (`[sys] Aquarium HQ starting` once per boot you caused).
 

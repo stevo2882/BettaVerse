@@ -4,14 +4,22 @@
 // works without Wi-Fi: until the clock is set, records are stored with epoch 0 and
 // dated once it is.
 //
-// Threading: the store is shared, so every use holds g_lock. The data task never
-// touches LVGL; the UI only calls the api_* functions below.
+// A temperature probe (DS18B20 on PROBE_PIN) has its own task on core 0: a conversion
+// takes 750 ms, so it never holds up saves or phones. probe.cpp decides what counts and
+// when a reading is stored.
+//
+// Threading: the store is shared, so every use holds g_lock; the probe's state is under
+// g_probe_lock. The data task never touches LVGL; the UI only calls the api_* functions
+// below.
 #include "api.h"
 #include "config.h"
 #include "local.h"
 #include "metrics.h"
+#include "probe.h"
 #include "store.h"
 #include <Arduino.h>
+#include <DallasTemperature.h>
+#include <OneWire.h>
 #include <LittleFS.h>
 #include <esp_random.h>
 #include <esp_timer.h>
@@ -19,6 +27,10 @@
 #include <time.h>
 
 static const char* DATA_DIR = "/littlefs";   // LittleFS's mount point in the C file system
+
+#ifndef PROBE_PIN
+#define PROBE_PIN -1   // no temperature probe (config.example.h)
+#endif
 
 enum JobKind : uint8_t { JOB_READING, JOB_CARE, JOB_UNDO };
 struct Job {
@@ -67,6 +79,68 @@ static const char* status_name(AddStatus s) {
     case AddStatus::Duplicate: return "duplicate (ignored)";
     case AddStatus::Invalid:   return "rejected (invalid)";
     default:                   return "WRITE FAILED";
+  }
+}
+
+// ---- temperature probe ----
+static Probe             g_probe;
+static SemaphoreHandle_t g_probe_lock;
+
+// Any task. The lock is only ever held for a few microseconds (never during a conversion
+// or a flash write), so waiting for it doesn't stall the UI.
+ProbeStatus local_probe() {
+  xSemaphoreTake(g_probe_lock, portMAX_DELAY);
+  ProbeStatus p = g_probe.status(millis());
+  xSemaphoreGive(g_probe_lock);
+  return p;
+}
+
+static void probe_task(void*) {
+  OneWire wire(PROBE_PIN);
+  DallasTemperature bus(&wire);
+  bus.setWaitForConversion(false);   // we wait with vTaskDelay instead, so others run
+  DeviceAddress addr;
+  bool found = false;
+  char id[17] = "";
+  for (;;) {
+    TickType_t start = xTaskGetTickCount();
+    if (!found) {   // at start, and after it stops answering: look again (it may be a new one)
+      bus.begin();
+      found = bus.getAddress(addr, 0);
+      if (found) {
+        for (int i = 0; i < 8; i++) snprintf(id + 2 * i, 3, "%02x", addr[i]);
+        bus.setResolution(addr, 12);   // 0.0625 C
+        Serial.printf("[probe] found %s on GPIO %d\n", id, PROBE_PIN);
+      }
+    }
+    float c = NAN;
+    if (found) {
+      bus.requestTemperaturesByAddress(addr);
+      vTaskDelay(pdMS_TO_TICKS(800));   // a 12-bit conversion takes up to 750 ms
+      c = bus.getTempC(addr);           // -127 (DEVICE_DISCONNECTED_C): no answer or a bad CRC
+      if (c == DEVICE_DISCONNECTED_C) {
+        Serial.printf("[probe] %s not answering\n", id);
+        found = false;
+      }
+    }
+    uint32_t t = millis();
+    float v = 0;
+    xSemaphoreTake(g_probe_lock, portMAX_DELAY);
+    g_probe.sample(t, c, id);
+    bool due = g_probe.save_due(t, &v);
+    xSemaphoreGive(g_probe_lock);
+    if (due) {
+      local_lock();
+      AddStatus st = g_store.add_reading(now(), M_TEMP, v, "sensor", id, nullptr);
+      local_unlock();
+      Serial.printf("[probe] reading %.1f F: %s\n", v, status_name(st));
+      if (st == AddStatus::Stored) {
+        xSemaphoreTake(g_probe_lock, portMAX_DELAY);
+        g_probe.saved(t, v);
+        xSemaphoreGive(g_probe_lock);
+      }
+    }
+    vTaskDelayUntil(&start, pdMS_TO_TICKS(Probe::SAMPLE_MS));
   }
 }
 
@@ -230,10 +304,13 @@ void api_begin() {
   g_lock = xSemaphoreCreateMutex();
   g_queue = xQueueCreate(8, sizeof(Job));
   g_boot_id = esp_random();
+  g_probe_lock = xSemaphoreCreateMutex();
   mount_storage();
   net_begin();
   // Flash writes, Wi-Fi and HTTP run on core 0, so they never stall LVGL on core 1.
   xTaskCreatePinnedToCore(data_task, "data", 12288, nullptr, 1, nullptr, 0);
+  if (PROBE_PIN >= 0) xTaskCreatePinnedToCore(probe_task, "probe", 4096, nullptr, 1, nullptr, 0);
+  else Serial.println("[probe] none (PROBE_PIN not set in config.h)");
 }
 
 // Called by the UI each second. If the data task is busy (a phone downloading the
@@ -244,6 +321,7 @@ bool api_get_snapshot(Snapshot* out) {
   if (xSemaphoreTake(g_lock, pdMS_TO_TICKS(30)) == pdTRUE) {
     g_store.snapshot(now(), out);
     xSemaphoreGive(g_lock);
+    probe_apply(local_probe(), out);
     out->fetched_ms = millis();
     last = *out;
     have_last = true;

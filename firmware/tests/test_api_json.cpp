@@ -47,6 +47,7 @@ TEST_CASE("api_json: summary") {
   s.feeding_age_s = 18000;
   s.feeding_age_known = true;
   s.have_data = s.storage_ok = s.clock_ok = true;
+  s.probe = PROBE_OK;
   CHECK(same_json(api_summary_json(s, "Betta tank"), read_fixture("summary_ok.json")));
   CHECK(api_summary_json(s, "Betta tank").find("\"value\":79.2,") != std::string::npos);
 
@@ -64,6 +65,9 @@ TEST_CASE("api_json: summary") {
   CHECK(!strcmp(d["overall_status"] | "", "alert"));
   CHECK((d["last_water_change_logged"] == true && d["last_water_change_age_seconds"].isNull()));
   CHECK((d["last_feeding_logged"] == true && d["last_feeding_age_seconds"] == 18000));
+  s.probe = PROBE_MISSING;
+  deserializeJson(d, api_summary_json(s, "x"));
+  CHECK(!strcmp(d["probe"] | "", "missing"));
 }
 
 static Entry reading(int metric, float v, const char* source_id, int64_t epoch, uint32_t boot, uint32_t up,

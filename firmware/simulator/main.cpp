@@ -2,7 +2,9 @@
 // window the size of the panel (320x480 portrait). The mouse is the touchscreen.
 //
 // Environment:
-//   AQUARIUM_SCENARIO   ok | warning | alert | empty | offline | storagefail | noclock | setup  (see sim_api.cpp)
+//   AQUARIUM_SCENARIO   ok | warning | alert | empty | offline | storagefail | noclock | setup | probe |
+//                       probemissing  (see sim_api.cpp)
+//   AQUARIUM_PROBE=1    a fake temperature probe (see sim_api.cpp)
 //   AQUARIUM_HTTP_PORT  phone page / API port (default 8080, 0 = off)
 //   AQUARIUM_SCREEN     home (default) | trends | log | settings   - screen to open on
 //   AQUARIUM_SCREENSHOT path.png | path.bmp    - render, save the frame, and exit
