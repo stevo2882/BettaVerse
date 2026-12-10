@@ -83,3 +83,24 @@ bool FwUpdate::finish(bool complete) {
   }
   return true;
 }
+
+void UpdateUpload::started(bool receiving) {
+  began_ = true;
+  pct_ = 0;
+  state_ = receiving ? RECEIVING : NONE;
+}
+
+void UpdateUpload::progress(size_t received, size_t size) {
+  if (state_ == RECEIVING && size) pct_ = (uint8_t)(received >= size ? 100 : received * 100 / size);
+}
+
+void UpdateUpload::aborted() {
+  began_ = false;
+  state_ = NONE;
+  pct_ = 0;
+}
+
+void UpdateUpload::replied(int status) {
+  began_ = false;
+  state_ = status == 200 ? RESTARTING : NONE;
+}
