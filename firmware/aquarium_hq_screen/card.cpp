@@ -1,6 +1,7 @@
 #include "card.h"
 #include <dirent.h>
 #include <errno.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -152,6 +153,16 @@ bool copy_log(const std::string& flash_log, const std::string& card_dir, const s
   return true;
 }
 
+// An imported copy is found by what the import dedupes on: type, metric or event, time
+// and value (Store::import_rows).
+bool same_entry(const Entry& a, const Entry& b) {
+  if (a.type != b.type || a.epoch != b.epoch) return false;
+  if (a.type == 'R' && a.metric != b.metric) return false;
+  if (a.type == 'C' && strcmp(a.event_type, b.event_type)) return false;
+  if (isnan(a.value) || isnan(b.value)) return isnan(a.value) && isnan(b.value);
+  return fabsf(a.value - b.value) < 1e-4f;
+}
+
 struct Collect {
   EntryId after;
   std::vector<ImportRow>* rows;
@@ -266,6 +277,40 @@ CardResult card_prepare(const char* flash_dir, const char* card_dir, const Now& 
         return r;
       }
       if (s == AddStatus::Stored) r.voids++;
+    }
+  }
+  // Removes done in flash on entries handed over as imports earlier (#38): their card
+  // copies have other ids, so they're found by content among the card's later entries.
+  {
+    struct Gone { EntryId after, upto; const Store* f; std::vector<Entry> list; } gone = {m.copied, m.synced, &f, {}};
+    f.for_each([](const Entry& e, void* ctx) {
+      Gone* k = (Gone*)ctx;
+      if (id_less(k->upto, e.id)) return false;
+      if (id_less(k->after, e.id) && e.epoch > 0 && k->f->is_voided(e.id)) k->list.push_back(e);
+      return true;
+    }, &gone, true);
+    if (!gone.list.empty()) {
+      struct Find { EntryId after; std::vector<Entry>* gone; std::vector<EntryId> ids; } find = {m.copied, &gone.list, {}};
+      c.for_each([](const Entry& e, void* ctx) {   // not voided ones only: nothing is removed twice
+        Find* k = (Find*)ctx;
+        if (!id_less(k->after, e.id)) return true;
+        if (e.type == 'R' && strcmp(e.source_type, "import")) return true;   // only imported copies
+        for (size_t i = 0; i < k->gone->size(); i++) {
+          if (!same_entry(e, (*k->gone)[i])) continue;
+          k->ids.push_back(e.id);
+          k->gone->erase(k->gone->begin() + i);   // one card copy per flash entry
+          break;
+        }
+        return true;
+      }, &find);
+      for (const EntryId& id : find.ids) {
+        AddStatus s = c.void_entry(now, id);
+        if (s == AddStatus::IoError) {
+          fail(&r, "microSD card: writing to it failed (full or faulty?)");
+          return r;
+        }
+        if (s == AddStatus::Stored) r.voids++;
+      }
     }
   }
   now_m.copied = m.copied;

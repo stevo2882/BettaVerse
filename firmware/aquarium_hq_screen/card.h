@@ -9,10 +9,11 @@
 // - The log moved to a card, but no card now (pulled, dead, loose): saving goes on in
 //   flash (card_missing), so the tank keeps its readings.
 // - The card is back: what flash got while it was away is added to the card as imports
-//   (Store::import_rows, so a repeat after a power cut stores nothing twice), and removes
-//   done in flash on entries from the copy are done on the card too. Readings saved
-//   without a known time (no clock all that boot) can't be imported: they stay in flash
-//   and are counted in `unmerged`.
+//   (Store::import_rows, so a repeat after a power cut stores nothing twice). Removes
+//   done in flash are done on the card too: on entries from the copy (same ids), and on
+//   ones added as imports at an earlier return (found by type, metric or event, time and
+//   value). Readings saved without a known time (no clock all that boot) can't be
+//   imported: they stay in flash and are counted in `unmerged`.
 // - A card that is there but can't be written: flash, with `error` saying why; the next
 //   boot tries again.
 //
