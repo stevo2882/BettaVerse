@@ -35,6 +35,8 @@
 #include <time.h>
 #include <unistd.h>
 #include <string>
+#include <vector>
+#include <algorithm>
 
 enum Scenario { S_NONE, S_OK, S_WARNING, S_ALERT, S_EMPTY, S_OFFLINE, S_STORAGEFAIL, S_NOCLOCK, S_SETUP, S_PROBE,
                 S_PROBEMISSING };
@@ -94,17 +96,29 @@ static Scenario parse_scenario(const char* s) {
 }
 
 // A record saved age_s ago (with the clock set), from the given source.
+// Seeded entries are collected first and stored oldest first by seed_flush(): the board
+// appends its own records in time order, and the store relies on that (recent() lists
+// log order as time order; only CSV imports are merged in by time).
+struct SeedEntry { uint32_t age_s; int metric; float value; const char* source; const char* care; };
+static std::vector<SeedEntry> g_seed;
+
 static void seed(int metric, float v, const char* source, uint32_t age_s) {
-  Now n = {true, clock_epoch() - age_s, g_boot, 0};
-  g_store.add_reading(n, metric, v, source, strcmp(source, "sensor") ? "touchscreen" : "probe1", nullptr);
+  g_seed.push_back({age_s, metric, v, source, nullptr});
 }
 static void seed_care(const char* type, float amount, uint32_t age_s) {
-  Now n = {true, clock_epoch() - age_s, g_boot, 0};
-  g_store.add_care(n, type, amount, nullptr);
+  g_seed.push_back({age_s, -1, amount, nullptr, type});
+}
+static void seed_flush() {
+  std::stable_sort(g_seed.begin(), g_seed.end(), [](const SeedEntry& a, const SeedEntry& b) { return a.age_s > b.age_s; });
+  for (const SeedEntry& e : g_seed) {
+    Now n = {true, clock_epoch() - e.age_s, g_boot, 0};
+    if (e.care) g_store.add_care(n, e.care, e.value, nullptr);
+    else g_store.add_reading(n, e.metric, e.value, e.source, strcmp(e.source, "sensor") ? "touchscreen" : "probe1", nullptr);
+  }
+  g_seed.clear();
 }
 
-// History for the Trends screen, saved before the latest values (log order is time
-// order). Every step_h hours for 90 days: a gentle wave around base that drifts to end
+// History for the Trends screen (stored in time order with the latest values, seed_flush). Every step_h hours for 90 days: a gentle wave around base that drifts to end
 // over the last 10 days. Deterministic, so screenshots repeat.
 static void seed_history(int metric, float base, float end, int step_h, float amp, float round_to) {
   const char* src = metric == M_TEMP ? "sensor" : "manual";
@@ -173,6 +187,7 @@ static void seed_scenario() {
     default:
       break;
   }
+  seed_flush();
 }
 
 // ---- the fake temperature probe (probe.cpp decides what counts and what's stored) ----

@@ -115,6 +115,8 @@ class Store {
 
   // records: readings and care events (clock records are not counted).
   // History, newest first: readings (type 'R', metric -1 = all) or care events ('C').
+  // Takes the device's own records in log order as time order (CSV imports are merged in
+  // by time), so callers take a record's Now while holding the store lock.
   // Reads the log files, so it costs a few ms per segment it has to look at.
   void recent(char type, int metric, size_t limit, std::vector<Entry>* out) const;
   // One metric's readings from the last window_s seconds (see Trend in api.h). Reads

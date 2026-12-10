@@ -235,7 +235,6 @@ static void handle_request() {
 
   WebEnv env = {};
   env.store = &local_store();
-  env.now = local_now();
   env.tank_name = TANK_NAME;
   fill_net(&env.net);
   env.scan_json = scan_json;
@@ -247,6 +246,9 @@ static void handle_request() {
   WebResponse res;
   uint32_t t0 = millis();   // for the log: how long the store work took (LittleFS speed)
   local_lock();
+  // The time is taken holding the lock: a save waiting behind a long export must not be
+  // appended after newer records with an older time (Store::recent() reads log order as time order).
+  env.now = local_now();
   web_handle(req, env, &res);
   if (res.stream_csv) {
     // chunked, straight from the log files, so the whole history never sits in RAM

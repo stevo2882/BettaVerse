@@ -77,3 +77,21 @@ test.describe('ok scenario', () => {
     expect((await (await api.get('/api/readings?limit=999')).json()).readings).toHaveLength(200);
   });
 });
+
+// The board appends its own records in time order and /api/readings relies on that. The
+// simulator's seeded scenarios didn't (each metric's history, then the latest values in
+// any order), so lists came out of order and the board smoke test failed against them.
+for (const scenario of ['ok', 'warning', 'alert']) {
+  test.describe(`${scenario} scenario`, () => {
+    test.use({ scenario });
+    test('regression: seeded readings and care events are listed newest first', async ({ api }) => {
+      const metrics = (await (await api.get('/api/metrics')).json()).metrics.map((m) => m.key);
+      for (const q of ['/api/readings?limit=200', '/api/care-events?limit=200', ...metrics.map((k) => `/api/readings?metric=${k}&limit=200`)]) {
+        const body = await (await api.get(q)).json();
+        const ages = (body.readings || body.care_events).map((x) => x.age_seconds);
+        expect(ages.length, q).toBeGreaterThan(0);
+        expect(ages, q).toEqual([...ages].sort((a, b) => a - b));
+      }
+    });
+  });
+}
