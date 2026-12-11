@@ -28,8 +28,13 @@ simulator serves the same routes at `http://localhost:8080`.
 | POST | `/api/password` | `{"password"}`: set or change the device password (8-64 printable ASCII characters), or remove it (`""`). Needs the current token if one is set. The reply's `token` replaces every earlier one (`""` once removed) | reply `login.json` |
 
 Errors are `{"ok": false, "error": "..."}` (`error.json`) with status 400 (bad input),
-401 (a device password is set: log in), 404, 405, 429 (too many wrong passwords) or 503
-(storage failed; nothing was saved).
+401 (a device password is set: log in), 404, 405, 415 (a form-encoded body, see below),
+429 (too many wrong passwords) or 503 (storage failed; nothing was saved).
+
+POST bodies are JSON (`Content-Type: application/json`; `text/plain` or none also work) or,
+for `/api/import`, CSV (`text/csv`). A body sent as `application/x-www-form-urlencoded`,
+which is what `curl -d` sends without `-H`, gets 415: the board's web server turns such a
+body into form fields and passes nothing on, so it's refused the same way everywhere.
 
 ## Conventions
 - Every reading has `source_type` (`sensor` / `manual` / `import`, default `manual`) and a
@@ -73,7 +78,7 @@ Errors are `{"ok": false, "error": "..."}` (`error.json`) with status 400 (bad i
   screen (Settings), since whoever can touch the device is trusted. It's plain HTTP, so
   anyone who can watch your Wi-Fi traffic can see the token: keep Aquarium HQ on your home
   network and never forward a port to it.
-  `curl -H "Authorization: Bearer $(curl -s -d '{"password":"..."}' http://aquarium.local/api/login | sed 's/.*"token":"\([0-9a-f]*\)".*/\1/')" ...`
+  `curl -H "Authorization: Bearer $(curl -s -H 'Content-Type: application/json' -d '{"password":"..."}' http://aquarium.local/api/login | sed 's/.*"token":"\([0-9a-f]*\)".*/\1/')" ...`
 
 Changing a format? Update the example in `docs/contract/`, `api_json.cpp` (and
 `web_api.cpp` for routes), the tests in `firmware/tests/` and `firmware/e2e/api/`, and this file

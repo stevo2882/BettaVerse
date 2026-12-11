@@ -95,3 +95,14 @@ for (const scenario of ['ok', 'warning', 'alert']) {
     });
   });
 }
+
+test('regression: a JSON body sent form-encoded (curl -d) is refused with 415, as on the board', async ({ api }) => {
+  // The board's WebServer passes no body on for this type; the simulator must not accept it either.
+  const form = { 'Content-Type': 'application/x-www-form-urlencoded' };
+  const r = await api.post('/api/readings', { headers: form, data: JSON.stringify({ metric: 'ph', value: 7.0 }) });
+  expect(r.status()).toBe(415);
+  expect((await r.json()).error).toContain('Content-Type: application/json');
+  const login = await api.post('/api/login', { headers: form, data: JSON.stringify({ password: 'whatever1' }) });
+  expect(login.status()).toBe(415);
+  expect((await (await api.get('/api/readings')).json()).readings).toHaveLength(0);
+});

@@ -88,6 +88,10 @@ static void serve(int fd, WebEnv env) {
     size_t e = in.find("\r\n", p);
     std::string line = in.substr(p, e - p);
     if (strncasecmp(line.c_str(), "content-length:", 15) == 0) length = strtoul(line.c_str() + 15, nullptr, 10);
+    if (strncasecmp(line.c_str(), "content-type:", 13) == 0) {
+      size_t v = line.find_first_not_of(' ', 13);
+      req.type = v == std::string::npos ? "" : line.substr(v);
+    }
     if (strncasecmp(line.c_str(), "authorization:", 14) == 0) {
       size_t v = line.find_first_not_of(' ', 14);
       req.auth = v == std::string::npos ? "" : line.substr(v);

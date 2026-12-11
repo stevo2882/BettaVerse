@@ -677,3 +677,39 @@ TEST_CASE("web: status says where the log is kept: flash, the card, or flash bec
     CHECK(!strcmp(d["storage"]["card"] | "", c.card));
   }
 }
+
+// curl -d sends application/x-www-form-urlencoded. The board's WebServer turns such a body
+// into form fields and passes no body on, so the routes saw an empty one ("bad JSON", or
+// login's 400) while the simulator read it fine. Refused the same way everywhere now.
+TEST_CASE("regression: a JSON body sent form-encoded (curl -d) wasn't refused clearly") {
+  for (const char* path : {"/api/readings", "/api/care-events", "/api/void", "/api/import", "/api/wifi",
+                           "/api/login", "/api/password"}) {
+    CAPTURE(path);
+    WebRequest r;
+    r.method = "POST";
+    r.path = path;
+    r.body = R"({"metric":"ph","value":7.0})";
+    r.type = "application/x-www-form-urlencoded";
+    WebResponse res;
+    WebEnv e = env();
+    web_handle(r, e, &res);
+    CHECK(res.status == 415);
+    CHECK(std::string(parse(res)["error"] | "").find("Content-Type: application/json") != std::string::npos);
+    r.type = "Application/X-WWW-Form-Urlencoded; charset=utf-8";   // any case, with parameters
+    web_handle(r, e, &res);
+    CHECK(res.status == 415);
+  }
+  // JSON and CSV types (and none, as from fetch with a string body) still reach the routes.
+  WebRequest r;
+  r.method = "POST";
+  r.path = "/api/readings";
+  r.body = R"({"metric":"ph","value":7.0})";
+  for (const char* type : {"application/json", "text/plain;charset=UTF-8", ""}) {
+    CAPTURE(type);
+    r.type = type;
+    WebResponse res;
+    WebEnv e = env();
+    web_handle(r, e, &res);
+    CHECK(res.status == 201);
+  }
+}
