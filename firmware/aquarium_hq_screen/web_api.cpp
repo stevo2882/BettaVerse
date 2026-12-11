@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <vector>
 
 static const size_t MAX_HISTORY = 200;
@@ -316,6 +317,13 @@ static void post_update(const WebRequest& req, WebEnv& env, WebResponse* res) {
   web_update_reply(up, res);
 }
 
+// application/x-www-form-urlencoded, in any case, with or without parameters.
+static bool form_encoded(const std::string& type) {
+  static const char F[] = "application/x-www-form-urlencoded";
+  size_t i = type.find_first_not_of(' ');
+  return i != std::string::npos && strncasecmp(type.c_str() + i, F, sizeof F - 1) == 0;
+}
+
 void web_handle(const WebRequest& req, WebEnv& env, WebResponse* res) {
   *res = WebResponse();
   const std::string& p = req.path;
@@ -359,6 +367,14 @@ void web_handle(const WebRequest& req, WebEnv& env, WebResponse* res) {
     env.store->recent('C', -1, limit_arg(req.query), &v);
     return json(res, 200, api_care_json(v, env.now));
   }
+  // A form-encoded body (curl -d without -H) never reaches the routes on the board: its
+  // WebServer turns it into form fields. Refused here, so the board, the simulator and the
+  // tests agree, with a message that says what to send (#50).
+  bool reads_body = post && (p == "/api/readings" || p == "/api/import" || p == "/api/care-events" ||
+                             p == "/api/void" || p == "/api/wifi" || p == "/api/login" || p == "/api/password");
+  if (reads_body && form_encoded(req.type))
+    return error(res, 415, "send the body as JSON with Content-Type: application/json (for /api/import, the CSV "
+                           "with text/csv); a form-encoded body (curl -d without -H) can't be read");
   bool needs_password = post && (p == "/api/readings" || p == "/api/import" || p == "/api/care-events" ||
                                  p == "/api/void" || p == "/api/wifi" || p == "/api/password" ||
                                  p == "/api/update");

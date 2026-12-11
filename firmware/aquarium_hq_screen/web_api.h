@@ -16,6 +16,7 @@ struct WebRequest {
   std::string query;    // "metric=ph&limit=20" (no '?')
   std::string body;
   std::string auth;     // the Authorization header ("Bearer <token>" from POST /api/login)
+  std::string type;     // the Content-Type header ("" if none)
 };
 
 struct WebResponse {

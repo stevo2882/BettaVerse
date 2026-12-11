@@ -367,6 +367,7 @@ static void handle_request() {
   }
   if (g_server.hasArg("plain")) req.body = g_server.arg("plain").c_str();
   req.auth = g_server.header("Authorization").c_str();
+  req.type = g_server.header("Content-Type").c_str();   // a form-encoded body never arrives (#50)
 
   WebEnv env;
   fill_env(&env);
@@ -427,8 +428,8 @@ void net_begin() {
   g_start_ms = millis();
   if (g_ssid[0]) join_home();
   else { Serial.println("[wifi] no home network set"); hotspot_on(); }
-  static const char* headers[] = {"Authorization"};   // WebServer keeps only the headers asked for
-  g_server.collectHeaders(headers, 1);
+  static const char* headers[] = {"Authorization", "Content-Type"};   // WebServer keeps only the headers asked for
+  g_server.collectHeaders(headers, 2);
   g_server.on("/api/update", HTTP_POST, update_done, update_body);   // streamed, not buffered
   g_server.onNotFound(handle_request);   // every path: web_api.cpp does the routing
   g_server.begin();
