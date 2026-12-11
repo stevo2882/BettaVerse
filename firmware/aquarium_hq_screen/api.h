@@ -59,6 +59,7 @@ struct Trend {
   float      latest;
   uint32_t   latest_age_s;
   bool       averaged;         // readings > TREND_MAX
+  uint32_t   request;          // the api_request_trend() this answers (set by the data layer)
 };
 
 // For the Settings screen. Refreshed by the data task every couple of seconds.
@@ -98,6 +99,7 @@ bool     api_get_device_info(DeviceInfo* out);                // thread-safe cop
 void     api_forget_wifi();   // forget the saved home network and start the setup hotspot
 void     api_clear_password();   // remove the device password (when it's forgotten)
 // Trends: ask for a metric's history (computed in the background, it reads the log), then
-// poll api_get_trend() until it returns one for that metric and window.
-void     api_request_trend(int metric, uint32_t window_s);
+// poll api_get_trend() until it returns the answer whose `request` is the number
+// api_request_trend() gave. Until then it can return an earlier answer (#43).
+uint32_t api_request_trend(int metric, uint32_t window_s);   // this request's number (from 1)
 bool     api_get_trend(Trend* out);                           // false until the first one is ready

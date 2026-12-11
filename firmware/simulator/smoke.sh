@@ -94,6 +94,11 @@ shot trends_ok       AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=trends
 shot trends_temp_90d AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=trends AQUARIUM_TAPS="Temp;90 days"
 shot trends_warning  AQUARIUM_SCENARIO=warning AQUARIUM_SCREEN=trends AQUARIUM_TAPS="NO3"
 shot trends_empty    AQUARIUM_SCENARIO=empty AQUARIUM_SCREEN=trends
+# regression (#43): with the answer late, as on a board with a long log, coming back to
+# Trends after a save drew the previous answer ("Latest 7.0, 2 h ago"), not the new one.
+# Trends, Log (nav at 200,455), save pH, back (30,26), Trends (120,455).
+shot trends_after_save AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=trends AQUARIUM_TREND_DELAY_MS=200 \
+  AQUARIUM_TAPS="wait;wait;200,455;pH;Save reading;wait;wait;wait;30,26;wait;120,455;wait;wait;wait;wait;wait;wait"
 shot settings_ok     AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=settings
 shot settings_setup  AQUARIUM_SCENARIO=setup AQUARIUM_SCREEN=settings
 shot settings_card   AQUARIUM_SCENARIO=card AQUARIUM_SCREEN=settings

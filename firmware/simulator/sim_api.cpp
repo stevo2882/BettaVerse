@@ -369,7 +369,9 @@ int sim_api_remove_metric(const char* key) {
   return n;
 }
 
+static void trend_poll();
 void sim_api_poll() {
+  trend_poll();   // a delayed trend request (AQUARIUM_TREND_DELAY_MS)
   if (g_fake_restart && (int32_t)(lv_tick_get() - g_fake_restart_at) >= 0) {
     if (g_fake_restart == 1) {
       sim_http_stop();
@@ -580,12 +582,33 @@ void api_clear_password() {
   printf("[sim] device password %s\n", g_auth.clear() ? "removed" : "NOT removed");
 }
 
-// Trends: computed straight away (the board does it in its data task).
-static Trend g_trend;
-static bool  g_trend_ready = false;
-void api_request_trend(int metric, uint32_t window_s) {
+// Trends: computed straight away, or with AQUARIUM_TREND_DELAY_MS that long after the
+// request, as the board's data task does with a long log or a phone request in the way.
+static Trend    g_trend;
+static bool     g_trend_ready = false;
+static int      g_trend_metric = -1;   // a request waiting (delayed), else -1
+static uint32_t g_trend_window = 0, g_trend_due = 0, g_trend_req = 0;
+static void trend_answer(int metric, uint32_t window_s) {
   g_store.trend(now(), metric, window_s, &g_trend);
+  g_trend.request = g_trend_req;
   g_trend_ready = true;
+}
+uint32_t api_request_trend(int metric, uint32_t window_s) {
+  g_trend_req++;
+  const char* d = getenv("AQUARIUM_TREND_DELAY_MS");
+  if (d && atoi(d) > 0) {
+    g_trend_metric = metric;
+    g_trend_window = window_s;
+    g_trend_due = lv_tick_get() + (uint32_t)atoi(d);
+    return g_trend_req;
+  }
+  trend_answer(metric, window_s);
+  return g_trend_req;
+}
+static void trend_poll() {
+  if (g_trend_metric < 0 || (int32_t)(lv_tick_get() - g_trend_due) < 0) return;
+  trend_answer(g_trend_metric, g_trend_window);
+  g_trend_metric = -1;
 }
 bool api_get_trend(Trend* out) {
   if (g_trend_ready) *out = g_trend;
