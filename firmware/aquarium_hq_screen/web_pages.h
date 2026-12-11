@@ -86,7 +86,12 @@ const LABEL={water_change:'Water change',feeding:'Feeding',medication:'Medicatio
 const SRC={sensor:'Sensor',manual:'Manual',import:'Import'};
 function age(s){if(s==null)return'before restart';if(s<60)return s+' s ago';if(s<3600)return Math.floor(s/60)+' min ago';
  if(s<172800)return Math.floor(s/3600)+' h ago';return Math.floor(s/86400)+' d ago'}
-function fmt(v,m){return m.key=='ph'||m.key=='temperature_f'?(+v).toFixed(1):String(+(+v).toFixed(2))}
+// A reading as saved, like the screen (metric_format in metrics.cpp): the fewest decimals
+// (at least 1 for pH and temperature) that read back as the stored float, so a warning
+// reading never shows as an OK value (7.55, not 7.5; #48).
+function fmt(v,m){v=+v;for(let d=m.key=='ph'||m.key=='temperature_f'?1:0;d<6;d++){const s=v.toFixed(d);if(Math.fround(+s)===Math.fround(v))return s}return String(Math.fround(v).toPrecision(6)*1)}
+// The chart's scale labels: fixed decimals (they're not readings).
+function axis(v,m){return m.key=='ph'||m.key=='temperature_f'?(+v).toFixed(1):String(+(+v).toFixed(2))}
 function level(m,v){if(v>=m.ok_min&&v<=m.ok_max)return'ok';if(v>=m.warn_min&&v<=m.warn_max)return'warning';return'alert'}
 async function getJSON(u){const r=await fetch(u,{cache:'no-store'});if(!r.ok)throw new Error(r.status);return r.json()}
 function ref(){return Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8)}
@@ -207,7 +212,7 @@ function draw(t,m,d){const W=320,H=160,P=6,svg=$('chart'),u=m.unit=='pH'?'':' '+
  svg.innerHTML=`<rect width="${W}" height="${H}" fill="#413038"/>`+band(m.warn_min,m.warn_max,'#474333')+band(m.ok_min,m.ok_max,'#2b4643')
   +`<polyline points="${pts.map(p=>p.join(',')).join(' ')}" fill="none" stroke="#e6edf3" stroke-width="2"/>`
   +(pts.length<=40?pts.map(p=>`<circle cx="${p[0]}" cy="${p[1]}" r="3.5" fill="#e6edf3"/>`).join(''):'')
-  +`<text x="4" y="15" fill="#e6edf3" font-size="12">${fmt(hi,m)}${u}</text><text x="4" y="${H-5}" fill="#e6edf3" font-size="12">${fmt(lo,m)}${u}</text>`;
+  +`<text x="4" y="15" fill="#e6edf3" font-size="12">${axis(hi,m)}${u}</text><text x="4" y="${H-5}" fill="#e6edf3" font-size="12">${axis(lo,m)}${u}</text>`;
  const l=t.latest;s.innerHTML=`<span class="${l.status}">Latest ${fmt(l.value,m)}${u}, ${age(l.age_seconds)} (${l.status})</span><br>`
   +`${t.readings} reading${t.readings==1?'':'s'}, low ${fmt(t.min,m)}, high ${fmt(t.max,m)}${t.averaged?' (averaged to fit)':''}`
   +(t.undated?`<br>${t.undated} from before a restart not shown`:'');s.className='hint unknown'}

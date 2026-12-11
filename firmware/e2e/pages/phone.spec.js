@@ -140,6 +140,22 @@ test.describe('Summary states', () => {
       'Temperature probe not answering: check its plug. The temperature shown is the last stored one.');
   });
 
+  test('regression: a warning reading was shown rounded into the OK range (pH 7.55 as 7.5)', async ({ page, api }) => {
+    await api.post('/api/readings', { data: { metric: 'ph', value: 7.55 } });
+    await api.post('/api/readings', { data: { metric: 'temperature_f', value: 82.05 } });
+    await api.post('/api/readings', { data: { metric: 'nitrate_ppm', value: 20 } });
+    await page.goto('/');
+    const ph = page.locator('#tiles .tile', { hasText: 'pH' });
+    await expect(ph).toHaveClass(/warning/);
+    await expect(ph.locator('.v')).toHaveText('7.55');
+    const temp = page.locator('#tiles .tile', { hasText: 'Temperature' });
+    await expect(temp).toHaveClass(/warning/);
+    await expect(temp.locator('.v')).toHaveText('82.05 °F');
+    await expect(page.locator('#tiles .tile', { hasText: 'Nitrate' }).locator('.v')).toHaveText('20 ppm');
+    await expect(page.locator('#recent')).toContainText('pH 7.55');
+    await expect(page.locator('#tsum')).toContainText('Latest 7.55, ');   // Trends: pH by default
+  });
+
   test('the device not answering shows Offline', async ({ page }) => {
     await stub(page, '**/api/summary', json(500, { ok: false, error: 'x' }));
     await page.goto('/');

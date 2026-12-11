@@ -61,6 +61,42 @@ TEST_CASE("edges: every metric's ranges are nested and its boundaries land on th
   CHECK(std::string(level_name(L_ALERT)) == "alert");
 }
 
+// As the log stores a value ("%.6g") and reads it back: what the screen and phone show.
+static float as_stored(float v) {
+  char b[24];
+  snprintf(b, sizeof b, "%.6g", v);
+  return strtof(b, nullptr);
+}
+
+TEST_CASE("regression: a reading is shown rounded across a threshold (pH 7.55 as 7.5, warning)") {
+  char b[24];
+  CHECK(std::string(metric_format(M_PH, as_stored(7.55f), b, sizeof b)) == "7.55");
+  CHECK(std::string(metric_format(M_PH, as_stored(6.45f), b, sizeof b)) == "6.45");
+  CHECK(std::string(metric_format(M_PH, 7.0f, b, sizeof b)) == "7.0");
+  CHECK(std::string(metric_format(M_TEMP, as_stored(82.05f), b, sizeof b)) == "82.05");
+  CHECK(std::string(metric_format(M_TEMP, as_stored(78.4f), b, sizeof b)) == "78.4");
+  CHECK(std::string(metric_format(M_NH3, 0.0f, b, sizeof b)) == "0");
+  CHECK(std::string(metric_format(M_NH3, as_stored(0.251f), b, sizeof b)) == "0.251");
+  CHECK(std::string(metric_format(M_NO3, as_stored(20.4f), b, sizeof b)) == "20.4");
+  CHECK(std::string(metric_format(M_NH3, as_stored(0.000123f), b, sizeof b)) == "0.000123");
+  CHECK(std::string(metric_format(M_NH3, as_stored(1e-7f), b, sizeof b)) == "1e-07");   // not "0"
+  // Every stored value with up to 3 decimals across each plausible range: what's shown reads
+  // back as the same value, so it has the same status.
+  for (int id = 0; id < M_COUNT; id++) {
+    const MetricSpec& s = metric_spec(id);
+    CAPTURE(s.key);
+    for (long k = 0; s.plaus_min + k * 0.001f <= s.plaus_max; k++) {
+      float v = as_stored(s.plaus_min + k * 0.001f);
+      metric_format(id, v, b, sizeof b);
+      if (strtof(b, nullptr) != v || metric_level(id, strtof(b, nullptr)) != metric_level(id, v)) {
+        CAPTURE(v);
+        CAPTURE(b);
+        FAIL("shown value isn't the stored one");
+      }
+    }
+  }
+}
+
 TEST_CASE("edges: metric keys are exact") {
   for (const char* k : {"", "PH", "ph ", " ph", "Ph", "temperature", "ph_ppm", "tds_ppm"}) {
     CAPTURE(k);

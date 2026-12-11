@@ -1,4 +1,6 @@
 #include "metrics.h"
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 // Betta-friendly ranges (carried over from the old backend's thresholds.py).
@@ -33,4 +35,14 @@ Level metric_level(int id, float v) {
 
 const char* level_name(Level l) {
   return l == L_OK ? "ok" : l == L_WARNING ? "warning" : "alert";
+}
+
+const char* metric_format(int id, float v, char* out, size_t n) {
+  int d = id == M_PH || id == M_TEMP ? 1 : 0;
+  for (; d < 6; d++) {
+    snprintf(out, n, "%.*f", d, v);
+    if (strtof(out, nullptr) == v) return out;
+  }
+  snprintf(out, n, "%.6g", v);   // tiny values: as the log stores them ("0.000123", "1e-07")
+  return out;
 }
