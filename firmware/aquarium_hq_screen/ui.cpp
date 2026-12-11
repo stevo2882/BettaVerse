@@ -230,13 +230,11 @@ static void apply_metric(int i, const MetricData& d, uint32_t extra_s) {
     return;
   }
 
-  char v[24];
-  switch (i) {
-    case M_TEMP: snprintf(v, sizeof v, "%.1f °F", d.value); break;
-    case M_PH:   snprintf(v, sizeof v, "%.1f", d.value); break;
-    case M_NO3:  snprintf(v, sizeof v, "%.0f ppm", d.value); break;
-    default:     snprintf(v, sizeof v, "%g ppm", d.value); break;
-  }
+  char num[24], v[32];
+  metric_format(i, d.value, num, sizeof num);   // as saved: never rounded across a threshold (#48)
+  if (i == M_PH) snprintf(v, sizeof v, "%s", num);
+  else if (i == M_TEMP) snprintf(v, sizeof v, "%s °F", num);
+  else snprintf(v, sizeof v, "%s ppm", num);
   lv_label_set_text(t.value, v);
 
   char age[16], meta[40];
@@ -527,6 +525,17 @@ static bool g_tr_waiting = false;
 static uint32_t g_tr_request = 0;   // the request waited for: only its answer is drawn (#43)
 static uint32_t g_tr_asked_at = 0;
 
+// A reading (latest, low, high), as saved (metric_format, #48), with its unit.
+static void fmt_reading(char* out, size_t n, int metric, float v) {
+  char num[24];
+  metric_format(metric, v, num, sizeof num);
+  const char* unit = metric_spec(metric).unit;
+  if (metric == M_PH) snprintf(out, n, "%s", num);
+  else if (metric == M_TEMP) snprintf(out, n, "%s%s", num, unit);
+  else snprintf(out, n, "%s %s", num, unit);
+}
+
+// The chart's scale labels: fixed decimals (they're not readings).
 static void fmt_value(char* out, size_t n, int metric, float v, int decimals) {
   const char* unit = metric_spec(metric).unit;
   if (metric == M_PH) snprintf(out, n, "%.*f", decimals, v);
@@ -633,13 +642,13 @@ static void trends_draw(const Trend& t) {
   lv_chart_refresh(g_tr_chart);
 
   Level lv = metric_level(tm.id, t.latest);
-  fmt_value(a, sizeof a, tm.id, t.latest, tm.decimals);
+  fmt_reading(a, sizeof a, tm.id, t.latest);
   fmt_age(b, sizeof b, t.latest_age_s);
   snprintf(buf, sizeof buf, "Latest %s, %s ago (%s)", a, b, lv == L_OK ? "ok" : lv == L_WARNING ? "warning" : "alert");
   lv_label_set_text(g_tr_latest, buf);
   lv_obj_set_style_text_color(g_tr_latest, lv == L_OK ? C_OK : lv == L_WARNING ? C_WARN : C_ALERT, 0);
-  fmt_value(a, sizeof a, tm.id, t.min, tm.decimals);
-  fmt_value(b, sizeof b, tm.id, t.max, tm.decimals);
+  fmt_reading(a, sizeof a, tm.id, t.min);
+  fmt_reading(b, sizeof b, tm.id, t.max);
   int k = snprintf(buf, sizeof buf, "%u reading%s, low %s, high %s%s", (unsigned)t.readings, t.readings == 1 ? "" : "s",
                    a, b, t.averaged ? "\n(averaged to fit)" : "");
   if (t.undated && k > 0 && k < (int)sizeof buf)
