@@ -61,6 +61,8 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
   which saves, retries and removes one reading and one care event (`smoke-<time>`;
   `BOARD_PASSWORD=...` for a board with a device password). `--record` writes
   `docs/test-runs/<date>-<commit>.md` with the release checklist (`docs/test-runs/TEMPLATE.md`) to tick.
+  Its host check (`--check-host HOST`: localhost, `*.local`, loopback or private IPv4 only) has a
+  no-network test, `firmware/tools/board_smoke.test.sh` (CI's lint job).
   Its tests are `firmware/e2e/board/` (the `board` project, only when `BOARD_URL` is set).
 - Host tests include `pages` (needs node): `web_pages.h` scripts parse and every `$('id')` exists.
 - Playwright tests (plain JS, dev-only; build the simulator first):
@@ -95,7 +97,7 @@ Run the lint (`node firmware/tools/lint.js`) before committing anything under `f
 | `ui.cpp` | rebuild the simulator, `smoke.sh` (goldens) | smoke, journeys incl. the screen golden |
 | `web_pages.h` | `npm run lint:pages`, Playwright `api` + `android` | WebKit (iPhone); nightly Firefox |
 | `net_local.cpp`, `api_local.cpp`, `.ino`, `partitions.csv`, LVGL config | `build.sh` | ESP32 compile only: the release check on the board is due (BRINGUP.md 10) |
-| `lint.js`, workflows, test tools | `node firmware/tools/lint.test.js`; for a workflow, its first run on the PR | |
+| `lint.js`, workflows, test tools | `node firmware/tools/lint.test.js`; `board_smoke.test.sh` for `board_smoke.sh`; for a workflow, its first run on the PR | |
 
 **Every bug fix adds a test** at the lowest layer that shows the bug (host test before
 Playwright, Playwright before the board), named after the bug:
@@ -124,7 +126,7 @@ issue saying why; never rerun until it passes.
 - `firmware/bringup_test/` : standalone panel/touch/Wi-Fi hardware check (no LVGL)
 - `firmware/tests/` : desktop tests for portable code, against `docs/contract/`; `fixtures/logs/` old logs;
   `fuzz/` fuzz targets and their seeds
-- `firmware/tools/` : `env.sh` (pinned versions, FQBN), `build.sh`, `flash.sh`, `board_smoke.sh`, `lint.js` (+ `lint.test.js`), `coverage.js`,
+- `firmware/tools/` : `env.sh` (pinned versions, FQBN), `build.sh`, `flash.sh`, `board_smoke.sh` (+ `board_smoke.test.sh`), `lint.js` (+ `lint.test.js`), `coverage.js`,
   `check_bin.js` (run by `build.sh`: the built `.bin` is one updates over Wi-Fi accept)
 - `firmware/lv_conf.board.h` : the board's LVGL config; `firmware/BRINGUP.md` : day-one checklist
 - `firmware/e2e/` : Playwright tests (`api/`, `pages/`, `journeys/`, `goldens/`; `fixtures.js` starts the

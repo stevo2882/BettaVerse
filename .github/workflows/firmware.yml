@@ -20,6 +20,8 @@ jobs:
         run: node firmware/tools/lint.js
       - name: Lint self-test (each rule still catches its violation)
         run: node firmware/tools/lint.test.js
+      - name: board_smoke.sh accepts only home-network hosts (no network used)
+        run: firmware/tools/board_smoke.test.sh
       - uses: actions/setup-node@v4
         with:
           node-version: 20
