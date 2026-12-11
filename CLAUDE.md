@@ -17,7 +17,8 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
   device password set at start; `updating`: the firmware update overlay; after an update the
   simulator acts out the restart, `AQUARIUM_UPDATE_ROLLBACK=1` as a rollback; `card` /
   `cardmissing`: the log on a microSD card / the card missing; `AQUARIUM_CARD=<folder>`: a card in
-  the slot, without a scenario, running the real `card.cpp`).
+  the slot, without a scenario, running the real `card.cpp`; `AQUARIUM_TREND_DELAY_MS=200`: Trends
+  answered late, as on the board).
   Without a scenario it keeps data in `build/sim-data` (override with `AQUARIUM_DATA`).
   It also serves the phone page and API at `http://localhost:8080` (`AQUARIUM_HTTP_PORT`).
   `AQUARIUM_SCREEN=trends|log|settings`, `AQUARIUM_SCREENSHOT=x.png` (or `.bmp`), `AQUARIUM_TAPS="Fed;wait;Undo"`

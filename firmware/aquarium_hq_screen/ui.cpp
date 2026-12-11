@@ -524,6 +524,7 @@ static lv_obj_t *g_tr_warn, *g_tr_ok, *g_tr_hi, *g_tr_lo, *g_tr_empty, *g_tr_x0,
 static lv_chart_series_t* g_tr_ser;
 static lv_timer_t* g_tr_poll;
 static bool g_tr_waiting = false;
+static uint32_t g_tr_request = 0;   // the request waited for: only its answer is drawn (#43)
 static uint32_t g_tr_asked_at = 0;
 
 static void fmt_value(char* out, size_t n, int metric, float v, int decimals) {
@@ -654,7 +655,7 @@ static void trends_request() {
   lv_label_set_text(g_tr_x0, buf);
   for (int i = 0; i < 5; i++) chip_look(g_tr_chip[i], i == g_tr_m);
   for (int i = 0; i < 3; i++) chip_look(g_tr_rchip[i], i == g_tr_r);
-  api_request_trend(TRM[g_tr_m].id, (uint32_t)TR_DAYS[g_tr_r] * 86400);
+  g_tr_request = api_request_trend(TRM[g_tr_m].id, (uint32_t)TR_DAYS[g_tr_r] * 86400);
   g_tr_waiting = true;
   g_tr_asked_at = lv_tick_get();
   lv_timer_resume(g_tr_poll);
@@ -663,8 +664,8 @@ static void trends_request() {
 // Every 50 ms while waiting for the data task's answer.
 static void trends_poll_cb(lv_timer_t* tm) {
   static Trend t;   // ~0.8 KB
-  if (g_tr_waiting && api_get_trend(&t) && t.metric == TRM[g_tr_m].id &&
-      t.window_s == (uint32_t)TR_DAYS[g_tr_r] * 86400) {
+  // An earlier answer (even for the same metric and window) is older data: keep waiting.
+  if (g_tr_waiting && api_get_trend(&t) && t.request == g_tr_request) {
     g_tr_waiting = false;
     trends_draw(t);
   }

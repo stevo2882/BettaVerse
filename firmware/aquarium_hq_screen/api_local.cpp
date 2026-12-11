@@ -329,6 +329,7 @@ static void serve_trend() {
   local_unlock();
   Serial.printf("[trend] %s %u d: %u readings, %u ms\n", metric_spec(metric).key, (unsigned)(window / 86400),
                 (unsigned)t.readings, (unsigned)(millis() - t0));
+  t.request = req;   // the UI draws only the answer to its latest request (#43)
   portENTER_CRITICAL(&g_info_mux);
   g_trend = t;
   g_trend_ready = true;
@@ -441,12 +442,13 @@ bool api_get_device_info(DeviceInfo* out) {
 void api_forget_wifi() { g_forget_wifi = true; }
 void api_clear_password() { g_clear_password = true; }
 
-void api_request_trend(int metric, uint32_t window_s) {
+uint32_t api_request_trend(int metric, uint32_t window_s) {
   portENTER_CRITICAL(&g_info_mux);
   g_trend_metric = metric;
   g_trend_window = window_s;
-  g_trend_req++;
+  uint32_t req = ++g_trend_req;
   portEXIT_CRITICAL(&g_info_mux);
+  return req;
 }
 
 bool api_get_trend(Trend* out) {
