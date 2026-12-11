@@ -8,6 +8,7 @@
 #   firmware/tools/board_smoke.sh --record --writes  # and write docs/test-runs/<date>-<commit>.md:
 #                                                    # this output + the release checklist to tick
 #   BOARD_PASSWORD=... firmware/tools/board_smoke.sh --writes   # a board with a device password
+#   firmware/tools/board_smoke.sh --check-host HOST  # only say if HOST is allowed (exit 0 or 2)
 #
 # Read-only checks: status (storage ok, clock set and within 2 min of this computer, on the
 # home network), every GET route in its docs/contract/ shape and under 2 s, the export header,
@@ -21,11 +22,12 @@ here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
 e2e="$repo/firmware/e2e"
 
-writes=0 record=0 host=""
+writes=0 record=0 check_only=0 host=""
 for a in "$@"; do
   case "$a" in
     --writes) writes=1 ;;
     --record) record=1 ;;
+    --check-host) check_only=1 ;;
     -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) echo "unknown option $a (see --help)" >&2; exit 2 ;;
     *) host="$a" ;;
@@ -35,12 +37,26 @@ host="${host:-aquarium.local}"
 case "$host" in http://*|https://*) url="$host" ;; *) url="http://$host" ;; esac
 url="${url%/}"
 
-# Home network only.
-name="${url#*://}"; name="${name%%/*}"; name="${name%:*}"
-case "$name" in
-  *.local|localhost|127.*|10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*) ;;
-  *) echo "board_smoke: $name isn't a local host (*.local or a private IP); refusing" >&2; exit 2 ;;
-esac
+# Home network only: localhost, a *.local name, or a loopback or private IPv4 address.
+# Matched on the whole host, not a prefix: 10.example.com is a public name (#44). Only plain
+# host[:port] is accepted, so nothing like user@host, #, ? or a bracketed address can make
+# curl or the browser go somewhere else than the name checked here.
+local_host() {   # local_host NAME: 0 if it's on the home network
+  local n="$1" label='[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?' o='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
+  local ip="^$o\\.$o\\.$o\\.$o\$" local_name="^($label\\.)+local\$"
+  [[ $n == localhost || $n =~ $local_name ]] && return 0
+  [[ $n =~ $ip ]] || return 1
+  local a="${BASH_REMATCH[1]}" b="${BASH_REMATCH[2]}"
+  [[ $a == 127 || $a == 10 || ($a == 192 && $b == 168) || ($a == 172 && $b -ge 16 && $b -le 31) ]]
+}
+hostport="${url#*://}"; hostport="${hostport%%/*}"
+name="$hostport"
+[[ $hostport =~ ^(.*):[0-9]{1,5}$ ]] && name="${BASH_REMATCH[1]}"
+if ! local_host "$name"; then
+  echo "board_smoke: $hostport isn't a local host (localhost, *.local or a private IP); refusing" >&2
+  exit 2
+fi
+if [[ $check_only == 1 ]]; then echo "board_smoke: $name is a local host"; exit 0; fi
 
 if [[ ! -d "$e2e/node_modules/@playwright/test" ]]; then
   echo "board_smoke: run once first: cd firmware/e2e && npm ci && npx playwright install chromium" >&2
