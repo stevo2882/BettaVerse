@@ -21,7 +21,7 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
   Without a scenario it keeps data in `build/sim-data` (override with `AQUARIUM_DATA`).
   It also serves the phone page and API at `http://localhost:8080` (`AQUARIUM_HTTP_PORT`).
   `AQUARIUM_SCREEN=trends|log|settings`, `AQUARIUM_SCREENSHOT=x.png` (or `.bmp`), `AQUARIUM_TAPS="Fed;wait;Undo"`
-  (button texts, `x,y` points or `wait`; a missing button exits 2) script it. `AQUARIUM_NOW=<epoch>`
+  (button texts, `x,y` points, `wait`, or `remove:<metric>` as the phone's Remove; a missing button exits 2) script it. `AQUARIUM_NOW=<epoch>`
   fixes the clock and boot id; screenshot runs use virtual time, so frames repeat byte for byte.
   `firmware/simulator/smoke.sh` screenshots every scenario and compares each with its golden PNG in
   `firmware/simulator/goldens/`, pixel for pixel (frames match on macOS and Linux), then pings the

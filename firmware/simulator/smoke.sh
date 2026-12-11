@@ -82,6 +82,10 @@ shot() {   # name, then VAR=value settings
 for s in ok warning alert empty offline storagefail noclock setup probe probemissing updating card cardmissing; do
   shot "home_$s" AQUARIUM_SCENARIO=$s
 done
+# regression (#42): the temperature tile kept "Manual - ... ago" and its bar after its
+# readings were removed (as on the phone): shown first, then removed, it should look like
+# no temperature at all.
+shot home_temp_removed AQUARIUM_SCENARIO=ok AQUARIUM_TAPS="wait;wait;wait;wait;remove:temperature_f;wait;wait;wait;wait"
 shot log_ok          AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=log
 shot log_fed         AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=log AQUARIUM_TAPS="Fed"
 # Fed, two steps while the save finishes and Undo appears (the UI checks once a second), then Undo

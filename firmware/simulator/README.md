@@ -34,7 +34,7 @@ Rebuild after every edit to `ui.cpp` (`cmake --build build -j`).
 | `AQUARIUM_SCREEN` | `home` (default), `trends`, `log`, `settings` | Screen to open on |
 | `AQUARIUM_SCREENSHOT` | `path.png` or `path.bmp` | Render, save the frame (PNG, or BMP by extension), and exit |
 | `AQUARIUM_GOLDEN` | `golden.png` | Then compare the frame with it, pixel for pixel: exit 3 if any pixel differs (writes `path-diff.png`, changed pixels red), 4 if it is missing |
-| `AQUARIUM_TAPS` | `Fed;wait;Undo` | Steps first, 300 ms apart (the screenshot waits for them): a button's text (icon left out), `x,y` (a point) or `wait`. A text that matches no visible, enabled button, or more than one, exits with code 2 |
+| `AQUARIUM_TAPS` | `Fed;wait;Undo` | Steps first, 300 ms apart (the screenshot waits for them): a button's text (icon left out), `x,y` (a point), `wait`, or `remove:<metric>` (removes all of a metric's readings, as the phone's Remove would, e.g. `remove:temperature_f`; the phone server is off in screenshot runs). A text that matches no visible, enabled button, or more than one, or a `remove:` with nothing to remove, exits with code 2 |
 | `AQUARIUM_NOW` | epoch seconds | Fixed clock (time still moves with uptime) and boot id `1`; Settings shows `Built simulator` |
 | `AQUARIUM_BOOT_ID` | number | Fixed boot id |
 
