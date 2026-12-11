@@ -97,6 +97,9 @@ shot trends_empty    AQUARIUM_SCENARIO=empty AQUARIUM_SCREEN=trends
 # regression (#43): with the answer late, as on a board with a long log, coming back to
 # Trends after a save drew the previous answer ("Latest 7.0, 2 h ago"), not the new one.
 # Trends, Log (nav at 200,455), save pH, back (30,26), Trends (120,455).
+# regression (#49): ammonia is OK only at 0 ppm, so its OK band had no height: 0 ppm
+# readings (ok) sat on an all-warning chart, on the bottom edge over the "0.00 ppm" label.
+shot trends_ammonia AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=trends AQUARIUM_TAPS="wait;NH3;wait;wait"
 shot trends_after_save AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=trends AQUARIUM_TREND_DELAY_MS=200 \
   AQUARIUM_TAPS="wait;wait;200,455;pH;Save reading;wait;wait;wait;30,26;wait;120,455;wait;wait;wait;wait;wait;wait"
 shot settings_ok     AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=settings

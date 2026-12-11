@@ -516,6 +516,8 @@ static const TrendMetric TRM[5] = {
 };
 static const int TR_DAYS[3] = {7, 30, 90};
 static const int TR_PAD = 6;   // chart padding, so points on the edge stay visible
+static const int TR_FLOOR = 18;      // a chart down to the plausible floor: that much room under it, for the low label
+static const int TR_POINT_BAND = 10; // height of an OK band that is one value (ammonia, nitrite: 0 ppm)
 static int g_tr_m = 1, g_tr_r = 1;   // pH, 30 days
 static lv_obj_t *g_tr_chip[5], *g_tr_rchip[3], *g_tr_title, *g_tr_plot, *g_tr_chart;
 static lv_obj_t *g_tr_warn, *g_tr_ok, *g_tr_hi, *g_tr_lo, *g_tr_empty, *g_tr_x0, *g_tr_latest, *g_tr_sum;
@@ -565,14 +567,25 @@ static void chip_look(lv_obj_t* c, bool on) {
   lv_obj_set_style_border_color(c, on ? C_ACCENT : C_TRACK, 0);
 }
 
-// Places a band for [a, b] in a plot showing lo..hi (the chart's content area).
-static void place_band(lv_obj_t* band, float a, float b, float lo, float hi, int w, int h) {
+// Places a band for [a, b] in a plot showing lo..hi (the chart's content area). A band
+// that is one value (a == b, e.g. ammonia OK only at 0) gets TR_POINT_BAND px around it;
+// to_bottom: it starts at the floor (0 ppm), so it also covers the room drawn below (#49).
+static void place_band(lv_obj_t* band, float a, float b, float lo, float hi, int w, int h, bool to_bottom) {
+  float ch = (float)(h - 2 * TR_PAD);
+  if (a == b && a >= lo && a <= hi) {
+    int y = TR_PAD + (int)lroundf((hi - a) / (hi - lo) * ch);
+    int y0 = y - TR_POINT_BAND / 2 < 0 ? 0 : y - TR_POINT_BAND / 2;
+    int y1 = to_bottom || y + TR_POINT_BAND / 2 > h ? h : y + TR_POINT_BAND / 2;
+    lv_obj_remove_flag(band, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_pos(band, 0, y0);
+    lv_obj_set_size(band, w, y1 - y0);
+    return;
+  }
   if (a < lo) a = lo;
   if (b > hi) b = hi;
   if (b <= a) { lv_obj_add_flag(band, LV_OBJ_FLAG_HIDDEN); return; }
-  float ch = (float)(h - 2 * TR_PAD);
   int y0 = TR_PAD + (int)lroundf((hi - b) / (hi - lo) * ch);
-  int y1 = TR_PAD + (int)lroundf((hi - a) / (hi - lo) * ch);
+  int y1 = to_bottom ? h : TR_PAD + (int)lroundf((hi - a) / (hi - lo) * ch);
   lv_obj_remove_flag(band, LV_OBJ_FLAG_HIDDEN);
   lv_obj_set_pos(band, 0, y0);
   lv_obj_set_size(band, w, y1 - y0 < 1 ? 1 : y1 - y0);
@@ -611,13 +624,21 @@ static void trends_draw(const Trend& t) {
   if (pad <= 0) pad = 0.5f;
   lo -= pad;
   hi += pad;
-  if (lo < sp.plaus_min) lo = sp.plaus_min;
+  bool floor = lo < sp.plaus_min;
+  if (floor) lo = sp.plaus_min;
 
   lv_obj_update_layout(g_tr_plot);
   int w = lv_obj_get_width(g_tr_plot), h = lv_obj_get_height(g_tr_plot);
+  // Down to the floor (0 ppm): draw a little below it, so readings there sit TR_FLOOR px
+  // up, clear of the low label, which still names the floor (#49).
+  float bot = lo;
+  if (floor) {
+    float ch = (float)(h - 2 * TR_PAD);
+    bot = hi - (hi - lo) * ch / (ch - TR_FLOOR);
+  }
   lv_obj_set_style_bg_color(g_tr_plot, lv_color_mix(C_ALERT, C_CARD, 48), 0);   // outside warning = alert
-  place_band(g_tr_warn, sp.warn_min, sp.warn_max, lo, hi, w, h);
-  place_band(g_tr_ok, sp.ok_min, sp.ok_max, lo, hi, w, h);
+  place_band(g_tr_warn, sp.warn_min, sp.warn_max, bot, hi, w, h, floor && sp.warn_min <= sp.plaus_min);
+  place_band(g_tr_ok, sp.ok_min, sp.ok_max, bot, hi, w, h, floor && sp.ok_min <= sp.plaus_min);
   fmt_value(a, sizeof a, tm.id, hi, tm.decimals);
   lv_label_set_text(g_tr_hi, a);
   fmt_value(a, sizeof a, tm.id, lo, tm.decimals);
@@ -626,7 +647,7 @@ static void trends_draw(const Trend& t) {
   // x: minutes into the window (0 = its start, right edge = now); y: value x 100.
   uint32_t win_min = t.window_s / 60;
   lv_chart_set_range(g_tr_chart, LV_CHART_AXIS_PRIMARY_X, 0, (int32_t)win_min);
-  lv_chart_set_range(g_tr_chart, LV_CHART_AXIS_PRIMARY_Y, (int32_t)lroundf(lo * 100), (int32_t)lroundf(hi * 100));
+  lv_chart_set_range(g_tr_chart, LV_CHART_AXIS_PRIMARY_Y, (int32_t)lroundf(bot * 100), (int32_t)lroundf(hi * 100));
   // LVGL 9.2's scatter chart never draws its last point's dot (and nothing at all for a
   // single point), so the newest point goes in twice.
   lv_chart_set_point_count(g_tr_chart, t.n + 1);

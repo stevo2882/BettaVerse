@@ -163,6 +163,23 @@ test.describe('Summary states', () => {
     await expect(page.locator('#overall')).toHaveClass(/alert/);
   });
 
+  test('regression: ammonia\'s chart had no OK band and its 0 ppm points sat on the low label', async ({ page, api }) => {
+    await api.post('/api/readings', { data: { metric: 'ammonia_ppm', value: 0 } });
+    await api.post('/api/readings', { data: { metric: 'ammonia_ppm', value: 0 } });
+    await page.goto('/');
+    await page.locator('#tmetric').selectOption('Ammonia');
+    await expect(page.locator('#tsum')).toContainText('Latest 0 ppm');
+    const ok = page.locator('#chart rect[fill="#2b4643"]');   // the OK band's colour
+    await expect(ok).toHaveCount(1);
+    const top = +(await ok.getAttribute('y')), bottom = top + +(await ok.getAttribute('height'));
+    const pts = (await page.locator('#chart polyline').getAttribute('points')).split(' ').map((p) => +p.split(',')[1]);
+    for (const y of pts) {
+      expect(y).toBeGreaterThanOrEqual(top);
+      expect(y).toBeLessThanOrEqual(bottom);
+      expect(y).toBeLessThanOrEqual(160 - 20);   // above the low label's row (y 143-155)
+    }
+  });
+
   test('a failed trend says so', async ({ page }) => {
     await stub(page, '**/api/trend?**', (route) => route.abort('connectionreset'));
     await page.goto('/');

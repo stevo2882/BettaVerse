@@ -205,9 +205,15 @@ async function trend(){const m=METRICS[$('tmetric').selectedIndex];if(!m)return;
 function draw(t,m,d){const W=320,H=160,P=6,svg=$('chart'),u=m.unit=='pH'?'':' '+m.unit,s=$('tsum');
  if(!t.points.length){svg.innerHTML=`<rect width="${W}" height="${H}" fill="#0b121a"/><text x="${W/2}" y="${H/2}" text-anchor="middle" fill="#8b9bab" font-size="13">No ${m.label} readings in the last ${d} days</text>`;
   s.textContent=t.undated?t.undated+' saved before a restart without a clock can\'t be shown':'';s.className='hint unknown';return}
- let lo=Math.min(t.min,m.warn_min),hi=Math.max(t.max,m.warn_max);const pad=(hi-lo)*0.08||0.5;lo=Math.max(lo-pad,m.min);hi+=pad;
- const y=v=>P+(hi-v)/(hi-lo)*(H-2*P),x=a=>P+(1-Math.min(a,d*86400)/(d*86400))*(W-2*P);
- const band=(a,b,c)=>{a=Math.max(a,lo);b=Math.min(b,hi);return b>a?`<rect x="0" y="${y(b)}" width="${W}" height="${y(a)-y(b)}" fill="${c}"/>`:''};
+ let lo=Math.min(t.min,m.warn_min),hi=Math.max(t.max,m.warn_max);const pad=(hi-lo)*0.08||0.5;const floor=lo-pad<m.min;lo=Math.max(lo-pad,m.min);hi+=pad;
+ // Down to the floor (0 ppm): drawn a little below it, so readings there sit 18 px up,
+ // clear of the low label; an OK range of one value (0 ppm) gets a 10 px band, and a band
+// starting at the floor covers the room under it (#49). As on the screen.
+ const ch=H-2*P,bot=floor?hi-(hi-lo)*ch/(ch-18):lo;
+ const y=v=>P+(hi-v)/(hi-bot)*ch,x=a=>P+(1-Math.min(a,d*86400)/(d*86400))*(W-2*P);
+ const band=(a,b,c)=>{const end=v=>floor&&a<=m.min?H:v;
+  if(a==b&&a>=bot&&a<=hi)return`<rect x="0" y="${y(a)-5}" width="${W}" height="${end(y(a)+5)-(y(a)-5)}" fill="${c}"/>`;
+  a=Math.max(a,bot);b=Math.min(b,hi);return b>a?`<rect x="0" y="${y(b)}" width="${W}" height="${end(y(a))-y(b)}" fill="${c}"/>`:''};
  const pts=t.points.map(p=>[x(p.age_seconds).toFixed(1),y(p.value).toFixed(1)]);
  svg.innerHTML=`<rect width="${W}" height="${H}" fill="#413038"/>`+band(m.warn_min,m.warn_max,'#474333')+band(m.ok_min,m.ok_max,'#2b4643')
   +`<polyline points="${pts.map(p=>p.join(',')).join(' ')}" fill="none" stroke="#e6edf3" stroke-width="2"/>`
