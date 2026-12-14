@@ -21,6 +21,8 @@
 //                     firmware/tests/test_web.cpp and firmware/e2e/api/ (the "change a route
 //                     in one commit" rule, CLAUDE.md)
 //   sketch-name       an Arduino sketch folder holds <folder>.ino
+//   sketch-copies     files another sketch needs a copy of (Arduino builds each sketch
+//                     folder alone) match the original byte for byte
 // No dependencies: plain node, like tests/check_pages.js. Self-test: tools/lint.test.js.
 'use strict';
 const fs = require('fs');
@@ -290,6 +292,11 @@ function lint(root, opts = {}) {
       if (inos.length && !inos.includes(`${dir}.ino`))
         add(`firmware/${dir}`, 1, 'sketch-name', `Arduino needs ${dir}.ino in this folder (found ${inos.join(', ')})`);
     }
+
+  // sketch-copies: [original, copy]
+  for (const [orig, copy] of [[`${FW}/touch_filter.h`, 'firmware/bringup_test/touch_filter.h']])
+    if (exists(orig) && exists(copy) && read(orig) !== read(copy))
+      add(copy, 1, 'sketch-copies', `differs from ${orig}: copy it again (cp ${orig} ${copy})`);
 
   return problems;
 }

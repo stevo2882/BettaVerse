@@ -13,6 +13,7 @@
 #include <WiFi.h>
 #include <esp_system.h>
 #include <JC3248W535.h>
+#include "touch_filter.h"   // a copy of aquarium_hq_screen/touch_filter.h (lint keeps them equal)
 
 JC3248W535_Display display;
 JC3248W535_Touch   touch;
@@ -108,6 +109,7 @@ static int  g_target = 0;
 static int  g_pass = 0;
 static int  g_worst = 0;
 static bool g_was_down = false;
+static int  g_last_x = 0, g_last_y = 0;   // free draw: the stroke's previous point
 static bool g_free_draw = false;
 
 static void draw_target(int i) {
@@ -197,11 +199,29 @@ void setup() {
   Serial.println("-- Touch --  Tap the screen to start the target test.");
 }
 
+static TouchFilter g_filter;   // the app's debounce: a dropout mid-press is not a release
+
 void loop() {
   static bool started = false;
-  TouchPoint p;
-  bool down = touch.read(p);
+  static uint32_t reported = 0;
+  TouchPoint raw;
+  bool raw_down = touch.read(raw);
+  int fx, fy;
+  bool down = g_filter.update(raw_down, raw_down ? raw.x : 0, raw_down ? raw.y : 0, millis(), &fx, &fy);
+  struct { int x, y; } p = {fx, fy};
+  if (g_filter.bridged() != reported) {   // how often the controller drops out, and for how long
+    reported = g_filter.bridged();
+    Serial.printf("  touch dropout bridged (%u so far, longest %u ms; a gap of %u ms is a release)\n",
+                  (unsigned)reported, (unsigned)g_filter.longest_gap_ms(), (unsigned)TouchFilter::HOLD_MS);
+  }
+  static uint32_t rejected = 0;
+  if (g_filter.rejected() != rejected) {
+    rejected = g_filter.rejected();
+    Serial.printf("  touch garbage frame (319,479) ignored (%u so far)\n", (unsigned)rejected);
+  }
   if (down && !g_was_down) {   // tap = press edge
+    g_last_x = p.x;            // a new stroke starts here (free draw)
+    g_last_y = p.y;
     if (!started) {
       started = true;
       Serial.printf("First touch at (%d,%d)\n", p.x, p.y);
@@ -210,7 +230,18 @@ void loop() {
       on_tap(p.x, p.y);
     }
   } else if (down && g_free_draw && p.y >= 44) {
-    gfx->fillCircle(p.x, p.y, 3, C_CYAN);
+    // A full-frame flush takes ~70 ms, so a moving finger is read only every ~80 ms: join each
+    // point to the last one of the same stroke, or a line comes out as dots.
+    if (g_last_y < 44) {   // the stroke's first point on the pad
+      gfx->fillCircle(p.x, p.y, 2, C_CYAN);
+    } else {
+      for (int d = -2; d <= 2; d++) {   // 5 px wide
+        gfx->drawLine(g_last_x + d, g_last_y, p.x + d, p.y, C_CYAN);
+        gfx->drawLine(g_last_x, g_last_y + d, p.x, p.y + d, C_CYAN);
+      }
+    }
+    g_last_x = p.x;
+    g_last_y = p.y;
     display.flush();
   }
   g_was_down = down;

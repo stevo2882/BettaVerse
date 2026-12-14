@@ -76,6 +76,10 @@ add_test(NAME api_json COMMAND test_api_json)
 fw_test(test_store test_store.cpp ${FW_DIR}/store.cpp ${FW_DIR}/metrics.cpp)
 add_test(NAME store COMMAND test_store)
 
+# Touch debounce (touch_filter.h)
+fw_test(test_touch test_touch.cpp)
+add_test(NAME touch COMMAND test_touch)
+
 # The temperature probe's logic (probe.cpp)
 fw_test(test_probe test_probe.cpp ${FW_DIR}/probe.cpp ${FW_DIR}/metrics.cpp)
 add_test(NAME probe COMMAND test_probe)

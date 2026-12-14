@@ -83,6 +83,8 @@ const CASES = [
       fs.writeFileSync(p, fs.readFileSync(p, 'utf8').split("'/api/wifi/scan'").join("'/api/wifi/scan-v2'"));
     }
   }],
+  ['bring-up copy of the touch filter out of date', 'sketch-copies',
+    replace('firmware/bringup_test/touch_filter.h', 'HOLD_MS = 100', 'HOLD_MS = 40')],
   ['sketch without a matching .ino', 'sketch-name', (root) => {
     fs.mkdirSync(path.join(root, 'firmware/new_sketch'));
     fs.writeFileSync(path.join(root, 'firmware/new_sketch/other.ino'), '');

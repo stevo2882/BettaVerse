@@ -6,6 +6,7 @@
 #include <esp_system.h>
 #include "api.h"
 #include "local.h"
+#include "touch_filter.h"
 #include "ui.h"
 
 JC3248W535_Display display;   // portrait, 320x480 (native; no software rotation cost)
@@ -51,15 +52,17 @@ static void flush_cb(lv_display_t* d, const lv_area_t* a, uint8_t* px_map) {
   lv_display_flush_ready(d);
 }
 
+// The controller drops out for a read or two mid-press; unfiltered, one tap clicked twice.
+static TouchFilter g_touch_filter;
+
 static void touch_cb(lv_indev_t*, lv_indev_data_t* data) {
   TouchPoint p;
-  if (touch.read(p)) {
-    data->state = LV_INDEV_STATE_PRESSED;
-    data->point.x = p.x;
-    data->point.y = p.y;
-  } else {
-    data->state = LV_INDEV_STATE_RELEASED;
-  }
+  bool raw = touch.read(p);
+  int x, y;
+  bool down = g_touch_filter.update(raw, raw ? p.x : 0, raw ? p.y : 0, millis(), &x, &y);
+  data->state = down ? LV_INDEV_STATE_PRESSED : LV_INDEV_STATE_RELEASED;
+  data->point.x = x;
+  data->point.y = y;
 }
 
 // The build stamp: when this file was compiled. arduino-cli regenerates the sketch's
