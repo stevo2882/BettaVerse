@@ -469,9 +469,11 @@ static void build_log() {
   lv_obj_t* minus = make_button(row, LV_SYMBOL_MINUS, &lv_font_montserrat_24, C_CHIP, C_TEXT, 64, 64);
   g_valLabel = make_label(row, "", &lv_font_montserrat_24, C_TEXT);
   lv_obj_t* plus = make_button(row, LV_SYMBOL_PLUS, &lv_font_montserrat_24, C_CHIP, C_TEXT, 64, 64);
-  lv_obj_add_event_cb(minus, step_cb, LV_EVENT_SHORT_CLICKED, (void*)(intptr_t)-1);
+  // Step on touch-down, then repeat while held. SHORT_CLICKED (a press under 400 ms)
+  // depended on when the release was reported, and on the board quick taps missed it.
+  lv_obj_add_event_cb(minus, step_cb, LV_EVENT_PRESSED, (void*)(intptr_t)-1);
   lv_obj_add_event_cb(minus, step_cb, LV_EVENT_LONG_PRESSED_REPEAT, (void*)(intptr_t)-1);
-  lv_obj_add_event_cb(plus,  step_cb, LV_EVENT_SHORT_CLICKED, (void*)(intptr_t)1);
+  lv_obj_add_event_cb(plus,  step_cb, LV_EVENT_PRESSED, (void*)(intptr_t)1);
   lv_obj_add_event_cb(plus,  step_cb, LV_EVENT_LONG_PRESSED_REPEAT, (void*)(intptr_t)1);
   g_level = make_label(card, "", &lv_font_montserrat_12, C_OK);
   make_label(card, "Source: manual", &lv_font_montserrat_12, C_MUTED);
