@@ -84,7 +84,7 @@ const CASES = [
     }
   }],
   ['bring-up copy of the touch filter out of date', 'sketch-copies',
-    replace('firmware/bringup_test/touch_filter.h', 'HOLD_MS = 100', 'HOLD_MS = 40')],
+    replace('firmware/bringup_test/touch_filter.h', 'HOLD_MS = 50', 'HOLD_MS = 40')],
   ['sketch without a matching .ino', 'sketch-name', (root) => {
     fs.mkdirSync(path.join(root, 'firmware/new_sketch'));
     fs.writeFileSync(path.join(root, 'firmware/new_sketch/other.ino'), '');

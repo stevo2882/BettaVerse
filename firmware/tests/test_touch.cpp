@@ -121,19 +121,31 @@ TEST_CASE("regression: a garbage touch frame (clamped to 319,479) was taken as a
 
 // While the screen redraws (~70 ms a full frame) reads come far apart: on the board one
 // missed read spanned 81 ms mid-stroke. Two such misses must not pass for a release.
-TEST_CASE("regression: two missed reads during slow redraws counted as a release") {
+TEST_CASE("touch: one missed read during a slow redraw is not a release") {
   TouchFilter f;
   int x, y;
   uint32_t t = 1000;
   CHECK(f.update(true, 100, 200, t, &x, &y));
-  CHECK(f.update(false, 0, 0, t += 80, &x, &y));    // a miss, then a redraw
-  CHECK(f.update(false, 0, 0, t += 110, &x, &y));   // 110 ms later: still a miss
-  CHECK(f.update(true, 105, 205, t += 80, &x, &y)); // the finger was there all along
+  CHECK(f.update(false, 0, 0, t += 110, &x, &y));   // one miss spanning a redraw
+  CHECK(f.update(true, 105, 205, t += 110, &x, &y)); // the finger was there all along
   CHECK(f.bridged() == 1);
-  // A real release still comes: the third miss in a row, past HOLD_MS, ends the press.
-  CHECK(f.update(false, 0, 0, t += 80, &x, &y));
-  CHECK(f.update(false, 0, 0, t += 80, &x, &y));
-  CHECK(!f.update(false, 0, 0, t += 80, &x, &y));
+}
+
+// On the board the Log screen's +/- (LVGL SHORT_CLICKED: a press under 400 ms) ignored
+// quick taps and jumped several values on long ones: while the screen redraws, reads come
+// ~100 ms apart, and waiting for 3 misses and 100 ms stretched a quick tap past 400 ms.
+TEST_CASE("regression: a quick tap was reported as a long press (Log +/- needed a long tap)") {
+  TouchFilter f;
+  int x, y;
+  // Reads 100 ms apart (redraws); the finger is down for the first two (a ~150 ms tap).
+  uint32_t t = 0, released = 0;
+  bool down = true;
+  for (int i = 0; i < 8 && down; i++, t += 100) {
+    down = f.update(i < 2, 160, 240, t, &x, &y);
+    if (!down) released = t;
+  }
+  REQUIRE(released != 0);
+  CHECK(released <= 300);   // LVGL's press length: well under its 400 ms long press
 }
 
 // On the board taps at y=30 read 14..16 and taps at y=450 read 461 in every run, so every
@@ -143,9 +155,8 @@ TEST_CASE("regression: touch y was stretched (top read 15 px high, bottom 11 px 
   CHECK(TouchFilter::correct_y(14) == 29);
   CHECK(TouchFilter::correct_y(16) == 31);
   CHECK(TouchFilter::correct_y(461) == 450);
-  CHECK(TouchFilter::correct_y(240) == 242);   // the centre barely moves
-  CHECK(TouchFilter::correct_y(0) == 16);
-  CHECK(TouchFilter::correct_y(479) == 467);
+  CHECK(TouchFilter::correct_y(0) == 21);
+  CHECK(TouchFilter::correct_y(479) == 468);
   CHECK(TouchFilter::correct_y(-1000) == 0);   // kept on the panel
   CHECK(TouchFilter::correct_y(5000) == 479);
   // And through the filter: the point LVGL gets is corrected.
@@ -154,6 +165,21 @@ TEST_CASE("regression: touch y was stretched (top read 15 px high, bottom 11 px 
   CHECK(f.update(true, 301, 461, 0, &x, &y));
   CHECK(x == 290);
   CHECK(y == 450);
+}
+
+// The edge fit alone moved taps in the upper half further down: the Log screen's metric
+// chips (y 52..92) read raw y 75..92 on the board and landed at 87..103, so tapping NO2, NH3
+// or pH did nothing (only NO3 could be picked). In between the edges the panel reads ~15 low.
+TEST_CASE("regression: Log metric chips missed (touch y in the upper half landed below them)") {
+  for (int raw = 75; raw <= 92; raw++) {
+    int y = TouchFilter::correct_y(raw);
+    CHECK(y >= 52);
+    CHECK(y <= 92);
+  }
+  CHECK(TouchFilter::correct_y(87) == 72);
+  CHECK(TouchFilter::correct_y(255) == 240);   // the centre target
+  for (int raw = -5; raw < 485; raw++)        // never goes backwards
+    CHECK(TouchFilter::correct_y(raw) <= TouchFilter::correct_y(raw + 1));
 }
 
 // Side to side the same: taps at x=30 averaged 28, x=160 164, x=290 301 over the board's runs,
