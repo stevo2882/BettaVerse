@@ -5,6 +5,7 @@
 // the host tests. The caller holds the store lock while calling these.
 #include "auth.h"
 #include "fw_update.h"
+#include "kidlock.h"
 #include "probe.h"
 #include "store.h"
 #include <stddef.h>
@@ -49,6 +50,7 @@ struct WebEnv {
   NetStatus   net;
   ProbeStatus probe;            // the temperature probe now (zeroed: none)
   Auth*       auth;             // the device password; null = none (everything open)
+  KidLock*    kid;              // kid mode on the screen; null = not available here
   void (*random_bytes)(uint8_t* out, size_t n);   // for a new password's salt
   const UpdateSink* update;     // firmware updates over Wi-Fi; null = not available here
   const char* firmware;         // this firmware's build ("Dec 10 2026 14:03:11"): a label

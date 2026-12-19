@@ -11,6 +11,7 @@
 //   AQUARIUM_HTTP_PORT  phone page / API port (default 8080, 0 = off)
 //   AQUARIUM_SCREEN     home (default) | trends | log | settings | buddy   - screen to open on
 //                       (buddy: the fish buddy, opened by tapping the fish on Home)
+//   AQUARIUM_KID_PIN    kid mode on at start, with this PIN (4 digits)
 //   AQUARIUM_FISH_NAME  the fish buddy's name (default "Bubbles", as on the board)
 //   AQUARIUM_SCREENSHOT path.png | path.bmp    - render, save the frame, and exit
 //   AQUARIUM_GOLDEN     golden.png             - then compare it pixel for pixel: exit 3 if any

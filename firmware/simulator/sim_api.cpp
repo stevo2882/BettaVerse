@@ -274,6 +274,7 @@ static bool fake_save(const char* ssid, const char* pass, const char* tz, char*,
 }
 
 static Auth g_auth;
+static KidLock g_kid;
 
 // A new password's salt. Not secret, only different per password: /dev/urandom will do.
 static void random_bytes(uint8_t* out, size_t n) {
@@ -342,6 +343,7 @@ static WebEnv make_env() {
   e.scan_json = fake_scan;
   e.save_wifi = fake_save;
   e.auth = &g_auth;
+  e.kid = &g_kid;
   e.random_bytes = random_bytes;
   e.update = &g_upd_sink;
   e.storage_where = g_where;
@@ -444,6 +446,13 @@ void api_begin() {
     uint8_t salt[16];
     random_bytes(salt, sizeof salt);
     printf("[sim] device password %s\n", g_auth.set(pw, salt) ? "set" : "NOT set (8-64 characters, or no storage)");
+  }
+  g_kid.begin(dir.c_str());
+  const char* kid = getenv("AQUARIUM_KID_PIN");
+  if (kid && *kid) {
+    uint8_t salt[16];
+    random_bytes(salt, sizeof salt);
+    printf("[sim] kid mode %s\n", g_kid.set(kid, salt) ? "on" : "NOT on (4 digits, or no storage)");
   }
   if (g_scn == S_SETUP) g_clock = false;   // no Wi-Fi yet, so no NTP
   // As on the board: once the clock is set, record it for this boot.
@@ -581,6 +590,23 @@ void api_forget_wifi() {
 void api_clear_password() {
   printf("[sim] device password %s\n", g_auth.clear() ? "removed" : "NOT removed");
 }
+
+// Kid mode, as on the board but straight away (one thread here).
+bool api_kid_mode() { return g_kid.on(); }
+static uint32_t g_kid_wait = 0;
+KidTry api_kid_try(const char* pin) {
+  uint32_t up = now().up_s;
+  KidLock::Result r = g_kid.check(pin, up);
+  g_kid_wait = g_kid.wait_s(up);
+  return r == KidLock::OK || r == KidLock::OFF ? KID_OK : r == KidLock::WAIT ? KID_WAIT : KID_WRONG;
+}
+uint32_t api_kid_wait_s() { return g_kid_wait; }
+void api_kid_set(const char* pin) {
+  uint8_t salt[16];
+  random_bytes(salt, sizeof salt);
+  printf("[sim] kid mode %s\n", g_kid.set(pin, salt) ? "on" : "NOT on");
+}
+void api_kid_clear() { printf("[sim] kid mode %s\n", g_kid.clear() ? "off" : "NOT off"); }
 
 // The fish buddy's name: AQUARIUM_FISH_NAME, else the board's default.
 const char* api_fish_name() {

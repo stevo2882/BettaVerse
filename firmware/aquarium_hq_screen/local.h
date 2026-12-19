@@ -3,6 +3,7 @@
 // (net_local.cpp). Both run on core 0; the UI only sees api.h.
 #include "api.h"
 #include "auth.h"
+#include "kidlock.h"
 #include "probe.h"
 #include "store.h"
 #include <stddef.h>
@@ -14,6 +15,7 @@ void   local_unlock();
 Now    local_now();
 ProbeStatus local_probe();   // the temperature probe now (any task)
 Auth&  local_auth();         // the device password (hold the store lock)
+KidLock& local_kid();        // kid mode's PIN (hold the store lock)
 const char* local_build();   // this firmware's build date and time (the .ino): a label
 StorageWhere local_storage_where();   // where the log is kept, set once at boot (card.h)
 

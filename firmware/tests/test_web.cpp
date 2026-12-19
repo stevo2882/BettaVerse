@@ -683,7 +683,7 @@ TEST_CASE("web: status says where the log is kept: flash, the card, or flash bec
 // login's 400) while the simulator read it fine. Refused the same way everywhere now.
 TEST_CASE("regression: a JSON body sent form-encoded (curl -d) wasn't refused clearly") {
   for (const char* path : {"/api/readings", "/api/care-events", "/api/void", "/api/import", "/api/wifi",
-                           "/api/login", "/api/password"}) {
+                           "/api/login", "/api/password", "/api/kid-mode"}) {
     CAPTURE(path);
     WebRequest r;
     r.method = "POST";
@@ -712,4 +712,53 @@ TEST_CASE("regression: a JSON body sent form-encoded (curl -d) wasn't refused cl
     web_handle(r, e, &res);
     CHECK(res.status == 201);
   }
+}
+
+TEST_CASE("web: kid mode is shown in the status and turned off from the phone") {
+  test::TempDir dir("aqhq-web-kid");
+  KidLock kid;
+  kid.begin(dir.path.c_str());
+  WebEnv e = env();
+  e.kid = &kid;
+  CHECK(parse(call("GET", "/api/status", "", e))["kid_mode"] == false);
+  static const uint8_t salt[16] = {7};
+  REQUIRE(kid.set("1234", salt));   // turned on on the screen
+  CHECK(parse(call("GET", "/api/status", "", e))["kid_mode"] == true);
+
+  CHECK(call("POST", "/api/kid-mode", "nope", e).status == 400);
+  CHECK(call("POST", "/api/kid-mode", R"({"on":"no"})", e).status == 400);
+  WebResponse r = call("POST", "/api/kid-mode", R"({"on":true})", e);
+  CHECK((r.status == 400 && std::string(parse(r)["error"] | "").find("on the screen") != std::string::npos));
+  CHECK(kid.on());
+  CHECK(call("GET", "/api/kid-mode", "", e).status == 405);
+
+  r = call("POST", "/api/kid-mode", R"({"on":false})", e);
+  CHECK(r.status == 200);
+  CHECK(parse(r)["ok"] == true);
+  CHECK(parse(r)["kid_mode"] == false);
+  CHECK_FALSE(kid.on());
+  CHECK(parse(call("GET", "/api/status", "", e))["kid_mode"] == false);
+  CHECK(call("POST", "/api/kid-mode", R"({"on":false})", e).status == 200);   // already off: fine
+
+  // a server without kid mode
+  CHECK(call("POST", "/api/kid-mode", R"({"on":false})").status == 404);
+  CHECK(parse(call("GET", "/api/status"))["kid_mode"] == false);
+}
+
+TEST_CASE("web: turning kid mode off needs the device password when one is set") {
+  test::TempDir dir("aqhq-web-kid-auth");
+  KidLock kid;
+  kid.begin(dir.path.c_str());
+  Auth auth;
+  auth.begin(dir.path.c_str());
+  static const uint8_t salt[16] = {3};
+  REQUIRE(kid.set("4321", salt));
+  REQUIRE(auth.set("fishfood42", salt));
+  WebEnv e = env();
+  e.kid = &kid;
+  e.auth = &auth;
+  CHECK(call("POST", "/api/kid-mode", R"({"on":false})", e).status == 401);
+  CHECK(kid.on());
+  CHECK(call_as("POST", "/api/kid-mode", R"({"on":false})", e, "Bearer " + auth.token()).status == 200);
+  CHECK_FALSE(kid.on());
 }

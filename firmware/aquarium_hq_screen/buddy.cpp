@@ -77,7 +77,7 @@ void buddy_read(const Snapshot& s, const char* name, int local_hour, uint32_t ex
     if (fed >= BUDDY_HUNGRY_S) {
       hungry = true;
       add(b, night ? "I'll be hungry for breakfast in the morning!"
-                   : "I'm hungry! Just a few pellets, please. Then tap Log and Fed.");
+                   : "I'm hungry! Just a few pellets, please.");
     } else if (fed < 3600) {
       add(b, "Yum! Thanks for my food.");
     }
