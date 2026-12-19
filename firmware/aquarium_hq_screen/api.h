@@ -98,6 +98,7 @@ bool     api_result_ok();
 bool     api_get_device_info(DeviceInfo* out);                // thread-safe copy
 void     api_forget_wifi();   // forget the saved home network and start the setup hotspot
 void     api_clear_password();   // remove the device password (when it's forgotten)
+const char* api_fish_name();     // the betta's name, for the fish buddy (FISH_NAME in config.h)
 // Trends: ask for a metric's history (computed in the background, it reads the log), then
 // poll api_get_trend() until it returns the answer whose `request` is the number
 // api_request_trend() gave. Until then it can return an earlier answer (#43).

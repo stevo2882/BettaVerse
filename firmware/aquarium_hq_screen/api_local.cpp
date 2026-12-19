@@ -54,6 +54,10 @@ static const char* CARD_DIR = "/sdcard/aquarium-hq";
 #define SD_MISO 13
 #endif
 
+#ifndef FISH_NAME
+#define FISH_NAME "Bubbles"   // the fish buddy's name (config.example.h)
+#endif
+
 #ifndef PROBE_PIN
 #define PROBE_PIN -1   // no temperature probe (config.example.h)
 #endif
@@ -441,6 +445,8 @@ bool api_get_device_info(DeviceInfo* out) {
 
 void api_forget_wifi() { g_forget_wifi = true; }
 void api_clear_password() { g_clear_password = true; }
+
+const char* api_fish_name() { return FISH_NAME; }
 
 uint32_t api_request_trend(int metric, uint32_t window_s) {
   portENTER_CRITICAL(&g_info_mux);

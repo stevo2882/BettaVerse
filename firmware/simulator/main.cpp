@@ -9,7 +9,9 @@
 //   AQUARIUM_UPDATE_ROLLBACK=1  after a firmware update, come back with the old build
 //   AQUARIUM_CARD       a folder standing in for a microSD card in the slot (card.h)
 //   AQUARIUM_HTTP_PORT  phone page / API port (default 8080, 0 = off)
-//   AQUARIUM_SCREEN     home (default) | trends | log | settings   - screen to open on
+//   AQUARIUM_SCREEN     home (default) | trends | log | settings | buddy   - screen to open on
+//                       (buddy: the fish buddy, opened by tapping the fish on Home)
+//   AQUARIUM_FISH_NAME  the fish buddy's name (default "Bubbles", as on the board)
 //   AQUARIUM_SCREENSHOT path.png | path.bmp    - render, save the frame, and exit
 //   AQUARIUM_GOLDEN     golden.png             - then compare it pixel for pixel: exit 3 if any
 //                                                 pixel differs (writes path-diff.png), 4 if the
@@ -57,6 +59,15 @@ static void open_tab(int index) {
   lv_obj_t* btn = nav ? lv_obj_get_child(nav, index) : NULL;
   if (btn) lv_obj_send_event(btn, LV_EVENT_CLICKED, NULL);
   else fprintf(stderr, "Could not find nav button %d\n", index);
+}
+
+// Opens the fish buddy by clicking the fish on Home: the temperature card's last child
+// (the card is Home's second child, after the title row).
+static void open_buddy() {
+  lv_obj_t* hero = lv_obj_get_child(lv_screen_active(), 1);
+  lv_obj_t* fish = hero ? lv_obj_get_child(hero, -1) : NULL;
+  if (fish) lv_obj_send_event(fish, LV_EVENT_CLICKED, NULL);
+  else fprintf(stderr, "Could not find the fish on Home\n");
 }
 
 static bool visible(lv_obj_t* o) {
@@ -303,6 +314,7 @@ int main(int, char**) {
   if (screen && !strcmp(screen, "log")) open_tab(2);
   else if (screen && !strcmp(screen, "settings")) open_tab(3);
   else if (screen && !strcmp(screen, "trends")) open_tab(1);
+  else if (screen && !strcmp(screen, "buddy")) open_buddy();
 
   const std::vector<std::string> steps = split_steps(getenv("AQUARIUM_TAPS"));
   const uint32_t start = tick_cb();
