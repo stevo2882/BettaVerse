@@ -276,6 +276,7 @@ static void fill_env(WebEnv* env) {
   env->save_wifi = save_wifi;
   env->probe = local_probe();
   env->auth = &local_auth();   // used under the store lock, like the store
+  env->kid = &local_kid();     // the same
   env->random_bytes = random_bytes;
   env->update = &g_sink;
   env->storage_where = local_storage_where();

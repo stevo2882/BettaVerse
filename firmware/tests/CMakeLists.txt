@@ -88,6 +88,10 @@ add_test(NAME probe COMMAND test_probe)
 fw_test(test_buddy test_buddy.cpp ${FW_DIR}/buddy.cpp ${FW_DIR}/metrics.cpp)
 add_test(NAME buddy COMMAND test_buddy)
 
+# Kid mode's PIN (kidlock.cpp)
+fw_test(test_kidlock test_kidlock.cpp ${FW_DIR}/kidlock.cpp ${FW_DIR}/sha256.cpp)
+add_test(NAME kidlock COMMAND test_kidlock)
+
 # The device password (auth.cpp) and its hash (sha256.cpp)
 fw_test(test_auth test_auth.cpp ${FW_DIR}/auth.cpp ${FW_DIR}/sha256.cpp)
 add_test(NAME auth COMMAND test_auth)
@@ -115,7 +119,7 @@ add_test(NAME edges COMMAND test_edges)
 # The phone API routes (web_api.cpp) against a real store
 fw_test(test_web test_web.cpp ${FW_DIR}/web_api.cpp ${FW_DIR}/api_json.cpp ${FW_DIR}/store.cpp
   ${FW_DIR}/metrics.cpp ${FW_DIR}/probe.cpp ${FW_DIR}/auth.cpp ${FW_DIR}/sha256.cpp
-  ${FW_DIR}/fw_update.cpp)
+  ${FW_DIR}/fw_update.cpp ${FW_DIR}/kidlock.cpp)
 target_link_libraries(test_web PRIVATE ArduinoJson)
 target_compile_definitions(test_web PRIVATE CONTRACT_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../docs/contract")
 add_test(NAME web COMMAND test_web)
@@ -128,7 +132,7 @@ set(FUZZ_DIR "${CMAKE_CURRENT_SOURCE_DIR}/fuzz")
 set(FUZZ_SRCS_log ${FW_DIR}/store.cpp ${FW_DIR}/metrics.cpp)
 set(FUZZ_SRCS_csv ${FW_DIR}/api_json.cpp ${FW_DIR}/store.cpp ${FW_DIR}/metrics.cpp)
 set(FUZZ_SRCS_web ${FW_DIR}/web_api.cpp ${FW_DIR}/api_json.cpp ${FW_DIR}/store.cpp ${FW_DIR}/metrics.cpp ${FW_DIR}/probe.cpp
-  ${FW_DIR}/auth.cpp ${FW_DIR}/sha256.cpp ${FW_DIR}/fw_update.cpp)
+  ${FW_DIR}/auth.cpp ${FW_DIR}/sha256.cpp ${FW_DIR}/fw_update.cpp ${FW_DIR}/kidlock.cpp)
 set(FUZZ_SEEDS_log ${FUZZ_DIR}/seeds/log ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/logs/v1-all-records/log)
 set(FUZZ_SEEDS_csv ${FUZZ_DIR}/seeds/csv ${CMAKE_CURRENT_SOURCE_DIR}/../../docs/contract/export.csv)
 set(FUZZ_SEEDS_web ${FUZZ_DIR}/seeds/web)
@@ -149,13 +153,13 @@ endforeach()
 
 if(COVERAGE)
   # One profile per test process (%p), merged by tools/coverage.js.
-  set_tests_properties(api_json probe buddy auth fw_update card store durability edges web PROPERTIES ENVIRONMENT
+  set_tests_properties(api_json probe buddy kidlock auth fw_update card store durability edges web PROPERTIES ENVIRONMENT
     "LLVM_PROFILE_FILE=${CMAKE_BINARY_DIR}/profiles/%p.profraw")
 endif()
 
 if(SANITIZE)
   # Stack traces for UB reports; leak checks where the platform has them (Linux, not Apple arm64).
-  set_tests_properties(api_json probe buddy auth fw_update card store durability edges web fuzz_log_seeds fuzz_csv_seeds fuzz_web_seeds
+  set_tests_properties(api_json probe buddy kidlock auth fw_update card store durability edges web fuzz_log_seeds fuzz_csv_seeds fuzz_web_seeds
     PROPERTIES ENVIRONMENT
     "UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1;ASAN_OPTIONS=strict_string_checks=1:detect_stack_use_after_return=1:check_initialization_order=1;TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1")
 endif()

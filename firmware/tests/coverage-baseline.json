@@ -40,6 +40,10 @@
     "buddy.cpp": {
       "lines": 100,
       "branches": 95.2
+    },
+    "kidlock.cpp": {
+      "lines": 97.3,
+      "branches": 82.9
     }
   }
 }

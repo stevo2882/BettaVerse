@@ -99,6 +99,15 @@ bool     api_get_device_info(DeviceInfo* out);                // thread-safe cop
 void     api_forget_wifi();   // forget the saved home network and start the setup hotspot
 void     api_clear_password();   // remove the device password (when it's forgotten)
 const char* api_fish_name();     // the betta's name, for the fish buddy (FISH_NAME in config.h)
+// Kid mode (kidlock.h): with a PIN set, the screen shows only the fish buddy until a
+// grown-up enters it. KID_WAIT: too many wrong PINs, api_kid_wait_s() to go; KID_BUSY: the
+// data task was busy, try again.
+enum KidTry : uint8_t { KID_OK, KID_WRONG, KID_WAIT, KID_BUSY };
+bool     api_kid_mode();                  // a PIN is set
+KidTry   api_kid_try(const char* pin);    // KID_OK also when kid mode is off
+uint32_t api_kid_wait_s();
+void     api_kid_set(const char* pin);    // queued: kid mode on with this PIN (4 digits)
+void     api_kid_clear();                 // queued: kid mode off
 // Trends: ask for a metric's history (computed in the background, it reads the log), then
 // poll api_get_trend() until it returns the answer whose `request` is the number
 // api_request_trend() gave. Until then it can return an earlier answer (#43).

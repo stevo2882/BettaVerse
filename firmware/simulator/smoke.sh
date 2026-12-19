@@ -94,6 +94,15 @@ shot buddy_alert     AQUARIUM_SCENARIO=alert AQUARIUM_SCREEN=buddy
 shot buddy_empty     AQUARIUM_SCENARIO=empty AQUARIUM_SCREEN=buddy AQUARIUM_FISH_NAME=Finn
 shot buddy_night     AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=buddy AQUARIUM_NOW=$((NOW + 11 * 3600))
 shot buddy_next      AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=buddy AQUARIUM_TAPS="wait;wait;wait;wait;160,300"
+# Kid mode: only the fish until the PIN (1234 here) is entered; a wrong one; unlocked, the
+# Settings buttons; choosing a PIN locks it.
+shot kid_locked      AQUARIUM_SCENARIO=ok AQUARIUM_KID_PIN=1234
+shot kid_pin         AQUARIUM_SCENARIO=ok AQUARIUM_KID_PIN=1234 AQUARIUM_TAPS="wait;wait;wait;wait;26,26;1;2"
+shot kid_wrong_pin   AQUARIUM_SCENARIO=ok AQUARIUM_KID_PIN=1234 AQUARIUM_TAPS="wait;wait;wait;wait;26,26;1;1;1;1"
+shot kid_unlocked_settings AQUARIUM_SCENARIO=ok AQUARIUM_KID_PIN=1234 \
+  AQUARIUM_TAPS="wait;wait;wait;wait;26,26;1;2;3;4;Settings"
+shot kid_set         AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=settings AQUARIUM_TAPS="wait;wait;wait;wait;Kid mode;5;6;7;8;5;6;7;8"
+shot kid_mismatch    AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=settings AQUARIUM_TAPS="wait;wait;wait;wait;Kid mode;5;6;7;8;1;2;3;4"
 shot log_ok          AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=log
 shot log_fed         AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=log AQUARIUM_TAPS="Fed"
 # Fed, two steps while the save finishes and Undo appears (the UI checks once a second), then Undo

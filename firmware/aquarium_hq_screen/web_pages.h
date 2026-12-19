@@ -69,6 +69,9 @@ svg{display:block;width:100%;height:auto;border-radius:6px;margin-top:8px}
 <section class="card"><h2>Import a CSV</h2>
 <form id="iform"><input id="ifile" type="file" accept=".csv,text/csv"><button>Import</button><div id="ihint" class="hint unknown">
 Restores an export (or a file in its format). Entries already here are skipped.</div></form></section>
+<section id="kcard" class="card" hidden><h2>Kid mode</h2>
+<p class="hint">Kid mode is on: the screen shows only the fish until a grown-up enters the PIN. Forgot the PIN? Turn kid mode off here, then choose a new PIN on the screen (Settings).</p>
+<button type="button" id="koff">Turn off kid mode</button><div id="khint" class="hint"></div></section>
 <section class="card"><h2>Device password</h2>
 <form id="pform"><div id="pnow" class="hint unknown">Checking...</div>
 <input id="pnew" type="password" autocomplete="new-password" maxlength="64" style="width:180px" placeholder="New password">
@@ -246,6 +249,13 @@ $('pform').onsubmit=ev=>{ev.preventDefault();const p=$('pnew').value;
  setPassword(p,'Password saved. Other phones log in with it.')};
 $('premove').onclick=()=>{if(confirm('Remove the device password? Anyone on your home Wi-Fi can then save and change settings.'))setPassword('','Password removed.')};
 $('plogout').onclick=()=>{setToken('');pwStatus()};pwStatus();
+// Kid mode (POST /api/kid-mode): the card shows only while it's on; turning it off here is
+// the way back from a forgotten PIN.
+async function kidStatus(){try{const s=await getJSON('/api/status');$('kcard').hidden=!s.kid_mode}catch(e){}}
+$('koff').onclick=async()=>{const h=$('khint'),b=$('koff');b.disabled=true;h.textContent='Turning off...';h.className='hint unknown';
+ try{await retry('/api/kid-mode',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({on:false})});
+  h.textContent='Kid mode is off. The screen opens in a few seconds.';h.className='hint ok'}
+ catch(e){h.textContent='Not turned off: '+e.message;h.className='hint alert';b.disabled=false}};kidStatus();
 $('uform').onsubmit=update;fwStatus();
 (async()=>{try{const m=await getJSON('/api/metrics');METRICS=m.metrics;
  // the Log form lists water tests first, temperature last (like the screen)

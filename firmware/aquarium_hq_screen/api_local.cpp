@@ -19,6 +19,7 @@
 // below.
 #include "api.h"
 #include "auth.h"
+#include "kidlock.h"
 #include "card.h"
 #include "config.h"
 #include "local.h"
@@ -78,6 +79,10 @@ static volatile bool     g_result_ok = false;
 static volatile bool     g_forget_wifi = false;   // set by the UI, done by the data task
 static volatile bool     g_clear_password = false;   // the same
 static Auth              g_auth;                  // under g_lock
+static KidLock           g_kid;                   // under g_lock
+static volatile bool     g_kid_on = false;        // g_kid.on(), for the UI without the lock
+static volatile bool     g_kid_set_due = false, g_kid_clear_due = false;   // from the UI
+static char              g_kid_pin[KidLock::PIN_LEN + 1];   // the PIN to set (g_kid_set_due)
 static StorageWhere      g_where = STORE_FLASH;   // set once at boot
 static char              g_card_error[96] = "";
 static DeviceInfo        g_info;                  // Settings screen data, refreshed every 2 s
@@ -107,6 +112,7 @@ void   local_lock()   { xSemaphoreTake(g_lock, portMAX_DELAY); }
 void   local_unlock() { xSemaphoreGive(g_lock); }
 Now    local_now()    { return now(); }
 Auth&  local_auth()   { return g_auth; }
+KidLock& local_kid()  { return g_kid; }
 StorageWhere local_storage_where() { return g_where; }
 
 
@@ -234,6 +240,9 @@ static void mount_storage() {
   Serial.printf("[store] LittleFS: %u KB used of %u KB\n", (unsigned)(LittleFS.usedBytes() >> 10),
                 (unsigned)(LittleFS.totalBytes() >> 10));
   g_auth.begin(DATA_DIR);   // the device password stays in flash, card or not
+  g_kid.begin(DATA_DIR);    // and so does kid mode's PIN
+  g_kid_on = g_kid.on();
+  Serial.printf("[kid] kid mode %s\n", g_kid.on() ? "on" : "off");
   bool card = mount_card();
   uint32_t t0 = millis();
   CardResult cr = card_prepare(DATA_DIR, card ? CARD_DIR : nullptr, now());
@@ -296,6 +305,7 @@ static void refresh_info() {
   Snapshot snap = {};
   g_store.snapshot(n, &snap);
   d.password_set = g_auth.is_set();
+  g_kid_on = g_kid.on();   // a phone may have turned it off
   local_unlock();
   d.storage_ok = snap.storage_ok;
   d.storage_where = g_where;
@@ -361,6 +371,19 @@ static void data_task(void*) {
       local_unlock();
       Serial.printf("[auth] device password %s on the screen\n", ok ? "removed" : "NOT removed (flash error)");
       info_due = true;
+    }
+    if (g_kid_set_due || g_kid_clear_due) {
+      bool set = g_kid_set_due;
+      g_kid_set_due = false;
+      g_kid_clear_due = false;
+      uint8_t salt[16];
+      esp_fill_random(salt, sizeof salt);
+      local_lock();
+      bool ok = set ? g_kid.set(g_kid_pin, salt) : g_kid.clear();
+      g_kid_on = g_kid.on();
+      local_unlock();
+      memset(g_kid_pin, 0, sizeof g_kid_pin);
+      Serial.printf("[kid] kid mode %s%s\n", set ? "on" : "off", ok ? "" : ": NOT saved (flash error)");
     }
     serve_trend();
     if (millis() - last_stack_log > 60000) {   // with the [sys] status line: margin left
@@ -447,6 +470,34 @@ void api_forget_wifi() { g_forget_wifi = true; }
 void api_clear_password() { g_clear_password = true; }
 
 const char* api_fish_name() { return FISH_NAME; }
+
+bool api_kid_mode() { return g_kid_on; }
+
+// Checked here on the UI core (a few ms of hashing), holding the store lock briefly; a busy
+// data task (an import, a long trend) makes it KID_BUSY rather than freezing the screen.
+static uint32_t g_kid_wait = 0;
+KidTry api_kid_try(const char* pin) {
+  if (xSemaphoreTake(g_lock, pdMS_TO_TICKS(300)) != pdTRUE) return KID_BUSY;
+  uint32_t up = (uint32_t)(esp_timer_get_time() / 1000000);
+  KidLock::Result r = g_kid.check(pin, up);
+  g_kid_wait = g_kid.wait_s(up);
+  xSemaphoreGive(g_lock);
+  return r == KidLock::OK || r == KidLock::OFF ? KID_OK : r == KidLock::WAIT ? KID_WAIT : KID_WRONG;
+}
+uint32_t api_kid_wait_s() { return g_kid_wait; }
+
+void api_kid_set(const char* pin) {
+  if (!KidLock::valid(pin)) return;
+  strlcpy(g_kid_pin, pin, sizeof g_kid_pin);
+  g_kid_on = true;   // the screen locks now; the data task saves it
+  g_kid_clear_due = false;   // the last one asked for wins
+  g_kid_set_due = true;
+}
+void api_kid_clear() {
+  g_kid_on = false;
+  g_kid_set_due = false;
+  g_kid_clear_due = true;
+}
 
 uint32_t api_request_trend(int metric, uint32_t window_s) {
   portENTER_CRITICAL(&g_info_mux);

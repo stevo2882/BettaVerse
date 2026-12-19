@@ -1,6 +1,7 @@
 #include "ui.h"
 #include "api.h"
 #include "buddy.h"
+#include "kidlock.h"
 #include "metrics.h"
 #include <lvgl.h>
 #include <math.h>
@@ -307,6 +308,8 @@ static const char* TEMP_EMPTY_META = "68 - 90 F scale";   // the bar's range, wh
 
 
 static void refresh_settings();
+static void refresh_kid_buttons();
+static void make_kid_buttons(lv_obj_t* row);
 static void trends_request();
 static void buddy_open_cb(lv_event_t*);
 
@@ -1032,6 +1035,7 @@ static void forget_look(const char* txt, lv_color_t bg, lv_color_t fg) {
 }
 
 static void refresh_settings() {
+  refresh_kid_buttons();
   DeviceInfo d;
   if (!api_get_device_info(&d)) return;
   char buf[224];   // longest: problem + hotspot SSID, password and IP (~194)
@@ -1151,6 +1155,7 @@ static void build_settings() {
   g_settings = make_screen();
   lv_obj_t* top = make_row(g_settings, 24);
   make_label(top, LV_SYMBOL_SETTINGS "  Settings", &lv_font_montserrat_16, C_TEXT);
+  make_kid_buttons(top);
 
   lv_obj_t* wifi = make_info_card(g_settings, "Wi-Fi");
   g_set_wifi = make_info_line(wifi, &lv_font_montserrat_14, C_TEXT);
@@ -1180,6 +1185,8 @@ static void build_settings() {
 // ---------- fish buddy: its screen ----------
 // The fish, big, with what it says in a speech card. Tapping the fish shows the next line.
 static lv_obj_t *g_buddy, *g_fish_big, *g_bud_name, *g_bud_mood, *g_bud_card, *g_bud_say, *g_bud_more;
+static lv_obj_t *g_bud_back, *g_bud_adult, *g_bud_nav;   // back and nav hidden in kid mode, adult shown
+static void pin_adult_cb(lv_event_t*);
 static Buddy g_bud;
 static int   g_bud_line = 0;
 
@@ -1218,8 +1225,12 @@ static void build_buddy() {
   lv_obj_set_flex_flow(hdr, LV_FLEX_FLOW_ROW);
   lv_obj_set_flex_align(hdr, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
   lv_obj_set_style_pad_column(hdr, 10, 0);
-  lv_obj_t* back = make_button(hdr, LV_SYMBOL_LEFT, &lv_font_montserrat_16, C_CHIP, C_TEXT, 44, 36);
-  lv_obj_add_event_cb(back, back_cb, LV_EVENT_CLICKED, NULL);
+  g_bud_back = make_button(hdr, LV_SYMBOL_LEFT, &lv_font_montserrat_16, C_CHIP, C_TEXT, 44, 36);
+  lv_obj_add_event_cb(g_bud_back, back_cb, LV_EVENT_CLICKED, NULL);
+  // Kid mode: the way out, for grown-ups (the PIN pad).
+  g_bud_adult = make_button(hdr, LV_SYMBOL_SETTINGS, &lv_font_montserrat_16, C_CHIP, C_MUTED, 44, 36);
+  lv_obj_add_event_cb(g_bud_adult, pin_adult_cb, LV_EVENT_CLICKED, NULL);
+  lv_obj_add_flag(g_bud_adult, LV_OBJ_FLAG_HIDDEN);
   g_bud_name = make_label(hdr, "", &lv_font_montserrat_24, C_TEXT);
   lv_obj_set_flex_grow(g_bud_name, 1);
   lv_label_set_long_mode(g_bud_name, LV_LABEL_LONG_DOT);   // a long name doesn't push the mood off
@@ -1239,6 +1250,7 @@ static void build_buddy() {
   lv_obj_add_event_cb(g_fish_big, buddy_next_cb, LV_EVENT_CLICKED, NULL);
 
   make_nav(g_buddy, 0);
+  g_bud_nav = lv_obj_get_child(g_buddy, -1);
 }
 
 // Every second: what the fish feels and says (both fish), from the same snapshot as Home.
@@ -1257,6 +1269,197 @@ static void refresh_buddy(const Snapshot& s) {
   if (!first && g_bud.mood != before) g_bud_line = 0;   // something new to say first
   set_fish_mood(g_fish_home, g_bud.mood);
   if (lv_screen_active() == g_buddy || first) buddy_show();
+}
+
+// ---------- kid mode ----------
+// With a PIN set (kidlock.h), the screen shows only the fish buddy: no back button, no nav
+// bar. A grown-up taps the settings button there and enters the PIN; the whole UI is then
+// open until "Lock now" (Settings), or 5 minutes without a touch. The PIN is chosen on the
+// screen (Settings, "Kid mode"); a forgotten one is turned off from the phone page.
+static const uint32_t KID_RELOCK_MS = 5 * 60 * 1000;
+static bool g_kid_locked = false;
+static int  g_kid_seen = -1;   // api_kid_mode() at the last tick; -1 before the first
+
+static void show_if(lv_obj_t* o, bool on) {
+  if (on) lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
+  else lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void kid_apply() {
+  show_if(g_bud_back, !g_kid_locked);
+  show_if(g_bud_nav, !g_kid_locked);
+  show_if(g_bud_adult, g_kid_locked);
+  if (g_kid_locked && lv_screen_active() != g_buddy) {
+    g_bud_line = 0;
+    buddy_show();
+    lv_screen_load(g_buddy);
+  }
+}
+
+static void kid_lock() {
+  g_kid_locked = true;
+  kid_apply();
+}
+
+// The PIN pad: to unlock, or to choose a PIN (twice).
+enum PinMode { PIN_UNLOCK, PIN_NEW, PIN_AGAIN };
+static lv_obj_t *g_pin, *g_pin_title, *g_pin_dots, *g_pin_msg;
+static PinMode g_pin_mode = PIN_UNLOCK;
+static char    g_pin_buf[KidLock::PIN_LEN + 1], g_pin_first[KidLock::PIN_LEN + 1];
+
+static void pin_show(const char* msg, lv_color_t c) {
+  char dots[16] = "";
+  size_t n = strlen(g_pin_buf);
+  for (size_t i = 0; i < KidLock::PIN_LEN; i++) strcat(dots, i < n ? "* " : "- ");
+  dots[strlen(dots) - 1] = 0;
+  set_text(g_pin_dots, dots);
+  if (msg) {
+    set_text(g_pin_msg, msg);
+    lv_obj_set_style_text_color(g_pin_msg, c, 0);
+  }
+}
+
+static void pin_open(PinMode m) {
+  g_pin_mode = m;
+  g_pin_buf[0] = 0;
+  set_text(g_pin_title, m == PIN_UNLOCK ? "Grown-ups: enter the PIN"
+                       : m == PIN_NEW  ? "Kid mode: choose a 4-digit PIN"
+                                       : "Enter the same PIN again");
+  pin_show(m == PIN_UNLOCK ? "" : "Kid mode shows only the fish. The PIN opens everything else.", C_MUTED);
+  lv_screen_load(g_pin);
+}
+
+static void pin_adult_cb(lv_event_t*) { pin_open(PIN_UNLOCK); }
+
+static void pin_submit() {
+  if (g_pin_mode == PIN_UNLOCK) {
+    KidTry r = api_kid_try(g_pin_buf);
+    g_pin_buf[0] = 0;
+    if (r == KID_OK) {
+      g_kid_locked = false;
+      kid_apply();
+      lv_screen_load(g_home);
+      return;
+    }
+    char msg[64];
+    if (r == KID_WAIT) snprintf(msg, sizeof msg, "Too many tries. Wait %u s.", (unsigned)api_kid_wait_s());
+    else snprintf(msg, sizeof msg, "%s", r == KID_BUSY ? "Busy, try again." : "That's not the PIN.");
+    pin_show(msg, C_ALERT);
+  } else if (g_pin_mode == PIN_NEW) {
+    snprintf(g_pin_first, sizeof g_pin_first, "%s", g_pin_buf);
+    g_pin_mode = PIN_AGAIN;
+    g_pin_buf[0] = 0;
+    set_text(g_pin_title, "Enter the same PIN again");
+    pin_show("", C_MUTED);
+  } else if (!strcmp(g_pin_buf, g_pin_first)) {
+    api_kid_set(g_pin_first);
+    memset(g_pin_first, 0, sizeof g_pin_first);
+    g_pin_buf[0] = 0;
+    g_kid_seen = 1;
+    kid_lock();
+  } else {
+    g_pin_mode = PIN_NEW;
+    g_pin_buf[0] = 0;
+    set_text(g_pin_title, "Kid mode: choose a 4-digit PIN");
+    pin_show("They didn't match. Choose one again.", C_ALERT);
+  }
+}
+
+static void pin_key_cb(lv_event_t* e) {
+  const char* k = (const char*)lv_event_get_user_data(e);
+  size_t n = strlen(g_pin_buf);
+  if (!strcmp(k, "Cancel")) {
+    g_pin_buf[0] = 0;
+    if (g_pin_mode == PIN_UNLOCK) lv_screen_load(g_buddy);
+    else { refresh_settings(); lv_screen_load(g_settings); }
+    return;
+  }
+  if (!strcmp(k, "Del")) {
+    if (n) g_pin_buf[n - 1] = 0;
+    pin_show(nullptr, C_MUTED);
+    return;
+  }
+  if (n >= KidLock::PIN_LEN) return;
+  g_pin_buf[n] = k[0];
+  g_pin_buf[n + 1] = 0;
+  pin_show(nullptr, C_MUTED);
+  if (n + 1 == KidLock::PIN_LEN) pin_submit();
+}
+
+static void build_pin() {
+  g_pin = make_screen();
+  lv_obj_set_flex_align(g_pin, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  g_pin_title = make_label(g_pin, "", &lv_font_montserrat_16, C_TEXT);
+  g_pin_dots = make_label(g_pin, "", &lv_font_montserrat_48, C_TEXT);
+  g_pin_msg = make_label(g_pin, "", &lv_font_montserrat_12, C_MUTED);
+  lv_obj_set_width(g_pin_msg, LV_PCT(100));
+  lv_label_set_long_mode(g_pin_msg, LV_LABEL_LONG_WRAP);
+  lv_obj_set_style_text_align(g_pin_msg, LV_TEXT_ALIGN_CENTER, 0);
+
+  lv_obj_t* pad = lv_obj_create(g_pin);
+  lv_obj_remove_style_all(pad);
+  lv_obj_remove_flag(pad, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_set_size(pad, LV_PCT(100), LV_SIZE_CONTENT);
+  lv_obj_set_flex_flow(pad, LV_FLEX_FLOW_ROW_WRAP);
+  lv_obj_set_style_pad_row(pad, 8, 0);
+  lv_obj_set_style_pad_column(pad, 8, 0);
+  static const char* const KEYS[12] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "Cancel", "0", "Del"};
+  for (const char* k : KEYS) {
+    bool digit = k[0] >= '0' && k[0] <= '9';
+    lv_obj_t* b = make_button(pad, k, digit ? &lv_font_montserrat_24 : &lv_font_montserrat_14,
+                              C_CHIP, digit ? C_TEXT : C_MUTED, 96, 64);
+    lv_obj_add_event_cb(b, pin_key_cb, LV_EVENT_CLICKED, (void*)k);
+  }
+}
+
+// Settings' title row: "Kid mode" (choose a PIN), or "Lock now" and "Turn off" once it's on.
+static lv_obj_t *g_kid_btn, *g_kid_btn_lbl, *g_kid_off;
+
+static void kid_btn_cb(lv_event_t*) {
+  if (api_kid_mode()) kid_lock();
+  else pin_open(PIN_NEW);
+}
+
+static void kid_off_cb(lv_event_t*) {
+  api_kid_clear();
+  g_kid_seen = 0;
+  g_kid_locked = false;
+  kid_apply();
+  refresh_settings();
+}
+
+static void refresh_kid_buttons() {
+  bool on = api_kid_mode();
+  set_text(g_kid_btn_lbl, on ? "Lock now" : "Kid mode");
+  show_if(g_kid_off, on);
+}
+
+static void make_kid_buttons(lv_obj_t* row) {
+  lv_obj_t* box = lv_obj_create(row);
+  lv_obj_remove_style_all(box);
+  lv_obj_remove_flag(box, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_set_size(box, LV_SIZE_CONTENT, LV_PCT(100));
+  lv_obj_set_flex_flow(box, LV_FLEX_FLOW_ROW);
+  lv_obj_set_style_pad_column(box, 6, 0);
+  g_kid_off = make_button(box, "Turn off", &lv_font_montserrat_12, C_CHIP, C_ALERT, 72, 24);
+  lv_obj_add_event_cb(g_kid_off, kid_off_cb, LV_EVENT_CLICKED, NULL);
+  g_kid_btn = make_button(box, "Kid mode", &lv_font_montserrat_12, C_CHIP, C_TEXT, 80, 24);
+  g_kid_btn_lbl = lv_obj_get_child(g_kid_btn, 0);
+  lv_obj_add_event_cb(g_kid_btn, kid_btn_cb, LV_EVENT_CLICKED, NULL);
+  lv_obj_add_flag(g_kid_off, LV_OBJ_FLAG_HIDDEN);
+}
+
+// Every second: lock at boot and when it's turned on, unlock when a phone turned it off,
+// lock again after a while without a touch.
+static void refresh_kid() {
+  bool on = api_kid_mode();
+  if (g_kid_seen != (int)on) {
+    g_kid_locked = on;
+    g_kid_seen = on;
+    kid_apply();
+    if (lv_screen_active() == g_settings) refresh_settings();
+  }
+  if (on && !g_kid_locked && lv_display_get_inactive_time(NULL) > KID_RELOCK_MS) kid_lock();
 }
 
 // ---------- firmware update overlay ----------
@@ -1301,6 +1504,7 @@ static void tick_cb(lv_timer_t*) {
   refresh_update_overlay(s);
   refresh_home(s);
   refresh_buddy(s);
+  refresh_kid();
   if (lv_screen_active() == g_settings) refresh_settings();
   // Trends: redraw every minute (ages move on, a phone may have logged one).
   if (lv_screen_active() == g_trends && !g_tr_waiting && lv_tick_elaps(g_tr_asked_at) > 60000) trends_request();
@@ -1332,6 +1536,7 @@ void ui_init() {
   build_settings();
   build_trends();
   build_buddy();
+  build_pin();
   build_update_overlay();
   lv_screen_load(g_home);
   lv_timer_create(tick_cb, 1000, NULL);

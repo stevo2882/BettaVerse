@@ -156,4 +156,13 @@ Values outside "plausible" are rejected as typos or sensor glitches.
    else. The fish is drawn with LVGL shapes, no images, and doesn't move. Its name is
    `FISH_NAME` (`config.h`, default "Bubbles"); naming it from the phone is a later step.
 
+16. **Kid mode** (built; simulator and host tests): with a PIN set, the screen shows only
+   the fish buddy (no back button, no nav bar) until a grown-up taps the settings button on
+   it and enters the PIN. Then everything is open until "Lock now" (Settings) or 5 minutes
+   without a touch. The PIN (4 digits) is chosen twice on the screen (Settings, "Kid mode").
+   `kidlock.cpp` (portable, host-tested) keeps a salted hash in flash (`kid.txt`, next to
+   `auth.txt`) and makes 5 wrong PINs in a row wait a minute; a damaged file keeps kid mode
+   on. Forgotten? The phone page turns it off (`POST /api/kid-mode`, device password if
+   set). It keeps young kids out of the log and settings; 4 digits are no security.
+
 Later: more sensors.

@@ -183,6 +183,7 @@ static std::string status_json(WebEnv& env) {
   st["card"] = CARD[where];
   doc["wifi_setup"] = env.save_wifi != nullptr;
   doc["password_set"] = env.auth && env.auth->is_set();
+  doc["kid_mode"] = env.kid && env.kid->on();
   doc["updates"] = env.update != nullptr;
   if (env.firmware) doc["firmware"] = env.firmware;
   else doc["firmware"] = nullptr;
@@ -284,6 +285,25 @@ static void post_password(const WebRequest& req, WebEnv& env, WebResponse* res) 
   ok_token(res, env.auth->token());
 }
 
+// ---- kid mode (kidlock.h) ----
+
+// {"on": false}: kid mode off, for a forgotten PIN. It's only turned on on the screen,
+// where the PIN is chosen. Needs the device password's token if one is set.
+static void post_kid_mode(const WebRequest& req, WebEnv& env, WebResponse* res) {
+  if (!env.kid) return error(res, 404, "kid mode isn't available here");
+  JsonDocument doc;
+  if (deserializeJson(doc, req.body) || !doc.is<JsonObject>() || !doc["on"].is<bool>())
+    return error(res, 400, "expected {\"on\": false}");
+  if (doc["on"].as<bool>()) return error(res, 400, "kid mode is turned on on the screen, where its PIN is chosen");
+  if (!env.kid->clear()) return error(res, 503, "storage error: kid mode not turned off");
+  JsonDocument ok;
+  ok["ok"] = true;
+  ok["kid_mode"] = false;
+  std::string out;
+  serializeJson(ok, out);
+  json(res, 200, out);
+}
+
 // ---- firmware updates (fw_update.h) ----
 
 bool web_update_allowed(const WebRequest& req, const WebEnv& env, WebResponse* res) {
@@ -371,13 +391,14 @@ void web_handle(const WebRequest& req, WebEnv& env, WebResponse* res) {
   // WebServer turns it into form fields. Refused here, so the board, the simulator and the
   // tests agree, with a message that says what to send (#50).
   bool reads_body = post && (p == "/api/readings" || p == "/api/import" || p == "/api/care-events" ||
-                             p == "/api/void" || p == "/api/wifi" || p == "/api/login" || p == "/api/password");
+                             p == "/api/void" || p == "/api/wifi" || p == "/api/login" || p == "/api/password" ||
+                             p == "/api/kid-mode");
   if (reads_body && form_encoded(req.type))
     return error(res, 415, "send the body as JSON with Content-Type: application/json (for /api/import, the CSV "
                            "with text/csv); a form-encoded body (curl -d without -H) can't be read");
   bool needs_password = post && (p == "/api/readings" || p == "/api/import" || p == "/api/care-events" ||
                                  p == "/api/void" || p == "/api/wifi" || p == "/api/password" ||
-                                 p == "/api/update");
+                                 p == "/api/update" || p == "/api/kid-mode");
   if (needs_password && !authorized(req, env)) return error(res, 401, "password needed: log in first");
   if (p == "/api/readings" && post) return post_reading(req, env, res);
   if (p == "/api/import" && post) return post_import(req, env, res);
@@ -397,10 +418,11 @@ void web_handle(const WebRequest& req, WebEnv& env, WebResponse* res) {
   if (p == "/api/login" && post) return post_login(req, env, res);
   if (p == "/api/password" && post) return post_password(req, env, res);
   if (p == "/api/update" && post) return post_update(req, env, res);
+  if (p == "/api/kid-mode" && post) return post_kid_mode(req, env, res);
 
   static const char* known[] = {"/api/summary", "/api/metrics", "/api/status", "/api/readings", "/api/trend", "/api/import",
                                 "/api/care-events", "/api/void", "/api/export.csv", "/api/wifi/scan", "/api/wifi",
-                                "/api/login", "/api/password", "/api/update"};
+                                "/api/login", "/api/password", "/api/update", "/api/kid-mode"};
   for (const char* k : known)
     if (p == k) return error(res, 405, "method not allowed");
   // Captive portal: on the setup hotspot, any other page (phones probe a few) opens setup.
