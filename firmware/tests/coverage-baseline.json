@@ -36,6 +36,10 @@
     "card.cpp": {
       "lines": 97.3,
       "branches": 81.4
+    },
+    "buddy.cpp": {
+      "lines": 100,
+      "branches": 95.2
     }
   }
 }

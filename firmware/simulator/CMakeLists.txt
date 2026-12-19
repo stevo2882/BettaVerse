@@ -39,6 +39,7 @@ add_executable(aquarium_sim
   sim_api.cpp
   sim_http.cpp
   ${FW_DIR}/ui.cpp
+  ${FW_DIR}/buddy.cpp
   ${FW_DIR}/web_api.cpp
   ${FW_DIR}/api_json.cpp
   ${FW_DIR}/metrics.cpp

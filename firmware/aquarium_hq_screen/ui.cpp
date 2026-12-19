@@ -1,5 +1,6 @@
 #include "ui.h"
 #include "api.h"
+#include "buddy.h"
 #include "metrics.h"
 #include <lvgl.h>
 #include <math.h>
@@ -103,15 +104,211 @@ static void status_look(const char* st, lv_color_t* col, const char** txt) {
   else                             { *col = C_MUTED; *txt = "No data"; }
 }
 
+// ---------- fish buddy: drawing ----------
+// The betta is drawn with shapes (no image files), at any size: on Home, small in the
+// temperature card, and big on its own screen. Units: a 100 x 62 box, head on the left.
+// Static: the face changes with the mood (buddy.h), nothing moves.
+#define C_FISH_BODY     lv_color_hex(0x3b78d8)
+#define C_FISH_FIN      lv_color_hex(0xd8508f)
+#define C_FISH_FIN2     lv_color_hex(0xf28bbd)
+#define C_FISH_PALE     lv_color_hex(0x7d8ea3)
+#define C_FISH_PALEFIN  lv_color_hex(0xa3889a)
+#define C_FISH_PALEFIN2 lv_color_hex(0xbfa9b6)
+#define C_FISH_INK      lv_color_hex(0x0f1720)
+#define C_FISH_EYE      lv_color_hex(0xffffff)
+#define C_FISH_FOOD     lv_color_hex(0xc08a4a)
+#define C_FISH_BUBBLE   lv_color_hex(0x9fd3ff)
+
+struct FishPen { lv_layer_t* layer; float x0, y0, s; };
+static int32_t fx(const FishPen& p, float u) { return (int32_t)lroundf(p.x0 + u * p.s); }
+static int32_t fy(const FishPen& p, float v) { return (int32_t)lroundf(p.y0 + v * p.s); }
+static int32_t fw(const FishPen& p, float w) {
+  int32_t r = (int32_t)lroundf(w * p.s);
+  return r < 1 ? 1 : r;
+}
+
+static void fish_tri(const FishPen& p, lv_color_t c, float ax, float ay, float bx, float by, float cx, float cy) {
+  lv_draw_triangle_dsc_t d;
+  lv_draw_triangle_dsc_init(&d);
+  d.bg_color = c;
+  d.bg_opa = LV_OPA_COVER;
+  d.p[0].x = fx(p, ax); d.p[0].y = fy(p, ay);
+  d.p[1].x = fx(p, bx); d.p[1].y = fy(p, by);
+  d.p[2].x = fx(p, cx); d.p[2].y = fy(p, cy);
+  lv_draw_triangle(p.layer, &d);
+}
+
+// An oval (a pill when it's long), filled, or just an outline (ring > 0).
+static void fish_oval(const FishPen& p, lv_color_t c, float cx, float cy, float rx, float ry, float ring = 0) {
+  lv_draw_rect_dsc_t d;
+  lv_draw_rect_dsc_init(&d);
+  d.radius = LV_RADIUS_CIRCLE;
+  if (ring > 0) {
+    d.bg_opa = LV_OPA_TRANSP;
+    d.border_color = c;
+    d.border_width = fw(p, ring);
+    d.border_opa = LV_OPA_COVER;
+  } else {
+    d.bg_color = c;
+    d.bg_opa = LV_OPA_COVER;
+  }
+  lv_area_t a = {fx(p, cx - rx), fy(p, cy - ry), fx(p, cx + rx), fy(p, cy + ry)};
+  lv_draw_rect(p.layer, &d, &a);
+}
+
+static void fish_box(const FishPen& p, lv_color_t c, float x1, float y1, float x2, float y2) {
+  lv_draw_rect_dsc_t d;
+  lv_draw_rect_dsc_init(&d);
+  d.bg_color = c;
+  d.bg_opa = LV_OPA_COVER;
+  lv_area_t a = {fx(p, x1), fy(p, y1), fx(p, x2), fy(p, y2)};
+  lv_draw_rect(p.layer, &d, &a);
+}
+
+// An arc around (cx, cy): angles in degrees, 0 to the right, 90 down.
+static void fish_arc(const FishPen& p, lv_color_t c, float cx, float cy, float r, int a0, int a1, float w) {
+  lv_draw_arc_dsc_t d;
+  lv_draw_arc_dsc_init(&d);
+  d.color = c;
+  d.width = fw(p, w);
+  d.rounded = 1;
+  d.center.x = fx(p, cx);
+  d.center.y = fy(p, cy);
+  d.radius = (uint16_t)fw(p, r);
+  d.start_angle = a0;
+  d.end_angle = a1;
+  lv_draw_arc(p.layer, &d);
+}
+
+static void fish_line(const FishPen& p, lv_color_t c, float x1, float y1, float x2, float y2, float w) {
+  lv_draw_line_dsc_t d;
+  lv_draw_line_dsc_init(&d);
+  d.color = c;
+  d.width = fw(p, w);
+  d.round_start = d.round_end = 1;
+  d.p1.x = fx(p, x1); d.p1.y = fy(p, y1);
+  d.p2.x = fx(p, x2); d.p2.y = fy(p, y2);
+  lv_draw_line(p.layer, &d);
+}
+
+static void fish_text(const FishPen& p, const char* txt, lv_color_t c, float x, float y) {
+  lv_draw_label_dsc_t d;
+  lv_draw_label_dsc_init(&d);
+  d.text = txt;
+  d.color = c;
+  d.font = p.s >= 2 ? &lv_font_montserrat_24 : p.s >= 1.2f ? &lv_font_montserrat_16 : &lv_font_montserrat_12;
+  int32_t h = lv_font_get_line_height(d.font);
+  lv_area_t a = {fx(p, x), fy(p, y), fx(p, x) + h * 3, fy(p, y) + h};
+  lv_draw_label(p.layer, &d, &a);
+}
+
+static void draw_fish(lv_layer_t* layer, const lv_area_t& area, Mood mood) {
+  float w = (float)lv_area_get_width(&area), h = (float)lv_area_get_height(&area);
+  FishPen p;
+  p.layer = layer;
+  p.s = w / 100.0f < h / 62.0f ? w / 100.0f : h / 62.0f;
+  p.x0 = area.x1 + (w - 100.0f * p.s) / 2;
+  p.y0 = area.y1 + (h - 62.0f * p.s) / 2 + 2 * p.s;   // units y -2..60
+
+  bool pale = mood == MOOD_SICK;
+  lv_color_t body = pale ? C_FISH_PALE : C_FISH_BODY;
+  lv_color_t fin  = pale ? C_FISH_PALEFIN : C_FISH_FIN;
+  lv_color_t fin2 = pale ? C_FISH_PALEFIN2 : C_FISH_FIN2;
+
+  // Long flowing tail and fins, then the body over their roots.
+  fish_tri(p, fin, 58, 30, 99, 0, 92, 30);
+  fish_tri(p, fin, 58, 30, 92, 30, 99, 60);
+  fish_tri(p, fin2, 60, 30, 90, 10, 88, 30);
+  fish_tri(p, fin2, 60, 30, 88, 30, 90, 50);
+  fish_tri(p, fin, 26, 20, 50, 1, 68, 26);
+  fish_tri(p, fin, 28, 40, 58, 60, 70, 34);
+  fish_oval(p, body, 30, 30, 24, 14);          // head and belly
+  fish_tri(p, body, 36, 16.5f, 36, 43.5f, 70, 30);   // tapering to the tail
+
+  // Eye
+  if (mood == MOOD_SLEEPY) {
+    fish_arc(p, C_FISH_INK, 23, 25, 4.5f, 20, 160, 1.6f);   // closed
+  } else {
+    fish_oval(p, C_FISH_EYE, 23, 26, 5.5f, 5.5f);
+    fish_oval(p, C_FISH_INK, 22, 26.5f, 3, 3);
+    if (pale) fish_box(p, body, 16, 19.5f, 30, 25.5f);       // droopy lid
+    if (mood == MOOD_WORRIED) fish_line(p, C_FISH_INK, 17, 17.5f, 29, 19.5f, 1.6f);
+  }
+
+  // Mouth
+  if (mood == MOOD_HUNGRY) {
+    fish_oval(p, C_FISH_INK, 12.5f, 34, 3, 3.5f);   // open, waiting for food
+    fish_oval(p, C_FISH_FOOD, 2.5f, 26, 2.2f, 2.2f);
+    fish_oval(p, C_FISH_FOOD, 4, 41, 2, 2);
+  } else if (mood == MOOD_SICK || mood == MOOD_WORRIED) {
+    fish_arc(p, C_FISH_INK, 15, 39, 5, 215, 325, 1.6f);   // frown
+  } else if (mood == MOOD_SLEEPY || mood == MOOD_CURIOUS) {
+    fish_oval(p, C_FISH_INK, 13, 34, 1.8f, 1.8f);          // small "o"
+  } else {
+    fish_arc(p, C_FISH_INK, 15, 30, 5, 35, 145, 1.6f);     // smile
+  }
+
+  // Extras
+  if (mood == MOOD_HAPPY) {
+    fish_oval(p, C_FISH_BUBBLE, 7, 13, 2.6f, 2.6f, 0.8f);
+    fish_oval(p, C_FISH_BUBBLE, 3, 4, 1.8f, 1.8f, 0.8f);
+  } else if (mood == MOOD_SLEEPY) {
+    fish_text(p, "z Z", C_TEXT, 4, 0);
+  } else if (mood == MOOD_CURIOUS) {
+    fish_text(p, "?", C_TEXT, 2, 2);
+  }
+}
+
+static void fish_draw_cb(lv_event_t* e) {
+  lv_obj_t* o = (lv_obj_t*)lv_event_get_current_target(e);
+  lv_area_t a;
+  lv_obj_get_coords(o, &a);
+  draw_fish(lv_event_get_layer(e), a, (Mood)(intptr_t)lv_obj_get_user_data(o));
+}
+
+static lv_obj_t* make_fish(lv_obj_t* parent, int w, int h, Mood mood) {
+  lv_obj_t* f = lv_obj_create(parent);
+  lv_obj_remove_style_all(f);
+  lv_obj_remove_flag(f, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_add_flag(f, LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_size(f, w, h);
+  lv_obj_set_user_data(f, (void*)(intptr_t)mood);
+  lv_obj_add_event_cb(f, fish_draw_cb, LV_EVENT_DRAW_MAIN, NULL);
+  return f;
+}
+
+static void set_fish_mood(lv_obj_t* f, Mood m) {
+  if ((Mood)(intptr_t)lv_obj_get_user_data(f) == m) return;
+  lv_obj_set_user_data(f, (void*)(intptr_t)m);
+  lv_obj_invalidate(f);
+}
+
+static lv_color_t mood_color(Mood m) {
+  switch (m) {
+    case MOOD_HAPPY:   return C_OK;
+    case MOOD_WORRIED: return C_WARN;
+    case MOOD_SICK:    return C_ALERT;
+    case MOOD_HUNGRY:  return C_WARN;
+    case MOOD_SLEEPY:  return lv_color_hex(0xa99cf0);
+    case MOOD_CURIOUS: return C_TEXT;
+  }
+  return C_TEXT;
+}
+
 // ---------- Home ----------
 struct Tile { lv_obj_t *box, *value, *status, *meta; };
 static Tile g_tile[M_COUNT];
 static lv_obj_t *g_temp_bar, *g_wifi, *g_change, *g_net;
+static lv_obj_t *g_fish_home;   // the fish buddy, in the temperature card: tap it for its screen
+static const int FISH_W = 86, FISH_H = 54;   // ends above the temperature bar
+// The widest temperature that leaves the fish room: the card's 284 px inside, less the fish.
+static const int32_t FISH_ROOM = 284 - FISH_W - 6;
 static const char* TEMP_EMPTY_META = "68 - 90 F scale";   // the bar's range, while there's no temperature
 
 
 static void refresh_settings();
 static void trends_request();
+static void buddy_open_cb(lv_event_t*);
 
 static void nav_cb(lv_event_t* e) {
   int idx = (int)(intptr_t)lv_event_get_user_data(e);
@@ -182,6 +379,12 @@ static void build_home() {
   lv_obj_set_style_bg_color(g_temp_bar, C_TRACK, LV_PART_MAIN);
   lv_obj_set_style_bg_color(g_temp_bar, C_MUTED, LV_PART_INDICATOR);
   g_tile[M_TEMP].meta = make_label(hero, TEMP_EMPTY_META, &lv_font_montserrat_12, C_MUTED);
+  // The fish buddy, right of the temperature (the card's last child: the simulator's
+  // AQUARIUM_SCREEN=buddy taps it).
+  g_fish_home = make_fish(hero, FISH_W, FISH_H, MOOD_CURIOUS);
+  lv_obj_add_flag(g_fish_home, LV_OBJ_FLAG_FLOATING);
+  lv_obj_align(g_fish_home, LV_ALIGN_TOP_RIGHT, 0, 14);
+  lv_obj_add_event_cb(g_fish_home, buddy_open_cb, LV_EVENT_CLICKED, NULL);
 
   // 2x2 water-test tiles
   lv_obj_t* grid = lv_obj_create(g_home);
@@ -283,6 +486,13 @@ static void refresh_home(const Snapshot& s) {
   uint32_t extra = s.have_data ? lv_tick_elaps(s.fetched_ms) / 1000 : 0;
   for (int i = 0; i < M_COUNT; i++) apply_metric(i, s.m[i], extra);
   apply_probe(s, extra);
+  // The fish makes room for a long temperature ("100.5 °F").
+  const char* tv = lv_label_get_text(g_tile[M_TEMP].value);
+  bool room = lv_text_get_width(tv, (uint32_t)strlen(tv), &lv_font_montserrat_48, 0) <= FISH_ROOM;
+  if (room == lv_obj_has_flag(g_fish_home, LV_OBJ_FLAG_HIDDEN)) {
+    if (room) lv_obj_remove_flag(g_fish_home, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(g_fish_home, LV_OBJ_FLAG_HIDDEN);
+  }
 
   // Local time (once NTP has set the clock), then the status: storage problems matter
   // most; Wi-Fi is optional (only phones and the clock need it).
@@ -967,6 +1177,88 @@ static void build_settings() {
   make_nav(g_settings, 3);
 }
 
+// ---------- fish buddy: its screen ----------
+// The fish, big, with what it says in a speech card. Tapping the fish shows the next line.
+static lv_obj_t *g_buddy, *g_fish_big, *g_bud_name, *g_bud_mood, *g_bud_card, *g_bud_say, *g_bud_more;
+static Buddy g_bud;
+static int   g_bud_line = 0;
+
+static void buddy_show() {
+  if (g_bud.n == 0) return;
+  if (g_bud_line >= g_bud.n) g_bud_line = 0;
+  lv_color_t c = mood_color(g_bud.mood);
+  set_text(g_bud_name, api_fish_name());
+  set_text(g_bud_mood, mood_name(g_bud.mood));
+  lv_obj_set_style_text_color(g_bud_mood, c, 0);
+  lv_obj_set_style_border_color(g_bud_card, c, 0);
+  set_text(g_bud_say, g_bud.line[g_bud_line]);
+  set_text(g_bud_more, g_bud.n > 1 ? "Tap me to hear more!" : "");
+  set_fish_mood(g_fish_big, g_bud.mood);
+}
+
+static void buddy_open_cb(lv_event_t*) {
+  g_bud_line = 0;
+  buddy_show();
+  lv_screen_load(g_buddy);
+}
+
+static void buddy_next_cb(lv_event_t*) {
+  if (g_bud.n == 0) return;
+  g_bud_line = (g_bud_line + 1) % g_bud.n;
+  buddy_show();
+}
+
+static void build_buddy() {
+  g_buddy = make_screen();
+
+  lv_obj_t* hdr = lv_obj_create(g_buddy);
+  lv_obj_remove_style_all(hdr);
+  lv_obj_remove_flag(hdr, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_set_size(hdr, LV_PCT(100), 36);
+  lv_obj_set_flex_flow(hdr, LV_FLEX_FLOW_ROW);
+  lv_obj_set_flex_align(hdr, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_column(hdr, 10, 0);
+  lv_obj_t* back = make_button(hdr, LV_SYMBOL_LEFT, &lv_font_montserrat_16, C_CHIP, C_TEXT, 44, 36);
+  lv_obj_add_event_cb(back, back_cb, LV_EVENT_CLICKED, NULL);
+  g_bud_name = make_label(hdr, "", &lv_font_montserrat_24, C_TEXT);
+  lv_obj_set_flex_grow(g_bud_name, 1);
+  lv_label_set_long_mode(g_bud_name, LV_LABEL_LONG_DOT);   // a long name doesn't push the mood off
+  g_bud_mood = make_label(hdr, "", &lv_font_montserrat_16, C_TEXT);
+
+  g_bud_card = make_card(g_buddy, LV_PCT(100), LV_SIZE_CONTENT, 12);
+  lv_obj_set_style_border_width(g_bud_card, 2, 0);
+  lv_obj_set_style_radius(g_bud_card, 16, 0);
+  lv_obj_set_style_pad_row(g_bud_card, 6, 0);
+  g_bud_say = make_label(g_bud_card, "", &lv_font_montserrat_16, C_TEXT);
+  lv_obj_set_width(g_bud_say, LV_PCT(100));
+  lv_label_set_long_mode(g_bud_say, LV_LABEL_LONG_WRAP);
+  g_bud_more = make_label(g_bud_card, "", &lv_font_montserrat_12, C_MUTED);
+
+  g_fish_big = make_fish(g_buddy, LV_PCT(100), 100, MOOD_CURIOUS);
+  lv_obj_set_flex_grow(g_fish_big, 1);
+  lv_obj_add_event_cb(g_fish_big, buddy_next_cb, LV_EVENT_CLICKED, NULL);
+
+  make_nav(g_buddy, 0);
+}
+
+// Every second: what the fish feels and says (both fish), from the same snapshot as Home.
+static void refresh_buddy(const Snapshot& s) {
+  uint32_t extra = s.have_data ? lv_tick_elaps(s.fetched_ms) / 1000 : 0;
+  int hour = -1;
+  if (s.clock_ok) {
+    time_t t = (time_t)(s.now_epoch + extra);
+    struct tm lt;
+    localtime_r(&t, &lt);
+    hour = lt.tm_hour;
+  }
+  Mood before = g_bud.mood;
+  bool first = g_bud.n == 0;
+  buddy_read(s, api_fish_name(), hour, extra, &g_bud);
+  if (!first && g_bud.mood != before) g_bud_line = 0;   // something new to say first
+  set_fish_mood(g_fish_home, g_bud.mood);
+  if (lv_screen_active() == g_buddy || first) buddy_show();
+}
+
 // ---------- firmware update overlay ----------
 // Over every screen (LVGL's top layer) while a phone sends a firmware file, and while the
 // board restarts into it. It takes the taps too: saves wait until the update is done.
@@ -1008,6 +1300,7 @@ static void tick_cb(lv_timer_t*) {
   api_get_snapshot(&s);
   refresh_update_overlay(s);
   refresh_home(s);
+  refresh_buddy(s);
   if (lv_screen_active() == g_settings) refresh_settings();
   // Trends: redraw every minute (ages move on, a phone may have logged one).
   if (lv_screen_active() == g_trends && !g_tr_waiting && lv_tick_elaps(g_tr_asked_at) > 60000) trends_request();
@@ -1038,6 +1331,7 @@ void ui_init() {
   build_log();
   build_settings();
   build_trends();
+  build_buddy();
   build_update_overlay();
   lv_screen_load(g_home);
   lv_timer_create(tick_cb, 1000, NULL);

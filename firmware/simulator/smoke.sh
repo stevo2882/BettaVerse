@@ -86,6 +86,14 @@ done
 # readings were removed (as on the phone): shown first, then removed, it should look like
 # no temperature at all.
 shot home_temp_removed AQUARIUM_SCENARIO=ok AQUARIUM_TAPS="wait;wait;wait;wait;remove:temperature_f;wait;wait;wait;wait"
+# The fish buddy: a face per mood (buddy.h), the night one at 10 PM, and a tap on the fish
+# for its next line.
+shot buddy_ok        AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=buddy
+shot buddy_warning   AQUARIUM_SCENARIO=warning AQUARIUM_SCREEN=buddy
+shot buddy_alert     AQUARIUM_SCENARIO=alert AQUARIUM_SCREEN=buddy
+shot buddy_empty     AQUARIUM_SCENARIO=empty AQUARIUM_SCREEN=buddy AQUARIUM_FISH_NAME=Finn
+shot buddy_night     AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=buddy AQUARIUM_NOW=$((NOW + 11 * 3600))
+shot buddy_next      AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=buddy AQUARIUM_TAPS="wait;wait;wait;wait;160,300"
 shot log_ok          AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=log
 shot log_fed         AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=log AQUARIUM_TAPS="Fed"
 # Fed, two steps while the save finishes and Undo appears (the UI checks once a second), then Undo

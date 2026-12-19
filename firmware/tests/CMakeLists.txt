@@ -84,6 +84,10 @@ add_test(NAME touch COMMAND test_touch)
 fw_test(test_probe test_probe.cpp ${FW_DIR}/probe.cpp ${FW_DIR}/metrics.cpp)
 add_test(NAME probe COMMAND test_probe)
 
+# The fish buddy's mood and what it says (buddy.cpp)
+fw_test(test_buddy test_buddy.cpp ${FW_DIR}/buddy.cpp ${FW_DIR}/metrics.cpp)
+add_test(NAME buddy COMMAND test_buddy)
+
 # The device password (auth.cpp) and its hash (sha256.cpp)
 fw_test(test_auth test_auth.cpp ${FW_DIR}/auth.cpp ${FW_DIR}/sha256.cpp)
 add_test(NAME auth COMMAND test_auth)
@@ -145,13 +149,13 @@ endforeach()
 
 if(COVERAGE)
   # One profile per test process (%p), merged by tools/coverage.js.
-  set_tests_properties(api_json probe auth fw_update card store durability edges web PROPERTIES ENVIRONMENT
+  set_tests_properties(api_json probe buddy auth fw_update card store durability edges web PROPERTIES ENVIRONMENT
     "LLVM_PROFILE_FILE=${CMAKE_BINARY_DIR}/profiles/%p.profraw")
 endif()
 
 if(SANITIZE)
   # Stack traces for UB reports; leak checks where the platform has them (Linux, not Apple arm64).
-  set_tests_properties(api_json probe auth fw_update card store durability edges web fuzz_log_seeds fuzz_csv_seeds fuzz_web_seeds
+  set_tests_properties(api_json probe buddy auth fw_update card store durability edges web fuzz_log_seeds fuzz_csv_seeds fuzz_web_seeds
     PROPERTIES ENVIRONMENT
     "UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1;ASAN_OPTIONS=strict_string_checks=1:detect_stack_use_after_return=1:check_initialization_order=1;TSAN_OPTIONS=halt_on_error=1:second_deadlock_stack=1")
 endif()

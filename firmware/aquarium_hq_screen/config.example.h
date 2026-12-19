@@ -30,6 +30,8 @@
 // Phone access. Open http://HOSTNAME.local (or the IP the screen shows) on your phone.
 #define HOSTNAME    "aquarium"
 #define TANK_NAME   "Betta tank"
+// Your betta's name, for the fish buddy on the screen (letters, numbers and spaces).
+#define FISH_NAME   "Bubbles"
 // Setup hotspot, on when no home network works. The password needs 8+ characters and is
 // shown on the screen. No login on any page yet: keep Aquarium HQ on your home network.
 #define AP_SSID     "AquariumHQ"

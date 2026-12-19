@@ -7,7 +7,7 @@ analytics, if ever wanted, would be a separate project.
 ## Pieces
 | Piece | Where | Notes |
 |---|---|---|
-| Touchscreen UI | `ui.cpp`, LVGL 9, core 1 | Home, Trends, Log and Settings screens |
+| Touchscreen UI | `ui.cpp`, LVGL 9, core 1 | Home, Trends, Log and Settings screens, and the fish buddy (`buddy.cpp`) |
 | Data core | `metrics.cpp`, `store.cpp`, `api_json.cpp`, `web_api.cpp` (portable C++) | thresholds, readings/care-event log, history and export, the phone API's JSON and routes. No Arduino, LVGL or Wi-Fi, so it is unit-tested on the Mac and used by the simulator |
 | Storage | a microSD card (`/sdcard/aquarium-hq`, SPI) when one is in, else LittleFS on flash (`/littlefs`) | the store uses plain C file I/O on a base folder. `card.cpp` (portable) picks it at boot and keeps flash and card in step (roadmap 14). The device password stays in flash |
 | Data task | `api_local.cpp`, core 0 | takes saves from the UI queue and writes them, and runs the network side (`net_local.cpp`); the UI reads snapshots under a lock, falling back to the last one if the task is busy |
@@ -144,5 +144,16 @@ Values outside "plausible" are rejected as typos or sensor glitches.
    Flash's `card.txt` notes that the log moved and how far flash has been handed over (and
    flash's log size then, so most boots read nothing extra). A card pulled while running
    shows as a storage error until the next restart.
+
+15. **Fish buddy** (built; simulator and host tests): a betta drawn on Home (in the
+   temperature card) whose face shows how the tank is doing, for kids. Tapping it opens its
+   own screen: the fish big, its mood and a speech card; tapping the fish there shows the
+   next thing it says. `buddy.cpp` (portable, host-tested) reads the snapshot: an alert
+   reading makes it "Not well", a warning "Worried", then night (9 PM to 7 AM, local time,
+   only with the clock set) "Sleepy", then not fed for 12 hours "Hungry", nothing logged
+   "Hello!", else "Happy". It also asks for a water change or a water test after a week, and
+   ends with a few betta facts. Statuses come from the device (`metrics.cpp`) as everywhere
+   else. The fish is drawn with LVGL shapes, no images, and doesn't move. Its name is
+   `FISH_NAME` (`config.h`, default "Bubbles"); naming it from the phone is a later step.
 
 Later: more sensors.

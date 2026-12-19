@@ -582,6 +582,12 @@ void api_clear_password() {
   printf("[sim] device password %s\n", g_auth.clear() ? "removed" : "NOT removed");
 }
 
+// The fish buddy's name: AQUARIUM_FISH_NAME, else the board's default.
+const char* api_fish_name() {
+  const char* n = getenv("AQUARIUM_FISH_NAME");
+  return n && *n ? n : "Bubbles";
+}
+
 // Trends: computed straight away, or with AQUARIUM_TREND_DELAY_MS that long after the
 // request, as the board's data task does with a long log or a phone request in the way.
 static Trend    g_trend;
