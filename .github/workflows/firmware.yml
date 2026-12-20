@@ -10,6 +10,10 @@ on:
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+# The public repo's PRs (forks included) get a read-only token: CI only reads the code
+# and uploads artifacts.
+permissions:
+  contents: read
 jobs:
   # Project rules from CLAUDE.md (firmware/tools/lint.js) and the lint's own self-test. Seconds, no build.
   lint:
