@@ -40,7 +40,7 @@ Copy this repo's `lv_conf.board.h` there as `libraries/lv_conf.h`
 
 ## Build from the command line (same as CI)
 ```
-brew install arduino-cli
+brew install arduino-cli node
 firmware/tools/build.sh
 ```
 It builds both sketches: the app and `bringup_test` (a hardware check with no LVGL or

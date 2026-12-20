@@ -31,7 +31,9 @@ There is no cloud service, account or app to install.
 ## Getting started
 On macOS, with [Homebrew](https://brew.sh):
 ```
-brew install arduino-cli
+brew install arduino-cli node
+git clone https://github.com/stevo2882/BettaVerse.git
+cd BettaVerse
 firmware/tools/flash.sh --erase aquarium_hq_screen
 ```
 The first run downloads the toolchain (about 5 GB). `--erase` wipes the board, so use it only

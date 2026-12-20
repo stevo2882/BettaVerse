@@ -2,7 +2,7 @@
   "name": "aquarium-hq-e2e",
   "private": true,
   "description": "Dev-only tests for Aquarium HQ: the phone API through the simulator's HTTP server (Playwright), and ESLint on the phone pages' scripts. Nothing on the device needs this.",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "engines": {
     "node": ">=20.19"
   },

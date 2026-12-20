@@ -5,7 +5,7 @@ so when something fails you know which layer it is. Commands run from the repo r
 your computer (macOS is assumed). Fill in the blanks as you go.
 
 ## 0. Before the board arrives
-- [ ] `brew install arduino-cli` and run `firmware/tools/build.sh` once (installs the
+- [ ] `brew install arduino-cli node` and run `firmware/tools/build.sh` once (installs the
       pinned toolchain, ~5 GB, and proves both sketches compile).
 - [ ] Dry run in the simulator so you know what "right" looks like (see
       `firmware/simulator/README.md`): run it, open `http://localhost:8080`, log
