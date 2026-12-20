@@ -34,11 +34,17 @@ limit=""; command -v timeout >/dev/null && limit="timeout 30"   # a hung run fai
 # default timezone, US Eastern), and a fixed boot id.
 NOW=1767283200
 shots=" "   # names rendered, to spot goldens nothing renders any more
+peak=0; peak_shot=""; no_peak=""   # the most LVGL memory a shot used, for the check below
 
 render() {   # file, golden ("" = don't compare), then VAR=value settings
-  local f="$1" g="$2"; shift 2
+  local f="$1" g="$2" rc=0 mem; shift 2
   env AQUARIUM_NOW=$NOW AQUARIUM_BOOT_ID=7 "$@" AQUARIUM_GOLDEN="$g" AQUARIUM_SCREENSHOT="$f" \
-    $limit "$sim" >/dev/null 2>"$f.err"
+    $limit "$sim" >"$f.out" 2>"$f.err" || rc=$?
+  mem="$(sed -n 's/^\[sim\] LVGL memory: peak \([0-9]*\) bytes$/\1/p' "$f.out")"
+  rm -f "$f.out"
+  if [ -z "$mem" ]; then no_peak="$(basename "$f" .png)"
+  elif [ "$mem" -gt $peak ]; then peak=$mem; peak_shot="$(basename "$f" .png)"; fi
+  return $rc
 }
 
 why() {   # file, exit code: the reason a render failed, and where its stderr is kept
@@ -127,6 +133,16 @@ shot settings_armed  AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=settings AQUARIUM_TAPS
 shot settings_password_armed AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=settings AQUARIUM_PASSWORD=fishfood42 AQUARIUM_TAPS="Remove"
 shot settings_password_removed AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=settings AQUARIUM_PASSWORD=fishfood42 \
   AQUARIUM_TAPS="Remove;Tap again;wait"
+
+# regression: the fish buddy and kid mode nearly filled LVGL's 64 KB on the board, where LVGL
+# halts when it runs out. The simulator's pointers are 64-bit, so its peaks are above the
+# board's (78 KB for 54 KB); a quarter of the pool is kept for fragmentation.
+pool_kb="$(sed -n 's/^#define LV_MEM_SIZE (\([0-9]*\) \* 1024U)$/\1/p' "$here/../lv_conf.board.h")"
+pool_kb="${pool_kb:-64}"   # LVGL's default
+if [ -n "$no_peak" ] || [ $peak = 0 ]; then fail "lvgl_memory: no peak reported by ${no_peak:-any shot}"
+elif [ $peak -gt $((pool_kb * 1024 * 3 / 4)) ]; then
+  fail "lvgl_memory: $peak_shot peaks at $((peak / 1024)) KB, over 3/4 of the board's $pool_kb KB (LV_MEM_SIZE in lv_conf.board.h)"
+else say "ok    lvgl_memory: peak $((peak / 1024)) KB ($peak_shot) of the board's $pool_kb KB"; fi
 
 # Goldens that no shot renders any more (renamed or removed screens).
 for g in "$goldens"/*.png; do

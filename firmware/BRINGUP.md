@@ -69,7 +69,7 @@ The first boot formats the data partition, which can take 10-20 s with a dark sc
 **Boot log**: expect, in order
 ```
 [sys] Aquarium HQ starting (reset: ...)
-[sys] UI built: heap ... KB free (min ...), PSRAM ... KB free, LVGL ~35/64 KB ..., loop stack ... bytes never used (of 8192)
+[sys] UI built: heap ... KB free (min ...), PSRAM ... KB free, LVGL ~52/248 KB (its pool is in PSRAM) ..., loop stack ... bytes never used (of 8192)
 [store] LittleFS: 8 KB used of ~10000 KB
 [store] loaded 0 records from 0 segments (0 KB)
 ```

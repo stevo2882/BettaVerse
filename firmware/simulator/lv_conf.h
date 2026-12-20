@@ -7,8 +7,11 @@
 
 #define LV_COLOR_DEPTH 32
 
-/* Use the C library allocator: no fixed LVGL heap to outgrow on a desktop. */
-#define LV_USE_STDLIB_MALLOC  LV_STDLIB_CLIB
+/* LVGL's own allocator, as on the board, so main.cpp can report how much the UI uses
+ * (smoke.sh checks it fits the board's pool). The pool is far bigger than the board's: it
+ * also holds the SDL window's frame and the screenshots. */
+#define LV_USE_STDLIB_MALLOC  LV_STDLIB_BUILTIN
+#define LV_MEM_SIZE (32 * 1024 * 1024U)
 #define LV_USE_STDLIB_STRING  LV_STDLIB_CLIB
 #define LV_USE_STDLIB_SPRINTF LV_STDLIB_CLIB
 

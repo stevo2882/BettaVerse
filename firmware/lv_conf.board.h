@@ -9,9 +9,13 @@
 
 #define LV_COLOR_DEPTH 16          /* RGB565, what the panel takes */
 
-/* LVGL heap: the default 64 KB builtin pool. Measured in the simulator with this
- * setting (2026-12): both screens use ~35 KB, peak ~36 KB. Raise LV_MEM_SIZE or
- * switch LV_USE_STDLIB_MALLOC to LV_STDLIB_CLIB if new screens need more. */
+/* LVGL heap, in PSRAM (megabytes free there; internal RAM is for Wi-Fi and the tasks).
+ * LVGL halts when it runs out, and the default 64 KB was nearly full: 54 of 56 KB usable
+ * at its peak on the board (2026-12), without opening Trends. The simulator's smoke.sh
+ * reads LV_MEM_SIZE and fails when a screen's peak passes 3/4 of it. */
+#define LV_MEM_SIZE (256 * 1024U)
+#define LV_MEM_POOL_INCLUDE <esp32-hal-psram.h>
+#define LV_MEM_POOL_ALLOC ps_malloc
 
 #define LV_USE_OS LV_OS_NONE       /* LVGL only runs on the Arduino loop task */
 #define LV_DEF_REFR_PERIOD 33
