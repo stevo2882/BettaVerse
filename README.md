@@ -61,3 +61,6 @@ still view the readings. The setup hotspot's default password is public: change 
 | [`CLAUDE.md`](CLAUDE.md) | Development guide: commands, tests and project rules |
 
 The thresholds are general guidance for bettas, not veterinary advice.
+
+## License
+[MIT](LICENSE). The libraries it builds with have their own licenses.
