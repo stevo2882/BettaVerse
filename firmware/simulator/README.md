@@ -3,7 +3,7 @@
 Runs the firmware's real `../aquarium_hq_screen/ui.cpp` in a 320x480 desktop window,
 with LVGL in FULL render mode like the panel. The mouse acts as the touchscreen.
 `sim_api.cpp` runs the firmware's real storage code (`store.cpp`, `metrics.cpp`) on a
-folder on the Mac, so saved readings persist between runs like on the board. It also
+folder on your computer, so saved readings persist between runs like on the board. It also
 serves the phone page and JSON API (the firmware's real `web_api.cpp`) at
 `http://localhost:8080`, so you can try the phone side in a browser.
 
@@ -49,7 +49,7 @@ Repeatable screenshots: a screenshot run uses virtual time (each loop step is ex
 LVGL time, with no waiting), so taps, the 0.3 s save and the capture land on the same frame on
 any machine, and it finishes in well under a second. With a scenario and `AQUARIUM_NOW`, the
 same settings give the same image byte for byte, on macOS and Linux alike. Local times are shown in the device timezone
-(`TZ` is set from it, as on the board), not the Mac's.
+(`TZ` is set from it, as on the board), not the computer's.
 
 The `ok`, `warning` and `alert` scenarios include 90 days of history for Trends (a
 reading every 2 days, temperature every 3 h, drifting to the scenario's values).

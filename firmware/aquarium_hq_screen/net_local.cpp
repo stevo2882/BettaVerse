@@ -323,7 +323,7 @@ static void update_body() {
       if (g_up.active()) g_up.finish(true);
       break;
     case RAW_ABORTED:
-      // WebServer stops here: update_done() is never called for a cut-off upload (#36).
+      // WebServer stops here: update_done() is never called for a cut-off upload.
       if (g_up.active()) g_up.finish(false);
       g_upload.aborted();
       Serial.printf("[ota] upload cut off after %u bytes: nothing installed\n", (unsigned)g_up.received());
@@ -368,7 +368,7 @@ static void handle_request() {
   }
   if (g_server.hasArg("plain")) req.body = g_server.arg("plain").c_str();
   req.auth = g_server.header("Authorization").c_str();
-  req.type = g_server.header("Content-Type").c_str();   // a form-encoded body never arrives (#50)
+  req.type = g_server.header("Content-Type").c_str();   // a form-encoded body never arrives
 
   WebEnv env;
   fill_env(&env);

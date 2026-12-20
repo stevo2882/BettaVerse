@@ -19,7 +19,7 @@ const file = (buffer, name = 'aquarium_hq_screen.ino.bin') => ({ name, mimeType:
 
 // The simulator keeps its build label after an update, like a board build whose stamp
 // didn't change: only the image id tells the new firmware from the old.
-test('regression: a good update was reported as a rollback when the build stamp didn\'t change (#37)', async ({ page }) => {
+test('regression: a good update was reported as a rollback when the build stamp didn\'t change', async ({ page }) => {
   await page.goto('/');
   await page.locator('#ufile').setInputFiles(file(image()));
   await page.locator('#uform').getByRole('button', { name: 'Update' }).click();

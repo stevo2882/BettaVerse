@@ -31,7 +31,7 @@ class FwUpdate {
   // An app image whose header says (byte 23 = 1) its last 32 bytes are the SHA-256 of the
   // rest: Arduino builds always are. That digest is the image's id: the board reads the
   // same value for the app it runs (esp_partition_get_sha256), so a page can tell the new
-  // firmware from the old one even when the build stamp didn't change (issue #37).
+  // firmware from the old one even when the build stamp didn't change.
   static const size_t HASH_FLAG_OFFSET = 23;
   static const size_t ID_HEX = 16;   // the id: the digest's first 8 bytes, as hex
 
@@ -73,7 +73,7 @@ class FwUpdate {
 // screen shows meanwhile (Snapshot.updating / update_pct). WebServer calls the route's
 // reply handler only when the whole body arrived: for a connection that drops part way it
 // reports RAW_ABORTED and stops, so aborted() must undo everything started() did, or the
-// screen stays on "Updating firmware" (issue #36). state() and pct() are read by the UI
+// screen stays on "Updating firmware". state() and pct() are read by the UI
 // core while core 0 changes them, hence volatile.
 class UpdateUpload {
  public:

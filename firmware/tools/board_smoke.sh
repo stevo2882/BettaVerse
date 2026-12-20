@@ -38,7 +38,7 @@ case "$host" in http://*|https://*) url="$host" ;; *) url="http://$host" ;; esac
 url="${url%/}"
 
 # Home network only: localhost, a *.local name, or a loopback or private IPv4 address.
-# Matched on the whole host, not a prefix: 10.example.com is a public name (#44). Only plain
+# Matched on the whole host, not a prefix: 10.example.com is a public name. Only plain
 # host[:port] is accepted, so nothing like user@host, #, ? or a bracketed address can make
 # curl or the browser go somewhere else than the name checked here.
 local_host() {   # local_host NAME: 0 if it's on the home network
@@ -98,6 +98,6 @@ if [[ $record == 1 ]]; then
     sed 's/\x1b\[[0-9;]*m//g' "$out"
     echo '```'
   } > "$file"
-  echo "board_smoke: recorded in ${file#$repo/}: tick the checklist, then commit it"
+  echo "board_smoke: recorded in ${file#$repo/}: tick the checklist (gitignored: it holds your network and readings)"
 fi
 exit "$status"

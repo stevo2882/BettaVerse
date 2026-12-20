@@ -88,7 +88,7 @@ shot() {   # name, then VAR=value settings
 for s in ok warning alert empty offline storagefail noclock setup probe probemissing updating card cardmissing; do
   shot "home_$s" AQUARIUM_SCENARIO=$s
 done
-# regression (#42): the temperature tile kept "Manual - ... ago" and its bar after its
+# regression: the temperature tile kept "Manual - ... ago" and its bar after its
 # readings were removed (as on the phone): shown first, then removed, it should look like
 # no temperature at all.
 shot home_temp_removed AQUARIUM_SCENARIO=ok AQUARIUM_TAPS="wait;wait;wait;wait;remove:temperature_f;wait;wait;wait;wait"
@@ -117,10 +117,10 @@ shot trends_ok       AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=trends
 shot trends_temp_90d AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=trends AQUARIUM_TAPS="Temp;90 days"
 shot trends_warning  AQUARIUM_SCENARIO=warning AQUARIUM_SCREEN=trends AQUARIUM_TAPS="NO3"
 shot trends_empty    AQUARIUM_SCENARIO=empty AQUARIUM_SCREEN=trends
-# regression (#43): with the answer late, as on a board with a long log, coming back to
+# regression: with the answer late, as on a board with a long log, coming back to
 # Trends after a save drew the previous answer ("Latest 7.0, 2 h ago"), not the new one.
 # Trends, Log (nav at 200,455), save pH, back (30,26), Trends (120,455).
-# regression (#49): ammonia is OK only at 0 ppm, so its OK band had no height: 0 ppm
+# regression: ammonia is OK only at 0 ppm, so its OK band had no height: 0 ppm
 # readings (ok) sat on an all-warning chart, on the bottom edge over the "0.00 ppm" label.
 shot trends_ammonia AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=trends AQUARIUM_TAPS="wait;NH3;wait;wait"
 shot trends_after_save AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=trends AQUARIUM_TREND_DELAY_MS=200 \

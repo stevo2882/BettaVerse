@@ -1,13 +1,12 @@
 # Aquarium HQ
 
 Betta tank monitoring that runs entirely on one ESP32-S3 touchscreen (Guition JC3248W535,
-Arduino framework, LVGL 9). **The Guition is the computer:** no server, Pi or always-on PC.
+Arduino framework, LVGL 9). **Everything runs on the board;** there is no server.
 It stores its own data (microSD card, or LittleFS on flash without one) and serves phones over Wi-Fi (HTTP + JSON).
-Design and phased roadmap: `docs/architecture.md`. Every reading keeps `source_type`
+Design: `docs/architecture.md`. Every reading keeps `source_type`
 (sensor / manual / import), `source_id`, a timestamp, unit and status.
 
-Python is allowed only for optional Mac-side tools (analysis, scripts), never as something
-Aquarium HQ needs to run. Don't reintroduce a backend server.
+Don't add a server or anything else Aquarium HQ would need to run off the board.
 
 ## Commands
 - UI simulator (runs the firmware's real `ui.cpp` in an SDL window):
@@ -60,7 +59,8 @@ Aquarium HQ needs to run. Don't reintroduce a backend server.
   [--writes] [--record] [host]` (default `aquarium.local`; local hosts only). Read-only unless `--writes`,
   which saves, retries and removes one reading and one care event (`smoke-<time>`;
   `BOARD_PASSWORD=...` for a board with a device password). `--record` writes
-  `docs/test-runs/<date>-<commit>.md` with the release checklist (`docs/test-runs/TEMPLATE.md`) to tick.
+  `docs/test-runs/<date>-<commit>.md` with the release checklist (`docs/test-runs/TEMPLATE.md`) to tick;
+  records hold the network and readings, so they are gitignored: never commit one.
   Its host check (`--check-host HOST`: localhost, `*.local`, loopback or private IPv4 only) has a
   no-network test, `firmware/tools/board_smoke.test.sh` (CI's lint job).
   Its tests are `firmware/e2e/board/` (the `board` project, only when `BOARD_URL` is set).
@@ -130,12 +130,12 @@ issue saying why; never rerun until it passes.
   `fuzz/` fuzz targets and their seeds
 - `firmware/tools/` : `env.sh` (pinned versions, FQBN), `build.sh`, `flash.sh`, `board_smoke.sh` (+ `board_smoke.test.sh`), `lint.js` (+ `lint.test.js`), `coverage.js`,
   `check_bin.js` (run by `build.sh`: the built `.bin` is one updates over Wi-Fi accept)
-- `firmware/lv_conf.board.h` : the board's LVGL config; `firmware/BRINGUP.md` : day-one checklist
+- `firmware/lv_conf.board.h` : the board's LVGL config; `firmware/BRINGUP.md` : new-board checklist
 - `firmware/e2e/` : Playwright tests (`api/`, `pages/`, `journeys/`, `goldens/`; `fixtures.js` starts the
   simulator), `lint-pages.js`
 - `firmware/simulator/` : desktop harness, own `lv_conf.h`; `sim_api.cpp` runs the real store on a Mac folder,
   `sim_http.cpp` serves the real `web_api.cpp` on localhost
-- `docs/architecture.md` : design, thresholds table, roadmap; `docs/api.md` : the device's
+- `docs/architecture.md` : design, thresholds table, features; `docs/api.md` : the device's
   JSON API; `docs/contract/` : example JSON/CSV the host tests check
 
 ## Data rules

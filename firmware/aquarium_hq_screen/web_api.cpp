@@ -389,7 +389,7 @@ void web_handle(const WebRequest& req, WebEnv& env, WebResponse* res) {
   }
   // A form-encoded body (curl -d without -H) never reaches the routes on the board: its
   // WebServer turns it into form fields. Refused here, so the board, the simulator and the
-  // tests agree, with a message that says what to send (#50).
+  // tests agree, with a message that says what to send.
   bool reads_body = post && (p == "/api/readings" || p == "/api/import" || p == "/api/care-events" ||
                              p == "/api/void" || p == "/api/wifi" || p == "/api/login" || p == "/api/password" ||
                              p == "/api/kid-mode");

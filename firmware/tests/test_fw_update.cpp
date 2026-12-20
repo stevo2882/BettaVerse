@@ -233,7 +233,7 @@ TEST_CASE("fw_update: a session can be used again") {
   CHECK(g_sink.written == good);
 }
 
-TEST_CASE("regression: a good update was reported as a rollback when the build stamp didn't change (#37)") {
+TEST_CASE("regression: a good update was reported as a rollback when the build stamp didn't change") {
   // The page now tells the new firmware from the old by the image's id (its appended
   // SHA-256), which changes with any change to the code, unlike the build stamp.
   std::vector<uint8_t> v = image();
@@ -275,7 +275,7 @@ TEST_CASE("fw_update: no id for an image without a digest, or one that wasn't in
   CHECK(std::string(id) == "deadbeef01234567");
 }
 
-TEST_CASE("regression: a cut-off upload left the screen on \"Updating firmware\" (#36)") {
+TEST_CASE("regression: a cut-off upload left the screen on \"Updating firmware\"") {
   UpdateUpload u;
   u.started(true);
   u.progress(500000, 1000000);

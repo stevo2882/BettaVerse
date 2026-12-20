@@ -19,7 +19,7 @@ const problems = [];
 if (b.length < 4096 || b.length > slot) problems.push(`size ${b.length} bytes: an app slot holds ${slot}`);
 if (b[0] !== 0xe9) problems.push(`first byte 0x${b[0].toString(16)}: not an ESP app image (0xe9)`);
 if ((b[12] | (b[13] << 8)) !== 9) problems.push(`chip id ${b[12] | (b[13] << 8)}: not ESP32-S3 (9)`);
-// The image's id is its appended SHA-256 (fw_update.h, issue #37): the flag must be set and
+// The image's id is its appended SHA-256 (fw_update.h): the flag must be set and
 // the digest must match, or the phone page can't tell this build from another.
 let id = '';
 if (b[23] !== 1) problems.push('no SHA-256 appended (header byte 23): the phone page could not tell this build apart');

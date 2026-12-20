@@ -3,7 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-// Betta-friendly ranges (carried over from the old backend's thresholds.py).
+// Betta-friendly ranges.
 static const MetricSpec SPECS[M_COUNT] = {
   // key             label          unit    plausible   ok            warning
   {"temperature_f", "Temperature", "°F",  32, 120,    76, 82,       72, 86},

@@ -343,7 +343,7 @@ static void serve_trend() {
   local_unlock();
   Serial.printf("[trend] %s %u d: %u readings, %u ms\n", metric_spec(metric).key, (unsigned)(window / 86400),
                 (unsigned)t.readings, (unsigned)(millis() - t0));
-  t.request = req;   // the UI draws only the answer to its latest request (#43)
+  t.request = req;   // the UI draws only the answer to its latest request
   portENTER_CRITICAL(&g_info_mux);
   g_trend = t;
   g_trend_ready = true;

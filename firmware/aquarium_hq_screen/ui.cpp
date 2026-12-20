@@ -424,7 +424,7 @@ static void apply_metric(int i, const MetricData& d, uint32_t extra_s) {
 
   if (!d.valid) {
     lv_label_set_text(t.value, "--");
-    // Back to how it starts, also after its readings were removed (#42). With a probe,
+    // Back to how it starts, also after its readings were removed. With a probe,
     // apply_probe() then writes the temperature's meta line.
     lv_label_set_text(t.meta, i == M_TEMP ? TEMP_EMPTY_META : "");
     if (i == M_TEMP) {
@@ -437,7 +437,7 @@ static void apply_metric(int i, const MetricData& d, uint32_t extra_s) {
   }
 
   char num[24], v[32];
-  metric_format(i, d.value, num, sizeof num);   // as saved: never rounded across a threshold (#48)
+  metric_format(i, d.value, num, sizeof num);   // as saved: never rounded across a threshold
   if (i == M_PH) snprintf(v, sizeof v, "%s", num);
   else if (i == M_TEMP) snprintf(v, sizeof v, "%s °F", num);
   else snprintf(v, sizeof v, "%s ppm", num);
@@ -739,10 +739,10 @@ static lv_obj_t *g_tr_warn, *g_tr_ok, *g_tr_hi, *g_tr_lo, *g_tr_empty, *g_tr_x0,
 static lv_chart_series_t* g_tr_ser;
 static lv_timer_t* g_tr_poll;
 static bool g_tr_waiting = false;
-static uint32_t g_tr_request = 0;   // the request waited for: only its answer is drawn (#43)
+static uint32_t g_tr_request = 0;   // the request waited for: only its answer is drawn
 static uint32_t g_tr_asked_at = 0;
 
-// A reading (latest, low, high), as saved (metric_format, #48), with its unit.
+// A reading (latest, low, high), as saved (metric_format), with its unit.
 static void fmt_reading(char* out, size_t n, int metric, float v) {
   char num[24];
   metric_format(metric, v, num, sizeof num);
@@ -784,7 +784,7 @@ static void chip_look(lv_obj_t* c, bool on) {
 
 // Places a band for [a, b] in a plot showing lo..hi (the chart's content area). A band
 // that is one value (a == b, e.g. ammonia OK only at 0) gets TR_POINT_BAND px around it;
-// to_bottom: it starts at the floor (0 ppm), so it also covers the room drawn below (#49).
+// to_bottom: it starts at the floor (0 ppm), so it also covers the room drawn below.
 static void place_band(lv_obj_t* band, float a, float b, float lo, float hi, int w, int h, bool to_bottom) {
   float ch = (float)(h - 2 * TR_PAD);
   if (a == b && a >= lo && a <= hi) {
@@ -845,7 +845,7 @@ static void trends_draw(const Trend& t) {
   lv_obj_update_layout(g_tr_plot);
   int w = lv_obj_get_width(g_tr_plot), h = lv_obj_get_height(g_tr_plot);
   // Down to the floor (0 ppm): draw a little below it, so readings there sit TR_FLOOR px
-  // up, clear of the low label, which still names the floor (#49).
+  // up, clear of the low label, which still names the floor.
   float bot = lo;
   if (floor) {
     float ch = (float)(h - 2 * TR_PAD);

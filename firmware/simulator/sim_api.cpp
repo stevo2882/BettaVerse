@@ -1,5 +1,5 @@
 // api.h for the desktop simulator, backed by the firmware's real Store (store.cpp,
-// metrics.cpp) writing to a folder on the Mac instead of the board's LittleFS.
+// metrics.cpp) writing to a folder on the computer instead of the board's LittleFS.
 //
 // AQUARIUM_SCENARIO unset: data persists in AQUARIUM_DATA (default build/sim-data), so
 //   readings you save survive restarts, as on the board.
@@ -290,7 +290,7 @@ static void random_bytes(uint8_t* out, size_t n) {
 // sent: /api/status firmware_id is that file's id (its appended SHA-256, fw_update.h).
 // With AQUARIUM_UPDATE_ROLLBACK=1 it comes back with the old id, as after a rollback.
 // The build label (firmware) stays the same either way, like a board build whose stamp
-// didn't change (issue #37): only the id tells them apart. It never changes its own code.
+// didn't change: only the id tells them apart. It never changes its own code.
 static size_t   g_upd_bytes = 0;
 static int      g_fake_restart = 0;     // 1: about to go away, 2: away
 static uint32_t g_fake_restart_at = 0;  // lv_tick of the next step

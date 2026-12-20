@@ -68,7 +68,7 @@ static void touch_cb(lv_indev_t*, lv_indev_data_t* data) {
 // The build stamp: when this file was compiled. arduino-cli regenerates the sketch's
 // .ino.cpp on every build, so this file, unlike the others, is always recompiled and the
 // stamp is always this build's. It's only a label: the image's id (/api/status
-// firmware_id, its appended SHA-256) is what tells builds apart (issue #37).
+// firmware_id, its appended SHA-256) is what tells builds apart.
 const char* local_build() { return __DATE__ " " __TIME__; }
 
 void setup() {
