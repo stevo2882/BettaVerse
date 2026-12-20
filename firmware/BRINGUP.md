@@ -307,6 +307,16 @@ TF slot as its vendor documents it, not yet checked on this board).
 6. A card with something else on it (photos): only an `aquarium-hq` folder is added.
    An unreadable card (e.g. NTFS): `[card] no microSD card`, flash as before.
 
+## 13. Web installer (before the first release, and after changing it)
+The installer erases or overwrites the board: download the CSV first, or use a spare one.
+Make the site in a fresh clone without `config.h` (`make_site.js`), serve the folder
+(`npx http-server site -a 127.0.0.1`) and open it in Chrome on this computer.
+- [ ] Install with **Erase device** ticked: it finishes, and the board starts in setup with the
+      hotspot on and no readings.
+- [ ] Join Wi-Fi, save a reading, install again with it **unticked**: the reading and the
+      Wi-Fi are still there.
+- [ ] Windows: the board shows up in the list without installing a driver.
+
 **Starting over**: `firmware/tools/flash.sh --erase aquarium_hq_screen` deletes every
 stored reading and the saved Wi-Fi network and timezone. Download the CSV first, then
 after setup use **Import a CSV** on the phone page to put the readings back (they show

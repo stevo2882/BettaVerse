@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Install Aquarium HQ</title>
+<!-- Built into a site by tools/make_site.js (release.yml). vendor/ is ESP Web Tools. -->
+<script type="module" src="vendor/install-button.js"></script>
+<style>
+:root{color-scheme:dark}
+body{margin:0;background:#0f1720;color:#e8eef4;font:17px/1.55 system-ui,sans-serif}
+main{max-width:640px;margin:0 auto;padding:32px 20px 64px}
+h1{margin:0 0 4px;font-size:30px}h2{margin:32px 0 8px;font-size:20px}
+p,li{margin:8px 0}a{color:#8cc8ff}.m{color:#a9b7c4}
+.card{background:#1a242f;border-radius:14px;padding:18px 20px;margin:20px 0}
+.warn{border-left:4px solid #f5b84b}
+button{font:600 18px system-ui,sans-serif;background:#7fe3a0;color:#0f1720;border:0;border-radius:10px;padding:14px 26px;cursor:pointer}
+button:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #8cc8ff;outline-offset:3px}
+summary{cursor:pointer}code{background:#0f1720;padding:2px 6px;border-radius:5px}
+</style>
+</head>
+<body>
+<main>
+<h1>Install Aquarium HQ</h1>
+<p class="m">Betta tank monitor for the Guition JC3248W535. <span id="version"></span></p>
+
+<h2>1. Plug in the board</h2>
+<p>Use a USB-C cable that carries data. Some cables only charge: if the board doesn't show up in the next step, try another one.</p>
+
+<h2>2. Install</h2>
+<div class="card">
+<esp-web-install-button manifest="manifest.json">
+<button slot="activate">Install</button>
+<div slot="unsupported"><strong>This browser can't install to a board.</strong> Open this page in Chrome or Edge on a Windows, Mac or Linux computer. Safari, iPhones and iPads can't do it.</div>
+<div slot="not-allowed">Installing needs a secure (https) page.</div>
+</esp-web-install-button>
+<p>Choose the board in the list (usually <code>USB JTAG/serial debug unit</code>), then follow the steps. Keep it plugged in until it says it's done.</p>
+</div>
+<div class="card warn">
+<strong>When it asks about erasing:</strong>
+<ul>
+<li><strong>New board:</strong> tick <em>Erase device</em>.</li>
+<li><strong>Already runs Aquarium HQ:</strong> leave it unticked to keep your readings and Wi-Fi. <strong>Download the CSV from the phone page first</strong>, just in case.</li>
+</ul>
+</div>
+
+<h2>3. Connect it to your Wi-Fi</h2>
+<ol>
+<li>The first start can take 20 seconds with a dark screen. If nothing shows after a minute, unplug the board and plug it back in.</li>
+<li>On your phone, join the Wi-Fi network <code>AquariumHQ</code>. The password is on the board's screen.</li>
+<li>The setup page opens by itself. If not, go to <code>http://192.168.4.1</code>.</li>
+<li>Pick your home network (2.4 GHz only) and timezone, and save.</li>
+<li>With your phone back on your home Wi-Fi, open <code>http://aquarium.local</code>.</li>
+</ol>
+
+<details class="card">
+<summary>It isn't working</summary>
+<ul>
+<li><strong>The board isn't in the list:</strong> try another cable and USB port, and close other programs that use the board, such as the Arduino IDE.</li>
+<li><strong>It can't connect:</strong> hold <strong>BOOT</strong>, tap <strong>RST</strong>, let go of <strong>BOOT</strong>, then click Install again.</li>
+<li><strong><code>aquarium.local</code> doesn't open:</strong> use the address shown on the board's Home screen.</li>
+</ul>
+</details>
+
+<p class="m">This firmware is for the JC3248W535 only (ESP32-S3, 16 MB flash, 8 MB PSRAM). <a href="https://github.com/stevo2882/BettaVerse">Source code and help</a>. Installing uses <a href="vendor/LICENSE">ESP Web Tools</a>.</p>
+</main>
+<script>
+fetch('manifest.json').then(r=>r.json()).then(m=>{document.getElementById('version').textContent='Version '+m.version+'.'}).catch(()=>{});
+</script>
+</body>
+</html>

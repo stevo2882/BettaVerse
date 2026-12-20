@@ -1,0 +1,97 @@
+name: release
+# Ready-made firmware: the web installer (GitHub Pages) and a GitHub release with the file for
+# updates over Wi-Fi. Run by hand from main (Actions > release > Run workflow) with a version
+# number, after the release check on a board (firmware/BRINGUP.md 10).
+# A PR that changes the installer only builds the site, to check it: nothing is published.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version, like 1.0.0"
+        required: true
+  pull_request:
+    paths: ["firmware/installer/**", "firmware/tools/make_site.js", ".github/workflows/release.yml"]
+concurrency:
+  group: release-${{ github.ref }}
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      VERSION: ${{ inputs.version || '0.0.0-pr' }}
+    steps:
+      - name: Releases come from main
+        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Run this workflow from main"
+          exit 1
+      - uses: actions/checkout@v4
+      - uses: arduino/setup-arduino-cli@v2
+      - uses: actions/cache@v4
+        with:
+          path: firmware/.arduino/staging
+          key: arduino-${{ runner.os }}-${{ hashFiles('firmware/tools/env.sh', 'firmware/tools/build.sh') }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: firmware/e2e/package-lock.json
+      - name: ESP Web Tools (pinned in firmware/e2e)
+        working-directory: firmware/e2e
+        run: npm ci --no-audit --no-fund
+      - name: Build the firmware with config.example.h
+        run: firmware/tools/build.sh aquarium_hq_screen
+      - name: Make the installer's site
+        run: |
+          node firmware/tools/make_site.js "$VERSION" site
+          cp site/firmware/aquarium-hq.bin "aquarium-hq-$VERSION.bin"
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware
+          path: aquarium-hq-*.bin
+          if-no-files-found: error
+  pages:
+    needs: build
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write   # how deploy-pages proves which workflow it runs in
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
+  release:
+    needs: pages   # so a release never names an installer that isn't there
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write   # to create the release and its tag
+    env:
+      VERSION: ${{ inputs.version }}
+      GH_TOKEN: ${{ github.token }}
+      PAGE: ${{ format('https://{0}.github.io/{1}/', github.repository_owner, github.event.repository.name) }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: firmware
+      - name: Create the release
+        run: |
+          {
+            echo "**New board:** install it from your browser at $PAGE"
+            echo
+            echo "**Updating:** download \`aquarium-hq-$VERSION.bin\` below, then pick it under **Firmware update** on the phone page. Your readings stay."
+            echo
+            echo "This build uses the default settings: no temperature probe, and the fish is called Bubbles. If you set your own in \`config.h\`, build it yourself instead."
+          } > notes.md
+          gh release create "v$VERSION" "aquarium-hq-$VERSION.bin" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "Aquarium HQ $VERSION" --notes-file notes.md --generate-notes
