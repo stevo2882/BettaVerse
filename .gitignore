@@ -1,10 +1,13 @@
-# Python (optional Mac-side tools)
+# Python
 .venv/
 __pycache__/
 .pytest_cache/
-# Old backend's local database files (backend removed; keep them out of git)
+# Local databases
 *.db
 *.db-*
+# Board test records (board_smoke.sh --record): they hold your network and readings
+docs/test-runs/*
+!docs/test-runs/TEMPLATE.md
 # Firmware secrets (copy config.example.h -> config.h)
 firmware/aquarium_hq_screen/config.h
 # Editors / OS

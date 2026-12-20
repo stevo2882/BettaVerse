@@ -1,6 +1,6 @@
 #pragma once
 // A tiny HTTP/1.1 server for the simulator, so the phone page and the JSON API
-// (web_api.cpp, the same code the board runs) can be tried in a browser on the Mac.
+// (web_api.cpp, the same code the board runs) can be tried in a browser on the computer.
 // Single-threaded: poll it from the main loop. Local connections only.
 #include "web_api.h"
 

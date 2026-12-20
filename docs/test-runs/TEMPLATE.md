@@ -2,7 +2,8 @@
 
 One file per run on the real board: `firmware/tools/board_smoke.sh --record --writes` writes
 `<date>-<commit>.md` here with the smoke test's output and the checklist below. Tick it on
-the board, add notes (numbers, anything odd), and commit the file. When and why to run it:
+the board and add notes (numbers, anything odd). The files are gitignored: they hold your
+network and readings. When and why to run it:
 `firmware/BRINGUP.md`, "Release check". The checklist below is the one source; the recorded
 files copy it.
 

@@ -40,7 +40,7 @@ TEST_CASE("store: metrics") {
   CHECK(metric_from_key("tds_ppm") == -1);
   CHECK(metric_from_key(nullptr) == -1);
   CHECK(!strcmp(metric_spec(M_TEMP).unit, "°F"));
-  // boundaries are inclusive, like the old backend
+  // boundaries are inclusive
   CHECK((metric_level(M_TEMP, 76) == L_OK && metric_level(M_TEMP, 82) == L_OK));
   CHECK((metric_level(M_TEMP, 75.9f) == L_WARNING && metric_level(M_TEMP, 72) == L_WARNING));
   CHECK((metric_level(M_TEMP, 71.9f) == L_ALERT && metric_level(M_TEMP, 86.1f) == L_ALERT));

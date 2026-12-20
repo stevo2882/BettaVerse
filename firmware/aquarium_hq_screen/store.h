@@ -16,7 +16,7 @@
 #include <string>
 #include <vector>
 
-// Time as the device knows it. epoch is valid once NTP (phase 3) has set the clock;
+// Time as the device knows it. epoch is valid once NTP has set the clock;
 // boot + up_s always work and let ages be computed within one boot without a clock.
 struct Now {
   bool     valid;    // epoch is real

@@ -15,14 +15,14 @@
 // Reading:  R,<epoch>,<boot>,<up_s>,<metric>,<value>,<source_type>,<source_id>,<client_ref>
 // Care:     C,<epoch>,<boot>,<up_s>,<event_type>,<amount>,<client_ref>
 // Clock:    T,<epoch>,<boot>,<up_s>   (the clock read <epoch> at <up_s> into <boot>; added
-//           in phase 3, once per boot when the clock is first set)
+//           once per boot when the clock is first set)
 // Void:     V,<epoch>,<boot>,<up_s>,<seg>.<line>   (undo / remove: the reading or care
 //           event at that segment and line no longer counts; added with undo, so older
 //           firmware skips V lines and would show voided entries again)
 // epoch is 0 when the clock wasn't set; amount and client_ref may be empty. A record
 // with epoch 0 is dated from its boot's clock record if there is one: start + up_s.
 // Unknown record types are skipped, so later versions can add lines older code ignores
-// (phase 2 firmware skips T lines). Lines are numbered from the header (0); every line
+// (firmware from before T records skips those lines). Lines are numbered from the header (0); every line
 // counts, also ones that are skipped, so an entry's id (segment.line) never changes.
 // A line cut off by a power cut is skipped; before the next record it is closed off with
 // TORN_TAIL, never a bare newline: its start could be a whole record with a shorter value

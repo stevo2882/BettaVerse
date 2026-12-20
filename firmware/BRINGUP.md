@@ -1,14 +1,14 @@
-# Day-one bring-up checklist (Guition JC3248W535)
+# Bring-up checklist for a new board (Guition JC3248W535)
 
 Work top to bottom. Each step checks one layer (hardware, storage, Wi-Fi, clock, phone),
 so when something fails you know which layer it is. Commands run from the repo root on
-the Mac. Fill in the blanks as you go; step 9 says where the results go.
+your computer (macOS is assumed). Fill in the blanks as you go.
 
 ## 0. Before the board arrives
-- [ ] `brew install arduino-cli` and run `firmware/tools/build.sh` once (installs the
+- [ ] `brew install arduino-cli node` and run `firmware/tools/build.sh` once (installs the
       pinned toolchain, ~5 GB, and proves both sketches compile).
 - [ ] Dry run in the simulator so you know what "right" looks like (see
-      `firmware/simulator/README.md`): run it, open `http://localhost:8080` on the Mac, log
+      `firmware/simulator/README.md`): run it, open `http://localhost:8080`, log
       a reading from the page and watch the window update. `AQUARIUM_SCENARIO=setup` shows
       the hotspot screen and setup page.
 - [ ] `config.h` is optional. Without it the board starts the setup hotspot and you join
@@ -183,7 +183,7 @@ and `config.h`'s network isn't used again (until an `--erase`).
       running, ~860 rows) and import it on the phone. It finishes, no reset (serial: no
       new `[sys] Aquarium HQ starting`); the first piece is the slowest (it reads the
       whole log for duplicates): ____ ms.
-- [ ] From the Mac: `curl http://aquarium.local/api/status` shows the IP, RSSI and storage use.
+- [ ] From a computer: `curl http://aquarium.local/api/status` shows the IP, RSSI and storage use.
 
 ## 7. Restarts, power cuts and offline
 - [ ] **Offline**: turn the router off. Header **Offline** straight away; saving on the
@@ -235,12 +235,12 @@ tested in the simulator (`AQUARIUM_SCENARIO=probe` / `probemissing`, `AQUARIUM_P
       live again within ~10 s, no restart needed.
 - [ ] Soak: no `[probe]` errors overnight, and Trends > Temp shows the night's curve.
 
-## 9. Record the results
-Note anything that differed (colour order, touch mapping, USB edge, flush time, RSSI,
-which phones open the setup page and `aquarium.local`, memory numbers) in an issue or PR,
-then update `firmware/README.md` "Verified" with what was checked on the real board.
+## 9. Note the results
+Open an issue for anything that differed (colour order, touch mapping, USB edge, flush time, RSSI,
+which phones open the setup page and `aquarium.local`, memory numbers).
+Leave out your Wi-Fi name and addresses.
 
-## 10. Release check (every release, after day one)
+## 10. Release check (every release)
 Steps 0-9 are for a new board. After that, run the release check before tagging a release
 and after any change to `net_local.cpp`, `api_local.cpp`, the `.ino`, `partitions.csv` or
 the LVGL config (`lv_conf.board.h`):
@@ -250,7 +250,8 @@ the LVGL config (`lv_conf.board.h`):
    resolve). It checks the API, the export and the phone page over Wi-Fi, saves and removes
    one reading and one care event, and writes `docs/test-runs/<date>-<commit>.md`.
 3. Go through that file's checklist on the board (touch, fonts, Undo, Wi-Fi drop, clock,
-   power cut, memory), add notes, and commit it with the release.
+   power cut, memory) and add notes. The file stays on your computer (gitignored): it holds
+   your network and readings.
 
 The checklist itself is `docs/test-runs/TEMPLATE.md`.
 
@@ -273,7 +274,7 @@ time: if anything goes wrong, `firmware/tools/flash.sh aquarium_hq_screen` (neve
 4. The page says `Updated: now running image <those 8 digits> (build of ...)`; serial after
    the restart: `[ota] running app1, build ..., id <the same>`; Settings shows the new build
    stamp; the change from step 2 is there; the readings are all still there. Send the same
-   file again: `Installed again: the same image (...) is running.` (issue #37)
+   file again: `Installed again: the same image (...) is running.`
 5. Refused files: pick `bringup_test.ino.bin` (`not Aquarium HQ firmware`), and any other
    file (`not a firmware file`). Nothing restarts.
 6. Rollback (once): build a firmware that crashes at start (e.g. `abort();` as the first
@@ -283,13 +284,13 @@ time: if anything goes wrong, `firmware/tools/flash.sh aquarium_hq_screen` (neve
 7. Unplug during an update (while the percentage runs): it starts again on the old firmware.
 8. Cut the upload instead (turn the phone's Wi-Fi off while the percentage runs): within
    about a minute the screen leaves `Updating firmware` and works again, still on the old
-   firmware. Serial: `[ota] upload cut off after ... bytes: nothing installed` (issue #36).
+   firmware. Serial: `[ota] upload cut off after ... bytes: nothing installed`.
 
 ## 12. microSD card (the first time)
 With a card in, the log lives on it; flash keeps what it had as a fallback. Use a card
 formatted FAT32 (32 GB or less) or exFAT on a computer. The slot's pins are `SD_CS`,
 `SD_MOSI`, `SD_SCK`, `SD_MISO` in `config.h` (defaults 10, 11, 12, 13: the JC3248W535's
-TF slot as its vendor documents it, not yet checked on this board).
+TF slot).
 
 1. Board off, card in, power on. Serial: `[card] microSD SDHC/SDXC, ... MB`, then
    `[card] copied the log from flash onto the card (... ms)` and

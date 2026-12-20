@@ -303,7 +303,7 @@ TEST_CASE("card: a failed write while doing a remove on the card: flash, done on
   CHECK(again.voids == 1);
 }
 
-TEST_CASE("regression: a reading removed while the card was out came back if handed over before (#38)") {
+TEST_CASE("regression: a reading removed while the card was out came back if handed over before") {
   Board b;
   add_temp(b.flash, at(T0), 78.0f);
   REQUIRE(card_prepare(b.flash.c_str(), b.card.c_str(), at(T0)).copied);

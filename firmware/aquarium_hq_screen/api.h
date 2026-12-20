@@ -110,6 +110,6 @@ void     api_kid_set(const char* pin);    // queued: kid mode on with this PIN (
 void     api_kid_clear();                 // queued: kid mode off
 // Trends: ask for a metric's history (computed in the background, it reads the log), then
 // poll api_get_trend() until it returns the answer whose `request` is the number
-// api_request_trend() gave. Until then it can return an earlier answer (#43).
+// api_request_trend() gave. Until then it can return an earlier answer.
 uint32_t api_request_trend(int metric, uint32_t window_s);   // this request's number (from 1)
 bool     api_get_trend(Trend* out);                           // false until the first one is ready

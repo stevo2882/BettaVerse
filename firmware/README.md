@@ -1,14 +1,14 @@
 # Aquarium HQ touchscreen (Guition JC3248W535, Arduino IDE 2)
 
-**Board just arrived?** Follow [BRINGUP.md](BRINGUP.md).
+**New board?** Follow [BRINGUP.md](BRINGUP.md).
 
 Home screen (temperature hero + pH / ammonia / nitrite / nitrate tiles) and a Log
 screen (manual readings, water changes and other care: feeding, medication, filter, tank clean;
 Undo removes a mistaken save). Aquarium HQ runs entirely on this board;
-see [docs/architecture.md](../docs/architecture.md) for the design and roadmap.
+see [docs/architecture.md](../docs/architecture.md) for the design.
 
-Readings and water changes are stored on the board's flash (LittleFS) and survive
-restarts. Wi-Fi is optional: the header shows **Wi-Fi**, **Setup** or **Offline**, and saving
+Readings and water changes are stored on the board's flash (LittleFS), or a microSD card
+when one is in, and survive restarts. Wi-Fi is optional: the header shows **Wi-Fi**, **Setup** or **Offline**, and saving
 never needs it. With Wi-Fi the clock is set by NTP and the header shows the local time.
 Entries saved before the clock was set are dated once it is; only entries from a boot that
 never got the time show "before restart".
@@ -40,7 +40,7 @@ Copy this repo's `lv_conf.board.h` there as `libraries/lv_conf.h`
 
 ## Build from the command line (same as CI)
 ```
-brew install arduino-cli
+brew install arduino-cli node
 firmware/tools/build.sh
 ```
 It builds both sketches: the app and `bringup_test` (a hardware check with no LVGL or
@@ -76,7 +76,7 @@ GitHub Actions runs the same script on every change under `firmware/`.
 `simulator/` builds `ui.cpp` into a desktop SDL window on the real storage code, and serves
 the phone page at `http://localhost:8080`. See [simulator/README.md](simulator/README.md).
 
-## Known limits / next steps
+## Good to know
 - Settings shows Wi-Fi (status, IP, signal, phone address or how to join the hotspot), the
   clock and timezone, storage use, uptime and build, and has **Forget Wi-Fi** (tap twice):
   it clears the saved network and turns the setup hotspot on.
@@ -96,11 +96,9 @@ the phone page at `http://localhost:8080`. See [simulator/README.md](simulator/R
 - Saves, Wi-Fi and web requests run in a background task on core 0 (they never stall the
   screen); the serial log shows `[store] reading ph=7: stored` for each save.
 - `tools/flash.sh --erase aquarium_hq_screen` wipes the board first: stored readings and the
-  saved Wi-Fi network go (BRINGUP.md does this on day one). Download the CSV first; the
+  saved Wi-Fi network go (BRINGUP.md does this first). Download the CSV first; the
   phone page's **Import a CSV** puts it back (entries already there are skipped).
 - The serial log times the slow store work: `[trend] ph 30 d: 16 readings, 12 ms`,
   `[web] import 9012 bytes -> 200 in 340 ms: {...}`, and any request over 200 ms.
-- Verified: the sketch compiles for the ESP32-S3 with the pinned core, libraries and
-  driver (`tools/build.sh`, no warnings in the sketch's files; 50% of the 3MB app partition,
-  36% of internal RAM); the UI, storage, routes and pages run in the simulator. **Not yet
-  run on the actual board**: BRINGUP.md is the plan, and its step 9 says to update this line.
+- CI compiles the sketch with the pinned versions, but only a board can check the panel,
+  touch, Wi-Fi and storage hardware: after a change there, run BRINGUP.md section 10.

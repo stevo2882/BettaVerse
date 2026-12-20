@@ -1,36 +1,68 @@
 # Aquarium HQ
 
-Monitoring for a betta tank that runs entirely on one ESP32-S3 touchscreen
-(Guition JC3248W535). No Raspberry Pi, no always-on computer: **the Guition is the
-computer.** It shows the tank's status, lets you log water tests, water changes and feedings,
-stores the history on its own flash, and (planned) serves a small web page so a phone
-on the same Wi-Fi can see and add readings.
+A betta tank monitor that runs entirely on one ESP32-S3 touchscreen, the Guition
+JC3248W535. It shows how the tank is doing, logs water tests, water changes and feedings,
+keeps the history on the device, and serves a page to phones on the same Wi-Fi.
+There is no cloud service, account or app to install.
 
+| Home | Fish buddy | Trends | Log |
+|---|---|---|---|
+| ![Home screen: temperature, pH, ammonia, nitrite and nitrate](firmware/simulator/goldens/home_ok.png) | ![Fish buddy screen: a happy betta](firmware/simulator/goldens/buddy_ok.png) | ![Trends screen: 90 days of temperature](firmware/simulator/goldens/trends_temp_90d.png) | ![Log screen](firmware/simulator/goldens/log_ok.png) |
+
+(Simulator screenshots with sample data.)
+
+## Features
+- **Tank status at a glance:** temperature, pH, ammonia, nitrite and nitrate, each marked OK,
+  warning or alert.
+- **Logging on the screen or a phone:** water tests, water changes, feeding, medication,
+  filter maintenance and tank cleaning. Mistakes can be undone.
+- **Trends:** charts over 7, 30 or 90 days.
+- **Fish buddy:** a betta whose face shows how the tank is doing, for kids.
+- **Kid mode:** the screen shows only the fish until a grown-up enters a PIN.
+- **Temperature probe (optional):** a waterproof DS18B20, logged automatically.
+- **Your data stays yours:** stored on the board or a microSD card, with CSV export and import.
+- **Works without Wi-Fi:** Wi-Fi adds the clock, the phone page and updates without a cable.
+
+## What you need
+- A Guition JC3248W535 board (ESP32-S3, 16 MB flash, 8 MB PSRAM, 320x480 touchscreen)
+- A USB-C cable that carries data, to install the firmware
+- Optional: a microSD card; a DS18B20 probe with a 4.7k resistor
+
+## Getting started
+On macOS, with [Homebrew](https://brew.sh):
 ```
- touchscreen (LVGL)          phone browser
-        │                         │  Wi-Fi: http://aquarium.local (planned)
- ┌──────┴─────────────────────────┴──────┐
- │ Guition JC3248W535 (ESP32-S3)         │
- │  UI  ·  data store (LittleFS)  ·  HTTP │
- └────────────────────────────────────────┘
+brew install arduino-cli node
+git clone https://github.com/stevo2882/BettaVerse.git
+cd BettaVerse
+firmware/tools/flash.sh --erase aquarium_hq_screen
 ```
+The first run downloads the toolchain (about 5 GB). `--erase` wipes the board, so use it only
+for the first install; leave it out later to keep your readings.
 
-| Directory | What | Start here |
-|---|---|---|
-| `firmware/` | Arduino sketch (C++, LVGL 9), simulator, host tests, build/flash scripts | `firmware/README.md` |
-| `docs/` | Architecture and roadmap, JSON formats | `docs/architecture.md` |
+Then join the `AquariumHQ` hotspot from a phone (the screen shows its password), choose your
+Wi-Fi and timezone, and open `http://aquarium.local`.
 
-Python is optional: fine for Mac-side tools (data analysis, scripts), never needed to
-run Aquarium HQ.
+[firmware/BRINGUP.md](firmware/BRINGUP.md) walks through a new board step by step, and
+[firmware/README.md](firmware/README.md) covers the Arduino IDE and settings.
 
-## Status
-Moving to the standalone design in phases (see `docs/architecture.md`):
-- Done: Home and Log screens, on-device storage (readings and water changes on the
-  board's flash, kept across restarts), clock over NTP (local time on screen; entries saved
-  before the first sync get dated afterwards), phone access over Wi-Fi (`http://aquarium.local`:
-  summary, logging, history, CSV export; setup hotspot for joining the home network),
-  Trends and Settings screens, CSV import, care events (feeding, medication, filter,
-  tank clean) on the screen, undo on the screen and remove on the phone, desktop simulator on the same storage and web code, ESP32
-  build in CI, bring-up test sketch, host tests.
-- Next: run `firmware/BRINGUP.md` on the real board; later more sensors.
-- Not yet run on the real board (`firmware/BRINGUP.md` is the day-one plan).
+**No board yet?** The [simulator](firmware/simulator/README.md) runs the same screens, storage
+and phone page on your computer.
+
+## Security
+Aquarium HQ is for a home network: it uses plain HTTP, so never expose it to the internet.
+An optional device password stops others on the Wi-Fi from changing data; anyone on it can
+still view the readings. The setup hotspot's default password is public: change `AP_PASS` in
+`config.h` if that matters to you.
+
+## Repository
+| Path | What |
+|---|---|
+| `firmware/` | The firmware (C++, Arduino, LVGL 9), simulator, tests and tools |
+| [`docs/architecture.md`](docs/architecture.md) | How it works, the data format and the thresholds |
+| [`docs/api.md`](docs/api.md) | The JSON API the phone page uses |
+| [`CLAUDE.md`](CLAUDE.md) | Development guide: commands, tests and project rules |
+
+The thresholds are general guidance for bettas, not veterinary advice.
+
+## License
+[MIT](LICENSE). The libraries it builds with have their own licenses.

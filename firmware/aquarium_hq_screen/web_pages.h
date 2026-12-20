@@ -91,7 +91,7 @@ function age(s){if(s==null)return'before restart';if(s<60)return s+' s ago';if(s
  if(s<172800)return Math.floor(s/3600)+' h ago';return Math.floor(s/86400)+' d ago'}
 // A reading as saved, like the screen (metric_format in metrics.cpp): the fewest decimals
 // (at least 1 for pH and temperature) that read back as the stored float, so a warning
-// reading never shows as an OK value (7.55, not 7.5; #48).
+// reading never shows as an OK value (7.55, not 7.5).
 function fmt(v,m){v=+v;for(let d=m.key=='ph'||m.key=='temperature_f'?1:0;d<6;d++){const s=v.toFixed(d);if(Math.fround(+s)===Math.fround(v))return s}return String(Math.fround(v).toPrecision(6)*1)}
 // The chart's scale labels: fixed decimals (they're not readings).
 function axis(v,m){return m.key=='ph'||m.key=='temperature_f'?(+v).toFixed(1):String(+(+v).toFixed(2))}
@@ -137,7 +137,7 @@ async function pwStatus(){try{const s=await getJSON('/api/status');const on=s.pa
 // Firmware update (POST /api/update): the file as the body, with progress (XMLHttpRequest),
 // then the device restarts: wait for it to come back and say which build it runs.
 // FW is the build label, which may stay the same across builds; FWID is the running
-// image's id (its SHA-256), which tells builds apart (issue #37).
+// image's id (its SHA-256), which tells builds apart.
 let FW='',FWID='';
 async function fwStatus(){try{const s=await getJSON('/api/status');FW=s.firmware||'';FWID=s.firmware_id||'';
  // Where the log is kept is decided at boot (card.h), so once per page load is enough.
@@ -211,7 +211,7 @@ function draw(t,m,d){const W=320,H=160,P=6,svg=$('chart'),u=m.unit=='pH'?'':' '+
  let lo=Math.min(t.min,m.warn_min),hi=Math.max(t.max,m.warn_max);const pad=(hi-lo)*0.08||0.5;const floor=lo-pad<m.min;lo=Math.max(lo-pad,m.min);hi+=pad;
  // Down to the floor (0 ppm): drawn a little below it, so readings there sit 18 px up,
  // clear of the low label; an OK range of one value (0 ppm) gets a 10 px band, and a band
-// starting at the floor covers the room under it (#49). As on the screen.
+// starting at the floor covers the room under it. As on the screen.
  const ch=H-2*P,bot=floor?hi-(hi-lo)*ch/(ch-18):lo;
  const y=v=>P+(hi-v)/(hi-bot)*ch,x=a=>P+(1-Math.min(a,d*86400)/(d*86400))*(W-2*P);
  const band=(a,b,c)=>{const end=v=>floor&&a<=m.min?H:v;

@@ -13,7 +13,7 @@
 
 // microSD card slot (SPI). With a card in (FAT32 or exFAT), the log is kept on it: the
 // first time, the readings already in flash are copied onto it. These are the slot's
-// pins on the JC3248W535; check them on day one (BRINGUP.md 12). SD_CS -1: never use a card.
+// pins on the JC3248W535; see BRINGUP.md 12. SD_CS -1: never use a card.
 #define SD_CS       10
 #define SD_MOSI     11
 #define SD_SCK      12
@@ -33,6 +33,6 @@
 // Your betta's name, for the fish buddy on the screen (letters, numbers and spaces).
 #define FISH_NAME   "Bubbles"
 // Setup hotspot, on when no home network works. The password needs 8+ characters and is
-// shown on the screen. No login on any page yet: keep Aquarium HQ on your home network.
+// shown on the screen. Keep Aquarium HQ on your home network.
 #define AP_SSID     "AquariumHQ"
 #define AP_PASS     "aquariumhq"

@@ -35,7 +35,7 @@ test('a good file is accepted; the device would restart into it', async ({ api, 
   expectShape(await r.json(), 'update.json');
   expect(await r.json()).toEqual({ ok: true, restarting: true, firmware_id: '0001020304050607' });
   await expect.poll(() => sim.log()).toContain('firmware update: accepted');
-  // After the restart it runs that image; the label stays the same (issue #37).
+  // After the restart it runs that image; the label stays the same.
   await expect.poll(async () => {
     try { return (await (await api.get('/api/status')).json()).firmware_id; } catch { return 'away'; }
   }, { timeout: 15000 }).toBe('0001020304050607');

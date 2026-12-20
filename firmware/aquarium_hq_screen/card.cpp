@@ -279,7 +279,7 @@ CardResult card_prepare(const char* flash_dir, const char* card_dir, const Now& 
       if (s == AddStatus::Stored) r.voids++;
     }
   }
-  // Removes done in flash on entries handed over as imports earlier (#38): their card
+  // Removes done in flash on entries handed over as imports earlier: their card
   // copies have other ids, so they're found by content among the card's later entries.
   {
     struct Gone { EntryId after, upto; const Store* f; std::vector<Entry> list; } gone = {m.copied, m.synced, &f, {}};
