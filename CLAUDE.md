@@ -200,6 +200,8 @@ issue saying why; never rerun until it passes.
 - The board's LVGL config is `firmware/lv_conf.board.h` (`build.sh` copies it to `libraries/lv_conf.h`;
   IDE users copy it to their Arduino `libraries/` folder). The simulator has its own
   `simulator/lv_conf.h` (32-bit colour, SDL on). Don't mix them. Keep their font lists in sync.
+- LVGL halts when its memory pool (`LV_MEM_SIZE`, in PSRAM) runs out. `smoke.sh` fails when a
+  screen's peak in the simulator passes 3/4 of the board's pool.
 - Updates over Wi-Fi need `FwUpdate::MARKER` in every build (`build.sh` checks it) and
   the two app slots in `partitions.csv`. Never make a build that can't take the next
   update: test it in the simulator, and the first time on a board with USB at hand

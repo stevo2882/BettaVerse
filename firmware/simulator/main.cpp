@@ -295,6 +295,14 @@ static int compare_golden(const char* golden, const Frame& fr, const char* shot)
   return 3;
 }
 
+// LVGL's memory, as the board's "[sys] status: ... LVGL" line counts it.
+struct LvglMem { size_t now, peak; };
+static LvglMem lvgl_mem() {
+  lv_mem_monitor_t m;
+  lv_mem_monitor(&m);
+  return {m.total_size - m.free_size, m.max_used};
+}
+
 int main(int, char**) {
   // Line by line even into a file or pipe: smoke.sh reads "[sim] phone page: ..." while it
   // runs, and the e2e tests read the log.
@@ -307,6 +315,7 @@ int main(int, char**) {
   lv_tick_set_cb(tick_cb);   // after the window: the SDL driver installs SDL_GetTicks itself
   lv_sdl_window_set_title(disp, "Aquarium HQ (simulator)");
   lv_sdl_mouse_create();
+  const size_t window_mem = lvgl_mem().now;   // the SDL window's own, not on the board
 
   ui_init();
   api_begin();
@@ -331,6 +340,8 @@ int main(int, char**) {
       done++;
     }
     if (shot && t >= shot_at) {
+      // Before capture(): the screenshot itself takes far more than the UI.
+      printf("[sim] LVGL memory: peak %zu bytes\n", lvgl_mem().peak - window_mem);
       Frame fr;
       bool ok = capture(&fr) && save_frame(shot, fr);
       fprintf(ok ? stdout : stderr, ok ? "Saved %s\n" : "Failed to save %s\n", shot);
