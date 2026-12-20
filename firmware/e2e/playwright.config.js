@@ -7,6 +7,7 @@
 //   android   the same in Chromium with an Android profile
 // pages/: the real pages with some API replies stubbed (errors, retries, rare states).
 // journeys/: the real pages against the real simulator, nothing stubbed.
+//   installer installer/: the web installer's page and files, in desktop Chromium.
 //   firefox   pages/ and journeys/ in Firefox, only when PW_FIREFOX=1 (nightly CI)
 //   board     board/ against a real board, only when BOARD_URL is set (tools/board_smoke.sh);
 //             one request at a time. Never in CI or plain npm test.
@@ -28,6 +29,7 @@ module.exports = defineConfig({
     { name: 'api', testMatch: /api\/.*\.spec\.js$/ },
     { name: 'iphone', testMatch: browserTests, use: { ...devices['iPhone 13'] } },
     { name: 'android', testMatch: browserTests, use: { ...devices['Pixel 7'] } },
+    { name: 'installer', testMatch: /installer\/.*\.spec\.js$/, use: { ...devices['Desktop Chrome'] } },
     ...(process.env.PW_FIREFOX === '1'
       ? [{ name: 'firefox', testMatch: browserTests, use: { ...devices['Desktop Firefox'], viewport: { width: 412, height: 915 } } }]
       : []),

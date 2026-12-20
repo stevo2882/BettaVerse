@@ -77,6 +77,12 @@ Don't add a server or anything else Aquarium HQ would need to run off the board.
   `npm run lint:pages`: ESLint (ES2017, browser globals) on `web_pages.h` scripts, reported at
   their `web_pages.h` line. After changing a route, update `firmware/e2e/api/` too; after changing
   `web_pages.h`, run the browser tests.
+- Web installer and releases: `firmware/installer/index.html` (the page) and `node firmware/tools/make_site.js
+  VERSION SITE_DIR` (adds ESP Web Tools, the firmware files and the manifest; offsets come from
+  `partitions.csv`). It refuses when `config.h` exists: that build may hold a Wi-Fi password, and
+  this one is public, so never work around it. Tests: `cd firmware/e2e && npx playwright test --project=installer`.
+  `.github/workflows/release.yml`, run by hand from main with a version, publishes the site and a GitHub release;
+  never run it unasked.
 - Project-rule lint (node, no install; CI runs it first): `node firmware/tools/lint.js`. It checks the
   rules below that compilers miss: font charset in firmware strings, offline/plain-HTTP pages, one
   source for thresholds, `#ifndef` defaults for settings, untracked `config.h`, font lists in sync,
@@ -97,6 +103,7 @@ Run the lint (`node firmware/tools/lint.js`) before committing anything under `f
 | `ui.cpp` | rebuild the simulator, `smoke.sh` (goldens) | smoke, journeys incl. the screen golden |
 | `web_pages.h` | `npm run lint:pages`, Playwright `api` + `android` | WebKit (iPhone); nightly Firefox |
 | `net_local.cpp`, `api_local.cpp`, `.ino`, `partitions.csv`, LVGL config | `build.sh` | ESP32 compile only: the release check on the board is due (BRINGUP.md 10) |
+| `installer/`, `make_site.js` | Playwright `installer` | the site built from the real firmware; BRINGUP.md 13 on a board |
 | `lint.js`, workflows, test tools | `node firmware/tools/lint.test.js`; `board_smoke.test.sh` for `board_smoke.sh`; for a workflow, its first run on the PR | |
 
 **Every bug fix adds a test** at the lowest layer that shows the bug (host test before
