@@ -14,8 +14,8 @@
       "branches": 91.6
     },
     "web_api.cpp": {
-      "lines": 98.7,
-      "branches": 92.8
+      "lines": 98.9,
+      "branches": 93.6
     },
     "probe.cpp": {
       "lines": 100,
@@ -44,6 +44,10 @@
     "kidlock.cpp": {
       "lines": 97.3,
       "branches": 82.9
+    },
+    "settings.cpp": {
+      "lines": 100,
+      "branches": 93.1
     }
   }
 }

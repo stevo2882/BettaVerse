@@ -98,6 +98,8 @@ shot buddy_ok        AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=buddy
 shot buddy_warning   AQUARIUM_SCENARIO=warning AQUARIUM_SCREEN=buddy
 shot buddy_alert     AQUARIUM_SCENARIO=alert AQUARIUM_SCREEN=buddy
 shot buddy_empty     AQUARIUM_SCENARIO=empty AQUARIUM_SCREEN=buddy AQUARIUM_FISH_NAME=Finn
+shot home_long_name  AQUARIUM_SCENARIO=offline AQUARIUM_TANK_NAME="Grandma's big window tank"
+shot buddy_long_name AQUARIUM_SCENARIO=warning AQUARIUM_SCREEN=buddy AQUARIUM_FISH_NAME="Commodore Wigglo"
 shot buddy_night     AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=buddy AQUARIUM_NOW=$((NOW + 11 * 3600))
 shot buddy_next      AQUARIUM_SCENARIO=ok AQUARIUM_SCREEN=buddy AQUARIUM_TAPS="wait;wait;wait;wait;160,300"
 # Kid mode: only the fish until the PIN (1234 here) is entered; a wrong one; unlocked, the

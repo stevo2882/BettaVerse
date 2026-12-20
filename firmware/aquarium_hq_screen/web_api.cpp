@@ -304,6 +304,65 @@ static void post_kid_mode(const WebRequest& req, WebEnv& env, WebResponse* res) 
   json(res, 200, out);
 }
 
+// ---- settings (settings.h) ----
+
+static void settings_reply(const WebEnv& env, WebResponse* res) {
+  const DeviceSettings& s = env.settings->get();
+  JsonDocument doc;
+  doc["ok"] = true;
+  doc["tank_name"] = s.tank_name;
+  doc["fish_name"] = s.fish_name;
+  if (s.probe_pin >= 0) doc["probe_pin"] = s.probe_pin;
+  else doc["probe_pin"] = nullptr;
+  JsonArray pins = doc["probe_pins"].to<JsonArray>();   // the ones POST takes
+  int own = env.settings->default_probe_pin();
+  for (const int* p = Settings::PROBE_PINS; *p >= 0; p++) {
+    pins.add(*p);
+    if (*p == own) own = -1;
+  }
+  if (own >= 0) pins.add(own);   // config.h's, when it isn't in the list
+  std::string out;
+  serializeJson(doc, out);
+  json(res, 200, out);
+}
+
+// The name in v, or null if the screen can't show it (or it holds a NUL, which would cut it).
+static const char* name_arg(JsonVariant v, size_t max) {
+  JsonString s = v.as<JsonString>();
+  return !s.isNull() && strlen(s.c_str()) == s.size() && Settings::valid_name(s.c_str(), max) ? s.c_str() : nullptr;
+}
+
+// Any of "tank_name", "fish_name" and "probe_pin" (null: no probe); the others stay as they
+// are. All or nothing. The screen and the probe pick it up within seconds, no restart.
+static void post_settings(const WebRequest& req, WebEnv& env, WebResponse* res) {
+  JsonDocument doc;
+  if (deserializeJson(doc, req.body) || !doc.is<JsonObject>()) return error(res, 400, "expected a JSON object");
+  JsonObject o = doc.as<JsonObject>();
+  const char *tank = nullptr, *fish = nullptr;
+  int pin = -1;
+  bool has_pin = false;
+  for (JsonPair kv : o) {
+    JsonVariant v = kv.value();
+    if (kv.key() == "tank_name") {
+      tank = name_arg(v, TANK_NAME_MAX);
+      if (!tank)
+        return error(res, 400, "tank_name must be 1-24 characters: plain letters, digits, spaces or symbols (no accents or emoji)");
+    } else if (kv.key() == "fish_name") {
+      fish = name_arg(v, FISH_NAME_MAX);
+      if (!fish)
+        return error(res, 400, "fish_name must be 1-16 characters: plain letters, digits, spaces or symbols (no accents or emoji)");
+    } else if (kv.key() == "probe_pin") {
+      has_pin = true;
+      if (!v.isNull() && (!v.is<int>() || v.as<int>() < 0 || !env.settings->valid_pin(v.as<int>())))
+        return error(res, 400, "probe_pin must be one of probe_pins (GET /api/settings), or null for no probe");
+      pin = v.isNull() ? -1 : v.as<int>();
+    }
+  }
+  if (!tank && !fish && !has_pin) return error(res, 400, "expected tank_name, fish_name or probe_pin");
+  if (!env.settings->save(tank, fish, has_pin ? &pin : nullptr)) return error(res, 503, "storage error: settings not saved");
+  settings_reply(env, res);
+}
+
 // ---- firmware updates (fw_update.h) ----
 
 bool web_update_allowed(const WebRequest& req, const WebEnv& env, WebResponse* res) {
@@ -360,7 +419,7 @@ void web_handle(const WebRequest& req, WebEnv& env, WebResponse* res) {
     Snapshot s = {};
     env.store->snapshot(env.now, &s);
     probe_apply(env.probe, &s);
-    return json(res, 200, api_summary_json(s, env.tank_name));
+    return json(res, 200, api_summary_json(s, env.settings->get().tank_name));
   }
   if (p == "/api/metrics" && get) return json(res, 200, api_metrics_json());
   if (p == "/api/status" && get) return json(res, 200, status_json(env));
@@ -392,13 +451,13 @@ void web_handle(const WebRequest& req, WebEnv& env, WebResponse* res) {
   // tests agree, with a message that says what to send.
   bool reads_body = post && (p == "/api/readings" || p == "/api/import" || p == "/api/care-events" ||
                              p == "/api/void" || p == "/api/wifi" || p == "/api/login" || p == "/api/password" ||
-                             p == "/api/kid-mode");
+                             p == "/api/kid-mode" || p == "/api/settings");
   if (reads_body && form_encoded(req.type))
     return error(res, 415, "send the body as JSON with Content-Type: application/json (for /api/import, the CSV "
                            "with text/csv); a form-encoded body (curl -d without -H) can't be read");
   bool needs_password = post && (p == "/api/readings" || p == "/api/import" || p == "/api/care-events" ||
                                  p == "/api/void" || p == "/api/wifi" || p == "/api/password" ||
-                                 p == "/api/update" || p == "/api/kid-mode");
+                                 p == "/api/update" || p == "/api/kid-mode" || p == "/api/settings");
   if (needs_password && !authorized(req, env)) return error(res, 401, "password needed: log in first");
   if (p == "/api/readings" && post) return post_reading(req, env, res);
   if (p == "/api/import" && post) return post_import(req, env, res);
@@ -419,10 +478,12 @@ void web_handle(const WebRequest& req, WebEnv& env, WebResponse* res) {
   if (p == "/api/password" && post) return post_password(req, env, res);
   if (p == "/api/update" && post) return post_update(req, env, res);
   if (p == "/api/kid-mode" && post) return post_kid_mode(req, env, res);
+  if (p == "/api/settings" && get) return settings_reply(env, res);
+  if (p == "/api/settings" && post) return post_settings(req, env, res);
 
   static const char* known[] = {"/api/summary", "/api/metrics", "/api/status", "/api/readings", "/api/trend", "/api/import",
                                 "/api/care-events", "/api/void", "/api/export.csv", "/api/wifi/scan", "/api/wifi",
-                                "/api/login", "/api/password", "/api/update", "/api/kid-mode"};
+                                "/api/login", "/api/password", "/api/update", "/api/kid-mode", "/api/settings"};
   for (const char* k : known)
     if (p == k) return error(res, 405, "method not allowed");
   // Captive portal: on the setup hotspot, any other page (phones probe a few) opens setup.

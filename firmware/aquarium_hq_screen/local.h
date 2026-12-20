@@ -5,6 +5,7 @@
 #include "auth.h"
 #include "kidlock.h"
 #include "probe.h"
+#include "settings.h"
 #include "store.h"
 #include <stddef.h>
 
@@ -16,6 +17,7 @@ Now    local_now();
 ProbeStatus local_probe();   // the temperature probe now (any task)
 Auth&  local_auth();         // the device password (hold the store lock)
 KidLock& local_kid();        // kid mode's PIN (hold the store lock)
+Settings& local_settings();  // names and the probe's pin (hold the store lock)
 const char* local_build();   // this firmware's build date and time (the .ino): a label
 StorageWhere local_storage_where();   // where the log is kept, set once at boot (card.h)
 

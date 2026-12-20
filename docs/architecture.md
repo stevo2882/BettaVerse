@@ -90,7 +90,7 @@ Values outside "plausible" are rejected as typos or sensor glitches.
   removes any recent entry (`POST /api/void`). A `V` record marks the entry removed; the
   log is never rewritten.
 - **Temperature probe**: a DS18B20 on
-  `PROBE_PIN`, read by its own task on core 0. `probe.cpp` (portable, host-tested)
+  the pin picked on the phone page, read by its own task on core 0. `probe.cpp` (portable, host-tested)
   rejects error values, shows the median of the last 3 samples live on Home and in
   `/api/summary` (`probe`: `ok` / `missing` / `none`), and stores a `sensor` reading
   every 15 minutes or on a 0.5 F change (about 2 MB a year). No good sample for 30 s:
@@ -138,7 +138,13 @@ Values outside "plausible" are rejected as typos or sensor glitches.
   "Hello!", else "Happy". It also asks for a water change or a water test after a week, and
   ends with a few betta facts. Statuses come from the device (`metrics.cpp`) as everywhere
   else. The fish is drawn with LVGL shapes, no images, and doesn't move. Its name is
-  `FISH_NAME` (`config.h`, default "Bubbles").
+  set on the phone page (default "Bubbles").
+- **Names and the probe's pin**: set on the phone page (`/api/settings`), so the ready-made
+  firmware fits any tank. `settings.cpp` (portable, host-tested) keeps the saved ones in
+  flash (`settings.txt`, next to `auth.txt`); until one is saved, the build's default
+  applies (`TANK_NAME`, `FISH_NAME`, `PROBE_PIN` in `config.h`), and after that the saved
+  one wins. Only pins that nothing else on the board uses are offered. A change takes
+  effect without a restart.
 - **Kid mode**: with a PIN set, the screen shows only
   the fish buddy (no back button, no nav bar) until a grown-up taps the settings button on
   it and enters the PIN. Then everything is open until "Lock now" (Settings) or 5 minutes

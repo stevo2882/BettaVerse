@@ -1,0 +1,7 @@
+{
+  "ok": true,
+  "tank_name": "Finn's tank",
+  "fish_name": "Finn",
+  "probe_pin": 17,
+  "probe_pins": [6, 7, 9, 14, 15, 16, 17, 18]
+}

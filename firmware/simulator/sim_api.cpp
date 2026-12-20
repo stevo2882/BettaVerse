@@ -63,6 +63,7 @@ static int      g_pending_kind = 0;   // 0 reading, 1 care, 2 undo
 static EntryId  g_last_saved;         // the screen's last save, for Undo
 static char     g_pending_name[24];
 static float    g_pending_value = 0;
+static Settings g_settings;
 static StorageWhere g_where = STORE_FLASH;   // card.h, decided at start
 static char     g_card_error[96] = "";
 static std::string g_log_dir;            // the card folder when the log is on it
@@ -216,6 +217,8 @@ static ProbeMode g_probe_mode = PM_OFF;
 static Probe     g_probe;
 static uint32_t  g_probe_next = 0;
 static const char* PROBE_ID = "28ff641e8016034c";
+static const int   PROBE_WIRED = 17;   // the GPIO the fake probe is on
+static int         g_probe_pin = -1;   // the one being read (settings.h)
 
 // The probe's tick runs a minute ahead of the screen's, so "missing" can start out missing.
 static uint32_t probe_ms() { return lv_tick_get() + 60000; }
@@ -225,6 +228,12 @@ static uint32_t probe_ms() { return lv_tick_get() + 60000; }
 static void probe_tick() {
   if (g_probe_mode != PM_LIVE) return;
   uint32_t t = probe_ms();
+  if (g_settings.get().probe_pin != g_probe_pin) {   // changed on the phone page: start over
+    g_probe_pin = g_settings.get().probe_pin;
+    g_probe = Probe();
+    g_probe_next = t;
+  }
+  if (g_probe_pin != PROBE_WIRED) return;
   if ((int32_t)(t - g_probe_next) < 0) return;
   g_probe_next = t + Probe::SAMPLE_MS;
   float f = 78.6f + 0.3f * sinf(lv_tick_get() / 600000.0f);   // a slow drift
@@ -328,7 +337,7 @@ static WebEnv make_env() {
   WebEnv e = {};
   e.store = &g_store;
   e.now = now();
-  e.tank_name = "Betta tank";
+  e.settings = &g_settings;
   NetStatus& n = e.net;
   n.connected = g_wifi;
   snprintf(n.ssid, sizeof n.ssid, "%s", g_scn == S_SETUP && !g_saved ? "" : g_ssid);   // setup: none yet
@@ -458,6 +467,12 @@ void api_begin() {
   // As on the board: once the clock is set, record it for this boot.
   if (g_clock) g_store.note_clock(now());
   probe_begin();
+  // The build's defaults (config.h on the board): AQUARIUM_TANK_NAME, AQUARIUM_FISH_NAME,
+  // AQUARIUM_PROBE_PIN.
+  const char* tank = getenv("AQUARIUM_TANK_NAME");
+  const char *fish = getenv("AQUARIUM_FISH_NAME"), *pin = getenv("AQUARIUM_PROBE_PIN");
+  g_settings.begin(dir.c_str(), tank && *tank ? tank : "Betta tank", fish && *fish ? fish : "Bubbles",
+                   pin && *pin ? atoi(pin) : g_probe_mode != PM_OFF ? PROBE_WIRED : -1);
 
   const char* port = getenv("AQUARIUM_HTTP_PORT");
   int p = port && *port ? atoi(port) : 8080;
@@ -608,11 +623,7 @@ void api_kid_set(const char* pin) {
 }
 void api_kid_clear() { printf("[sim] kid mode %s\n", g_kid.clear() ? "off" : "NOT off"); }
 
-// The fish buddy's name: AQUARIUM_FISH_NAME, else the board's default.
-const char* api_fish_name() {
-  const char* n = getenv("AQUARIUM_FISH_NAME");
-  return n && *n ? n : "Bubbles";
-}
+void api_get_settings(DeviceSettings* out) { *out = g_settings.get(); }
 
 // Trends: computed straight away, or with AQUARIUM_TREND_DELAY_MS that long after the
 // request, as the board's data task does with a long log or a phone request in the way.

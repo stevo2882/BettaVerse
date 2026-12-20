@@ -91,7 +91,7 @@ jobs:
             echo
             echo "**Updating:** download \`aquarium-hq-$VERSION.bin\` below, then pick it under **Firmware update** on the phone page. Your readings stay."
             echo
-            echo "This build uses the default settings: no temperature probe, and the fish is called Bubbles. If you set your own in \`config.h\`, build it yourself instead."
+            echo "The names of your tank and fish and the temperature probe's pin are set on the phone page (Names and temperature probe) and stay across updates. If you set them in your own \`config.h\`, press Save there once before installing this build."
           } > notes.md
           gh release create "v$VERSION" "aquarium-hq-$VERSION.bin" --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --title "Aquarium HQ $VERSION" --notes-file notes.md --generate-notes

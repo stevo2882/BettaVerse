@@ -19,6 +19,7 @@ format fails a test.
 | `export.csv` | `POST /api/import` body | `api_csv_import_row()` reads its rows (the two without a time are skipped) |
 | `import_result.json` | reply to `POST /api/import` | `api_import_json()` builds the same JSON |
 | `update.json` | reply to `POST /api/update` (then the board restarts), with the new image's `firmware_id` | `test_web.cpp`: the reply equals it |
+| `settings.json` | `GET /api/settings`, and the reply to `POST /api/settings` | `test_web.cpp`: the replies equal it |
 | `login.json` | reply to `POST /api/login` and `POST /api/password` | `test_web.cpp`: the replies have its keys and types |
 
 Changing a format: edit the example, then update `api_json.cpp`, the tests and

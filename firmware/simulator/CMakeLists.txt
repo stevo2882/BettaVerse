@@ -46,6 +46,7 @@ add_executable(aquarium_sim
   ${FW_DIR}/probe.cpp
   ${FW_DIR}/auth.cpp
   ${FW_DIR}/kidlock.cpp
+  ${FW_DIR}/settings.cpp
   ${FW_DIR}/sha256.cpp
   ${FW_DIR}/fw_update.cpp
   ${FW_DIR}/card.cpp

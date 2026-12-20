@@ -7,6 +7,7 @@
 #include "fw_update.h"
 #include "kidlock.h"
 #include "probe.h"
+#include "settings.h"
 #include "store.h"
 #include <stddef.h>
 #include <string>
@@ -46,7 +47,7 @@ struct NetStatus {
 struct WebEnv {
   Store*      store;
   Now         now;
-  const char* tank_name;
+  Settings*   settings;         // names and the probe's pin (never null)
   NetStatus   net;
   ProbeStatus probe;            // the temperature probe now (zeroed: none)
   Auth*       auth;             // the device password; null = none (everything open)

@@ -218,18 +218,19 @@ Leave it running overnight, with the phone page open part of the time.
 ## 8b. Temperature probe (once one is fitted)
 A waterproof DS18B20 with a 4.7k resistor. Everything but the wiring and the driver was
 tested in the simulator (`AQUARIUM_SCENARIO=probe` / `probemissing`, `AQUARIUM_PROBE=1`).
-- [ ] Pick a GPIO on the board's expansion connector that the display, touch and microSD
-      don't use. Not a strapping pin (0, 3, 45, 46), USB (19, 20) or the OPI PSRAM's
-      (35-37). Pin ____.
+- [ ] Pick a GPIO on the board's expansion connector from the phone page's list (**Names and
+      temperature probe**): it leaves out the ones the board uses itself. Pin ____.
 - [ ] Wire it with the board **unplugged**: red to 3.3 V (not 5 V), black to GND, yellow to
-      the pin, and the 4.7k between the pin and 3.3 V. Set `PROBE_PIN` in `config.h`, flash.
-- [ ] Serial: `[probe] found 28...... on GPIO n`. Nothing, or `none (PROBE_PIN not set)`:
-      check the pin number and the resistor (without it the bus never answers).
+      the pin, and the 4.7k between the pin and 3.3 V. Pick the pin on the phone page, **Save**.
+- [ ] Serial: `[probe] found 28...... on GPIO n`. The page says
+      `The probe is working.` If `no probe answers`: check the pin number and the resistor (without it the bus never answers).
 - [ ] Home shows the live temperature with `Probe - live`; compare with an aquarium
       thermometer: ____ vs ____ (a DS18B20 is +-0.5 C, about +-0.9 F).
 - [ ] About 15 s after boot: `[probe] reading 78.x F: stored`; the phone page's Recent
       list shows it as a sensor reading. Then no more than one every 15 minutes while
       steady; warm the probe in your hand: another within a minute or two.
+- [ ] Pick **No probe**, save: Home goes back to the last stored temperature, without
+      `Probe missing`. Pick the pin again: live within ~10 s. Both without a restart.
 - [ ] Unplug the probe: within ~30 s `[probe] ... not answering`, Home says
       `Probe missing - last ... ago` in orange and the phone page warns. Plug it back:
       live again within ~10 s, no restart needed.
@@ -262,7 +263,7 @@ time: if anything goes wrong, `firmware/tools/flash.sh aquarium_hq_screen` (neve
 `--erase`) puts it right and keeps the readings.
 
 1. Flash the current commit over USB as usual, so both slots start from a known state.
-2. Change something you can see (e.g. `TANK_NAME` in `config.h`), run `firmware/tools/build.sh`
+2. Change something you can see (e.g. a label in `ui.cpp`), run `firmware/tools/build.sh`
    (it ends with `check_bin: aquarium_hq_screen.ino.bin: ... installable over Wi-Fi, id ...`).
    Note the id's first 8 digits: ________.
 3. Phone page, **Firmware update**: pick

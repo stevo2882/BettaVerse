@@ -1,0 +1,3 @@
+POST /api/settings
+{"tank_name":"Reef","fish_name":"Finn","probe_pin":17}GET /api/settingsPOST /api/settings
+{"probe_pin":null}GET /api/summary

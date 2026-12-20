@@ -37,9 +37,10 @@ footer{margin:20px 0;display:flex;gap:16px;font-size:14px}a{color:var(--accent)}
 .err{color:var(--alert);font-size:13px}
 svg{display:block;width:100%;height:auto;border-radius:6px;margin-top:8px}
 #ifile{width:100%;padding:6px}
+#sform label{width:120px;font-size:14px}#sform input,#sform select{width:calc(100% - 128px)}
 .axis{display:flex;justify-content:space-between;font-size:12px;color:var(--muted)}
 </style></head><body><main>
-<header><h1>Betta tank</h1><span id="overall" class="pill">Loading...</span></header>
+<header><h1 id="tank">Aquarium HQ</h1><span id="overall" class="pill">Loading...</span></header>
 <section id="lcard" class="card" hidden><h2>Device password needed</h2>
 <form id="lform"><input id="lpass" type="password" autocomplete="current-password" style="width:180px" required>
 <button>Log in</button><button type="button" id="lcancel" class="plain">Cancel</button>
@@ -69,6 +70,11 @@ svg{display:block;width:100%;height:auto;border-radius:6px;margin-top:8px}
 <section class="card"><h2>Import a CSV</h2>
 <form id="iform"><input id="ifile" type="file" accept=".csv,text/csv"><button>Import</button><div id="ihint" class="hint unknown">
 Restores an export (or a file in its format). Entries already here are skipped.</div></form></section>
+<section class="card"><h2>Names and temperature probe</h2>
+<form id="sform"><label for="stank">Tank</label><input id="stank" maxlength="24" autocomplete="off" required>
+<label for="sfish">Fish</label><input id="sfish" maxlength="16" autocomplete="off" required>
+<label for="spin">Probe's data pin</label><select id="spin"></select>
+<button disabled>Save</button><div id="shint" class="hint unknown">The probe is a DS18B20: yellow wire to the pin picked here, red to 3.3 V, black to GND, and a 4.7k resistor between yellow and red.</div></form></section>
 <section id="kcard" class="card" hidden><h2>Kid mode</h2>
 <p class="hint">Kid mode is on: the screen shows only the fish until a grown-up enters the PIN. Forgot the PIN? Turn kid mode off here, then choose a new PIN on the screen (Settings).</p>
 <button type="button" id="koff">Turn off kid mode</button><div id="khint" class="hint"></div></section>
@@ -186,7 +192,7 @@ async function importCSV(ev){ev.preventDefault();const f=$('ifile').files[0],h=$
   h.className='hint '+(t.rejected?'warning':'ok');refresh()}
  catch(e){h.textContent='Import stopped: '+e.message+'. Importing the file again is safe.';h.className='hint alert'}b.disabled=false}
 async function refresh(){try{
- const s=await getJSON('/api/summary');const o=$('overall');o.textContent=s.overall_status=='unknown'?'No data':s.overall_status.toUpperCase();o.className='pill '+s.overall_status;
+ const s=await getJSON('/api/summary');$('tank').textContent=s.tank_name;const o=$('overall');o.textContent=s.overall_status=='unknown'?'No data':s.overall_status.toUpperCase();o.className='pill '+s.overall_status;
  $('tiles').innerHTML=METRICS.map((m,i)=>{const d=s.metrics[m.key];
   if(!d)return`<div class="card tile ${i?'':'wide'}"><div class="l">${m.label}</div><div class="v">--</div><div class="m">No data</div></div>`;
   return`<div class="card tile ${d.status} ${i?'':'wide'}"><div class="l">${m.label} <span class="${d.status}">${d.status.toUpperCase()}</span></div>
@@ -256,6 +262,28 @@ $('koff').onclick=async()=>{const h=$('khint'),b=$('koff');b.disabled=true;h.tex
  try{await retry('/api/kid-mode',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({on:false})});
   h.textContent='Kid mode is off. The screen opens in a few seconds.';h.className='hint ok'}
  catch(e){h.textContent='Not turned off: '+e.message;h.className='hint alert';b.disabled=false}};kidStatus();
+// Names and the probe's pin (/api/settings), kept on the device. The form sends all three, so
+// they stay as shown whatever firmware runs next.
+async function setLoad(){try{const s=await getJSON('/api/settings');
+ $('stank').value=s.tank_name;$('sfish').value=s.fish_name;
+ $('spin').innerHTML='<option value="">No probe</option>'+s.probe_pins.map(p=>`<option value="${p}">GPIO ${p}</option>`).join('');
+ $('spin').value=s.probe_pin==null?'':s.probe_pin;$('sform').querySelector('button').disabled=false}
+ catch(e){$('shint').textContent='Could not load the settings. Reload the page.';$('shint').className='hint alert'}}
+// Phone keyboards type curly quotes and long dashes; the screen's font only has the plain ones.
+const plain=s=>s.replace(/[\u2018\u2019]/g,"'").replace(/[\u201c\u201d]/g,'"').replace(/[\u2013\u2014]/g,'-').trim();
+$('sform').onsubmit=async ev=>{ev.preventDefault();const h=$('shint'),b=$('sform').querySelector('button'),pin=$('spin').value;
+ const say=(t,c)=>{h.textContent=t;h.className='hint '+c};b.disabled=true;say('Saving...','unknown');
+ try{const s=await retry('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({tank_name:plain($('stank').value),fish_name:plain($('sfish').value),probe_pin:pin?+pin:null})});
+  $('stank').value=s.tank_name;$('sfish').value=s.fish_name;$('tank').textContent=s.tank_name;
+  if(!pin)say('Saved. The screen shows it in a few seconds.','ok');
+  else{say('Saved. Looking for the probe...','unknown');let found=false;
+   for(let i=0;i<8&&!found;i++){await new Promise(r=>setTimeout(r,2000));
+    try{found=(await getJSON('/api/summary')).probe=='ok'}catch(e){}}
+   if(found)say('Saved. The probe is working.','ok');
+   else say('Saved, but no probe answers on GPIO '+pin+'. Check the pin, the wires and the 4.7k resistor.','warning')}
+  refresh()}
+ catch(e){say('Not saved: '+e.message,'alert')}b.disabled=false};setLoad();
 $('uform').onsubmit=update;fwStatus();
 (async()=>{try{const m=await getJSON('/api/metrics');METRICS=m.metrics;
  // the Log form lists water tests first, temperature last (like the screen)

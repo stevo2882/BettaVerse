@@ -12,12 +12,16 @@
 #include <unistd.h>
 
 static Store g_store;
+static Settings g_settings;
 static std::string g_saved_ssid, g_saved_tz;
 
 // One temp folder for the whole run, opened before the first test case, removed at exit.
 static struct SharedStore {
   test::TempDir dir{"aqhq-web"};
-  SharedStore() { g_store.open(dir.path.c_str()); }
+  SharedStore() {
+    g_store.open(dir.path.c_str());
+    g_settings.begin(dir.path.c_str(), "Betta tank", "Bubbles", -1);
+  }
 } g_shared;
 
 static std::string fake_scan() { return R"({"networks":[{"ssid":"Home","rssi":-50,"secure":true}]})"; }
@@ -31,7 +35,7 @@ static WebEnv env(int64_t epoch = 1733300000) {
   WebEnv e = {};
   e.store = &g_store;
   e.now = {true, epoch, 5, 1000};
-  e.tank_name = "Betta tank";
+  e.settings = &g_settings;
   snprintf(e.net.hostname, sizeof e.net.hostname, "aquarium");
   snprintf(e.net.hotspot_ip, sizeof e.net.hotspot_ip, "192.168.4.1");
   snprintf(e.net.timezone, sizeof e.net.timezone, "UTC0");
@@ -683,7 +687,7 @@ TEST_CASE("web: status says where the log is kept: flash, the card, or flash bec
 // login's 400) while the simulator read it fine. Refused the same way everywhere now.
 TEST_CASE("regression: a JSON body sent form-encoded (curl -d) wasn't refused clearly") {
   for (const char* path : {"/api/readings", "/api/care-events", "/api/void", "/api/import", "/api/wifi",
-                           "/api/login", "/api/password", "/api/kid-mode"}) {
+                           "/api/login", "/api/password", "/api/kid-mode", "/api/settings"}) {
     CAPTURE(path);
     WebRequest r;
     r.method = "POST";
@@ -761,4 +765,80 @@ TEST_CASE("web: turning kid mode off needs the device password when one is set")
   CHECK(kid.on());
   CHECK(call_as("POST", "/api/kid-mode", R"({"on":false})", e, "Bearer " + auth.token()).status == 200);
   CHECK_FALSE(kid.on());
+}
+
+TEST_CASE("web: the names and the probe's pin") {
+  test::TempDir dir("aqhq-web-settings");
+  Settings set;
+  set.begin(dir.path.c_str(), "Betta tank", "Bubbles", -1);
+  WebEnv e = env();
+  e.settings = &set;
+  JsonDocument d = parse(call("GET", "/api/settings", "", e));
+  CHECK(d["tank_name"] == "Betta tank");
+  CHECK(d["fish_name"] == "Bubbles");
+  CHECK(d["probe_pin"].isNull());
+
+  WebResponse r = call("POST", "/api/settings", R"({"tank_name":"Finn's tank","fish_name":"Finn","probe_pin":17})", e);
+  CHECK(r.status == 200);
+  JsonDocument want;
+  REQUIRE_FALSE(deserializeJson(want, test::read_file(CONTRACT_DIR "/settings.json")));
+  CHECK((parse(r) == want));
+  CHECK((parse(call("GET", "/api/settings", "", e)) == want));
+  CHECK(parse(call("GET", "/api/summary", "", e))["tank_name"] == "Finn's tank");
+
+  // one at a time: the others stay; null: no probe
+  CHECK(call("POST", "/api/settings", R"({"probe_pin":null})", e).status == 200);
+  CHECK(set.get().probe_pin == -1);
+  CHECK(std::string(set.get().fish_name) == "Finn");
+  CHECK(call("DELETE", "/api/settings", "", e).status == 405);
+}
+
+TEST_CASE("web: settings that aren't accepted change nothing") {
+  test::TempDir dir("aqhq-web-settings-bad");
+  Settings set;
+  set.begin(dir.path.c_str(), "Betta tank", "Bubbles", 2);   // a pin only this build's config.h allows
+  WebEnv e = env();
+  e.settings = &set;
+  for (const char* body : {"nope", "[]", "{}", R"({"color":"red"})", R"({"tank_name":""})", R"({"tank_name":null})",
+                           R"({"tank_name":7})", R"({"tank_name":"1234567890123456789012345"})",
+                           R"({"fish_name":"12345678901234567"})", R"({"fish_name":"Ren\u00e9"})",
+                           R"({"fish_name":"a\u0000b"})", R"({"probe_pin":19})", R"({"probe_pin":-1})",
+                           R"({"probe_pin":"17"})", R"({"probe_pin":17.5})",
+                           R"({"fish_name":"Good","probe_pin":0})"}) {
+    CAPTURE(body);
+    CHECK(call("POST", "/api/settings", body, e).status == 400);
+  }
+  CHECK(std::string(set.get().fish_name) == "Bubbles");
+  CHECK(set.get().probe_pin == 2);
+  JsonDocument d = parse(call("GET", "/api/settings", "", e));
+  CHECK(d["probe_pins"][d["probe_pins"].size() - 1] == 2);   // offered too, so saving the form keeps it
+  CHECK(call("POST", "/api/settings", R"({"probe_pin":2})", e).status == 200);
+
+  Settings none;   // no storage
+  none.begin("/nonexistent-aqhq", "Betta tank", "Bubbles", -1);
+  e.settings = &none;
+  CHECK(call("POST", "/api/settings", R"({"fish_name":"Finn"})", e).status == 503);
+}
+
+TEST_CASE("web: settings need the device password when one is set; reading them doesn't") {
+  test::TempDir dir("aqhq-web-settings-auth");
+  Settings set;
+  set.begin(dir.path.c_str(), "Betta tank", "Bubbles", -1);
+  Auth auth;
+  auth.begin(dir.path.c_str());
+  static const uint8_t salt[16] = {3};
+  REQUIRE(auth.set("fishfood42", salt));
+  WebEnv e = env();
+  e.settings = &set;
+  e.auth = &auth;
+  CHECK(call("GET", "/api/settings", "", e).status == 200);
+  CHECK(call("POST", "/api/settings", R"({"fish_name":"Finn"})", e).status == 401);
+  CHECK(std::string(set.get().fish_name) == "Bubbles");
+  CHECK(call_as("POST", "/api/settings", R"({"fish_name":"Finn"})", e, "Bearer " + auth.token()).status == 200);
+}
+
+TEST_CASE("web: the phone page's name fields take as much as the device does") {
+  std::string html = call("GET", "/").body;
+  CHECK(html.find("id=\"stank\" maxlength=\"" + std::to_string(TANK_NAME_MAX) + "\"") != std::string::npos);
+  CHECK(html.find("id=\"sfish\" maxlength=\"" + std::to_string(FISH_NAME_MAX) + "\"") != std::string::npos);
 }
