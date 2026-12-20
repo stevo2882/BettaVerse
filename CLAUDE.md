@@ -12,7 +12,8 @@ Don't add a server or anything else Aquarium HQ would need to run off the board.
 - UI simulator (runs the firmware's real `ui.cpp` in an SDL window):
   `cd firmware/simulator && cmake -B build && cmake --build build -j && ./build/aquarium_sim`
   Try states with `AQUARIUM_SCENARIO=ok|warning|alert|empty|offline|storagefail|noclock|setup|probe|probemissing`
-  (`AQUARIUM_PROBE=1`: a fake temperature probe with saved data too; `AQUARIUM_PASSWORD=...`: a
+  (`AQUARIUM_PROBE=1`: a fake temperature probe with saved data too, on GPIO 17, read unless
+  `AQUARIUM_PROBE_PIN=-1` or the phone page says otherwise; `AQUARIUM_PASSWORD=...`: a
   device password set at start; `updating`: the firmware update overlay; after an update the
   simulator acts out the restart, `AQUARIUM_UPDATE_ROLLBACK=1` as a rollback; `card` /
   `cardmissing`: the log on a microSD card / the card missing; `AQUARIUM_CARD=<folder>`: a card in
@@ -20,7 +21,7 @@ Don't add a server or anything else Aquarium HQ would need to run off the board.
   answered late, as on the board).
   Without a scenario it keeps data in `build/sim-data` (override with `AQUARIUM_DATA`).
   It also serves the phone page and API at `http://localhost:8080` (`AQUARIUM_HTTP_PORT`).
-  `AQUARIUM_SCREEN=trends|log|settings|buddy` (`buddy`: the fish buddy; `AQUARIUM_FISH_NAME=...` names it; `AQUARIUM_KID_PIN=1234`: kid mode on), `AQUARIUM_SCREENSHOT=x.png` (or `.bmp`), `AQUARIUM_TAPS="Fed;wait;Undo"`
+  `AQUARIUM_SCREEN=trends|log|settings|buddy` (`buddy`: the fish buddy; `AQUARIUM_FISH_NAME=...` names it, `AQUARIUM_TANK_NAME=...` the tank; `AQUARIUM_KID_PIN=1234`: kid mode on), `AQUARIUM_SCREENSHOT=x.png` (or `.bmp`), `AQUARIUM_TAPS="Fed;wait;Undo"`
   (button texts, `x,y` points, `wait`, or `remove:<metric>` as the phone's Remove; a missing button exits 2) script it. `AQUARIUM_NOW=<epoch>`
   fixes the clock and boot id; screenshot runs use virtual time, so frames repeat byte for byte.
   `firmware/simulator/smoke.sh` screenshots every scenario and compares each with its golden PNG in
@@ -97,7 +98,7 @@ Run the lint (`node firmware/tools/lint.js`) before committing anything under `f
 
 | Change | Run locally | CI adds |
 |---|---|---|
-| Portable C++ (`metrics`, `store`, `api_json`, `web_api`, `probe`, `auth`, `fw_update`, `card`, `buddy`, `kidlock`) | host tests, ASan build | sanitizers, coverage ratchet, ESP32 compile; nightly fuzz, TSan |
+| Portable C++ (`metrics`, `store`, `api_json`, `web_api`, `probe`, `auth`, `fw_update`, `card`, `buddy`, `kidlock`, `settings`) | host tests, ASan build | sanitizers, coverage ratchet, ESP32 compile; nightly fuzz, TSan |
 | Log format or reading (`store.cpp`) | the above, `-tc="*durability*"`, a `replay_log -runs=20000` | the same; a new record type also needs a fixture folder |
 | A route or JSON format | host tests, Playwright `api` | lint `routes`/`contract` rules |
 | `ui.cpp` | rebuild the simulator, `smoke.sh` (goldens) | smoke, journeys incl. the screen golden |
@@ -129,6 +130,7 @@ issue saying why; never rerun until it passes.
   `card.cpp/.h` (microSD card or flash for the log, keeps them in step; portable),
   `buddy.cpp/.h` (the fish buddy's mood and what it says, from a snapshot; portable),
   `kidlock.cpp/.h` (kid mode's PIN, kept in flash; portable),
+  `settings.cpp/.h` (names and the probe's pin from the phone page, kept in flash; portable),
   `store.cpp/.h` (on-device log, portable),
   `api_json.cpp/.h` (the phone API's JSON), `web_api.cpp/.h` (its routes, portable),
   `web_pages.h` (phone and setup pages), `partitions.csv`, `config.example.h`
@@ -191,6 +193,10 @@ issue saying why; never rerun until it passes.
   The screen can always remove it. Kid mode's PIN (`kidlock.cpp`, `kid.txt`) also stays in
   flash; a phone can turn kid mode off (a forgotten PIN), only the screen turns it on. It's plain HTTP: keep Aquarium HQ on the home network;
   never expose it to the internet.
+- Names and the probe's pin (`settings.cpp`, `settings.txt`, in flash): `config.h` values are
+  only defaults, a saved one wins. A setting people should be able to change belongs here, not
+  only in `config.h`: the public firmware is built without one. The UI and the probe task read a
+  copy (`api_get_settings`), never `Settings` itself.
 - The web pages work offline (the hotspot has no internet): no CDNs or external files, and
   plain HTTP, so no `crypto.randomUUID` or other secure-context-only browser APIs.
 

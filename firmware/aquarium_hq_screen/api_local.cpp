@@ -7,7 +7,7 @@
 // works without Wi-Fi: until the clock is set, records are stored with epoch 0 and
 // dated once it is.
 //
-// A temperature probe (DS18B20 on PROBE_PIN) has its own task on core 0: a conversion
+// A temperature probe (DS18B20; its pin is set on the phone page) has its own task on core 0: a conversion
 // takes 750 ms, so it never holds up saves or phones. probe.cpp decides what counts and
 // when a reading is stored.
 //
@@ -25,6 +25,7 @@
 #include "local.h"
 #include "metrics.h"
 #include "probe.h"
+#include "settings.h"
 #include "store.h"
 #include <Arduino.h>
 #include <DallasTemperature.h>
@@ -55,6 +56,11 @@ static const char* CARD_DIR = "/sdcard/aquarium-hq";
 #define SD_MISO 13
 #endif
 
+// Defaults for the settings a phone can change (settings.h)
+#ifndef TANK_NAME
+#define TANK_NAME "Betta tank"
+#endif
+
 #ifndef FISH_NAME
 #define FISH_NAME "Bubbles"   // the fish buddy's name (config.example.h)
 #endif
@@ -83,6 +89,8 @@ static KidLock           g_kid;                   // under g_lock
 static volatile bool     g_kid_on = false;        // g_kid.on(), for the UI without the lock
 static volatile bool     g_kid_set_due = false, g_kid_clear_due = false;   // from the UI
 static char              g_kid_pin[KidLock::PIN_LEN + 1];   // the PIN to set (g_kid_set_due)
+static Settings          g_settings;              // under g_lock
+static DeviceSettings    g_settings_now = {"", "", -1};   // its values, for the UI and the probe task (g_info_mux)
 static StorageWhere      g_where = STORE_FLASH;   // set once at boot
 static char              g_card_error[96] = "";
 static DeviceInfo        g_info;                  // Settings screen data, refreshed every 2 s
@@ -113,6 +121,7 @@ void   local_unlock() { xSemaphoreGive(g_lock); }
 Now    local_now()    { return now(); }
 Auth&  local_auth()   { return g_auth; }
 KidLock& local_kid()  { return g_kid; }
+Settings& local_settings() { return g_settings; }
 StorageWhere local_storage_where() { return g_where; }
 
 
@@ -139,21 +148,39 @@ ProbeStatus local_probe() {
 }
 
 static void probe_task(void*) {
-  OneWire wire(PROBE_PIN);
+  OneWire wire;
   DallasTemperature bus(&wire);
+  int pin = -2;   // none looked at yet
   bus.setWaitForConversion(false);   // we wait with vTaskDelay instead, so others run
   DeviceAddress addr;
   bool found = false;
   char id[17] = "";
   for (;;) {
     TickType_t start = xTaskGetTickCount();
+    DeviceSettings set;
+    api_get_settings(&set);
+    if (set.probe_pin != pin) {   // at start, or changed on the phone page: start over on it
+      if (pin < 0 && set.probe_pin < 0) Serial.println("[probe] none (choose its pin on the phone page)");
+      else if (set.probe_pin < 0) Serial.printf("[probe] GPIO %d no longer used\n", pin);
+      else Serial.printf("[probe] looking on GPIO %d\n", set.probe_pin);
+      pin = set.probe_pin;
+      found = false;
+      if (pin >= 0) wire.begin(pin);
+      xSemaphoreTake(g_probe_lock, portMAX_DELAY);
+      g_probe = Probe();   // not "missing": the old pin's probe is out of the picture
+      xSemaphoreGive(g_probe_lock);
+    }
+    if (pin < 0) {
+      vTaskDelay(pdMS_TO_TICKS(1000));
+      continue;
+    }
     if (!found) {   // at start, and after it stops answering: look again (it may be a new one)
       bus.begin();
       found = bus.getAddress(addr, 0);
       if (found) {
         for (int i = 0; i < 8; i++) snprintf(id + 2 * i, 3, "%02x", addr[i]);
         bus.setResolution(addr, 12);   // 0.0625 C
-        Serial.printf("[probe] found %s on GPIO %d\n", id, PROBE_PIN);
+        Serial.printf("[probe] found %s on GPIO %d\n", id, pin);
       }
     }
     float c = NAN;
@@ -233,7 +260,10 @@ static void mount_storage() {
   // so core 0's idle task runs and the 5 s task watchdog doesn't reset the board.
   Store::set_pause([] { vTaskDelay(1); });
   // formatOnFail: the first boot (or a corrupted filesystem) gets a fresh, empty one.
-  if (!LittleFS.begin(true, DATA_DIR)) {
+  bool flash = LittleFS.begin(true, DATA_DIR);
+  g_settings.begin(DATA_DIR, TANK_NAME, FISH_NAME, PROBE_PIN);   // without flash: the defaults
+  g_settings_now = g_settings.get();
+  if (!flash) {
     Serial.println("[store] LittleFS mount FAILED (check partitions.csv was flashed)");
     return;
   }
@@ -306,6 +336,7 @@ static void refresh_info() {
   g_store.snapshot(n, &snap);
   d.password_set = g_auth.is_set();
   g_kid_on = g_kid.on();   // a phone may have turned it off
+  DeviceSettings set = g_settings.get();   // and changed these
   local_unlock();
   d.storage_ok = snap.storage_ok;
   d.storage_where = g_where;
@@ -325,6 +356,7 @@ static void refresh_info() {
   strlcpy(d.build, local_build(), sizeof d.build);
   portENTER_CRITICAL(&g_info_mux);
   g_info = d;
+  g_settings_now = set;
   portEXIT_CRITICAL(&g_info_mux);
 }
 
@@ -413,8 +445,7 @@ void api_begin() {
   net_begin();
   // Flash writes, Wi-Fi and HTTP run on core 0, so they never stall LVGL on core 1.
   xTaskCreatePinnedToCore(data_task, "data", 12288, nullptr, 1, nullptr, 0);
-  if (PROBE_PIN >= 0) xTaskCreatePinnedToCore(probe_task, "probe", 4096, nullptr, 1, nullptr, 0);
-  else Serial.println("[probe] none (PROBE_PIN not set in config.h)");
+  xTaskCreatePinnedToCore(probe_task, "probe", 4096, nullptr, 1, nullptr, 0);
 }
 
 // Called by the UI each second. If the data task is busy (a phone downloading the
@@ -469,7 +500,11 @@ bool api_get_device_info(DeviceInfo* out) {
 void api_forget_wifi() { g_forget_wifi = true; }
 void api_clear_password() { g_clear_password = true; }
 
-const char* api_fish_name() { return FISH_NAME; }
+void api_get_settings(DeviceSettings* out) {
+  portENTER_CRITICAL(&g_info_mux);
+  *out = g_settings_now;
+  portEXIT_CRITICAL(&g_info_mux);
+}
 
 bool api_kid_mode() { return g_kid_on; }
 

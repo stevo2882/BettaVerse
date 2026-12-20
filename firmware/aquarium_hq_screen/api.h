@@ -1,6 +1,7 @@
 #pragma once
 // What the UI sees: a snapshot to draw and a queue for saves. On the board this is
 // backed by the on-device store (api_local.cpp); in the simulator by sim_api.cpp.
+#include "settings.h"
 #include <stdint.h>
 
 enum MetricId { M_TEMP, M_PH, M_NH3, M_NO2, M_NO3, M_COUNT };
@@ -98,7 +99,7 @@ bool     api_result_ok();
 bool     api_get_device_info(DeviceInfo* out);                // thread-safe copy
 void     api_forget_wifi();   // forget the saved home network and start the setup hotspot
 void     api_clear_password();   // remove the device password (when it's forgotten)
-const char* api_fish_name();     // the betta's name, for the fish buddy (FISH_NAME in config.h)
+void     api_get_settings(DeviceSettings* out);   // the names and the probe's pin (a copy; a phone can change them)
 // Kid mode (kidlock.h): with a PIN set, the screen shows only the fish buddy until a
 // grown-up enters it. KID_WAIT: too many wrong PINs, api_kid_wait_s() to go; KID_BUSY: the
 // data task was busy, try again.

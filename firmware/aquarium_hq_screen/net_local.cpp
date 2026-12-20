@@ -48,9 +48,6 @@
 #ifndef AP_PASS
 #define AP_PASS "aquariumhq"
 #endif
-#ifndef TANK_NAME
-#define TANK_NAME "Betta tank"
-#endif
 
 static const uint32_t RETRY_MS = 30000;            // home network retry while disconnected
 static const uint32_t FIRST_TRY_MS = 60000;        // never connected this boot: hotspot after
@@ -270,7 +267,7 @@ static void send_chunk(void*, const char* data, size_t n) { g_server.sendContent
 static void fill_env(WebEnv* env) {
   *env = WebEnv();
   env->store = &local_store();
-  env->tank_name = TANK_NAME;
+  env->settings = &local_settings();   // the same as auth
   fill_net(&env->net);
   env->scan_json = scan_json;
   env->save_wifi = save_wifi;

@@ -12,7 +12,10 @@
 //   AQUARIUM_SCREEN     home (default) | trends | log | settings | buddy   - screen to open on
 //                       (buddy: the fish buddy, opened by tapping the fish on Home)
 //   AQUARIUM_KID_PIN    kid mode on at start, with this PIN (4 digits)
-//   AQUARIUM_FISH_NAME  the fish buddy's name (default "Bubbles", as on the board)
+//   AQUARIUM_TANK_NAME, AQUARIUM_FISH_NAME  the names until a phone changes them (defaults:
+//                       "Betta tank", "Bubbles")
+//   AQUARIUM_PROBE_PIN  the probe's pin until a phone changes it (the fake probe is on 17,
+//                       the default with one; -1: none)
 //   AQUARIUM_SCREENSHOT path.png | path.bmp    - render, save the frame, and exit
 //   AQUARIUM_GOLDEN     golden.png             - then compare it pixel for pixel: exit 3 if any
 //                                                 pixel differs (writes path-diff.png), 4 if the

@@ -299,7 +299,8 @@ static lv_color_t mood_color(Mood m) {
 // ---------- Home ----------
 struct Tile { lv_obj_t *box, *value, *status, *meta; };
 static Tile g_tile[M_COUNT];
-static lv_obj_t *g_temp_bar, *g_wifi, *g_change, *g_net;
+static DeviceSettings g_names;   // the tank's and the fish's names, read each second
+static lv_obj_t *g_tank, *g_temp_bar, *g_wifi, *g_change, *g_net;
 static lv_obj_t *g_fish_home;   // the fish buddy, in the temperature card: tap it for its screen
 static const int FISH_W = 86, FISH_H = 54;   // ends above the temperature bar
 // The widest temperature that leaves the fish room: the card's 284 px inside, less the fish.
@@ -364,7 +365,10 @@ static void build_home() {
   g_home = make_screen();
 
   lv_obj_t* top = make_row(g_home, 24);
-  make_label(top, LV_SYMBOL_HOME "  Betta tank", &lv_font_montserrat_16, C_TEXT);
+  make_label(top, LV_SYMBOL_HOME "  ", &lv_font_montserrat_16, C_TEXT);
+  g_tank = make_label(top, "", &lv_font_montserrat_16, C_TEXT);
+  lv_obj_set_flex_grow(g_tank, 1);
+  lv_label_set_long_mode(g_tank, LV_LABEL_LONG_DOT);   // a long name doesn't push Wi-Fi off
   g_wifi = make_label(top, LV_SYMBOL_WIFI " ...", &lv_font_montserrat_12, C_MUTED);
 
   // Hero: temperature
@@ -485,7 +489,9 @@ static void apply_probe(const Snapshot& s, uint32_t extra_s) {
   }
 }
 
+static void set_text(lv_obj_t* l, const char* txt);
 static void refresh_home(const Snapshot& s) {
+  set_text(g_tank, g_names.tank_name);
   uint32_t extra = s.have_data ? lv_tick_elaps(s.fetched_ms) / 1000 : 0;
   for (int i = 0; i < M_COUNT; i++) apply_metric(i, s.m[i], extra);
   apply_probe(s, extra);
@@ -1194,7 +1200,7 @@ static void buddy_show() {
   if (g_bud.n == 0) return;
   if (g_bud_line >= g_bud.n) g_bud_line = 0;
   lv_color_t c = mood_color(g_bud.mood);
-  set_text(g_bud_name, api_fish_name());
+  set_text(g_bud_name, g_names.fish_name);
   set_text(g_bud_mood, mood_name(g_bud.mood));
   lv_obj_set_style_text_color(g_bud_mood, c, 0);
   lv_obj_set_style_border_color(g_bud_card, c, 0);
@@ -1265,7 +1271,7 @@ static void refresh_buddy(const Snapshot& s) {
   }
   Mood before = g_bud.mood;
   bool first = g_bud.n == 0;
-  buddy_read(s, api_fish_name(), hour, extra, &g_bud);
+  buddy_read(s, g_names.fish_name, hour, extra, &g_bud);
   if (!first && g_bud.mood != before) g_bud_line = 0;   // something new to say first
   set_fish_mood(g_fish_home, g_bud.mood);
   if (lv_screen_active() == g_buddy || first) buddy_show();
@@ -1501,6 +1507,7 @@ static void refresh_update_overlay(const Snapshot& s) {
 static void tick_cb(lv_timer_t*) {
   Snapshot s = {};   // fields a data layer leaves out read as zero, not stack garbage
   api_get_snapshot(&s);
+  api_get_settings(&g_names);
   refresh_update_overlay(s);
   refresh_home(s);
   refresh_buddy(s);

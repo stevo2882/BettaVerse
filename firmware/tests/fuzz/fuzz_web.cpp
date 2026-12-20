@@ -33,7 +33,10 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
   WebEnv env = {};
   env.store = &store;
   env.now = fuzz::NOW;
-  env.tank_name = "Betta tank";
+  Settings settings;   // starts from the defaults each time: no file left from the last input
+  remove((fuzz::base_dir() + "/settings.txt").c_str());
+  settings.begin(fuzz::base_dir().c_str(), "Betta tank", "Bubbles", -1);
+  env.settings = &settings;
   snprintf(env.net.hostname, sizeof env.net.hostname, "aquarium");
   snprintf(env.net.timezone, sizeof env.net.timezone, "UTC0");
   env.scan_json = scan;
