@@ -19,7 +19,8 @@ There is no cloud service, account or app to install.
 - **Trends:** charts over 7, 30 or 90 days.
 - **Fish buddy:** a betta whose face shows how the tank is doing, for kids.
 - **Kid mode:** the screen shows only the fish until a grown-up enters a PIN.
-- **Temperature probe (optional):** a waterproof DS18B20, logged automatically.
+- **Temperature probe (optional):** a waterproof DS18B20, logged automatically (needs your own
+  build for now).
 - **Your data stays yours:** stored on the board or a microSD card, with CSV export and import.
 - **Works without Wi-Fi:** Wi-Fi adds the clock, the phone page and updates without a cable.
 
@@ -29,18 +30,31 @@ There is no cloud service, account or app to install.
 - Optional: a microSD card; a DS18B20 probe with a 4.7k resistor
 
 ## Getting started
-On macOS, with [Homebrew](https://brew.sh):
+**[Install it from your browser](https://stevo2882.github.io/BettaVerse/)**: plug the board
+into a computer, open that page in Chrome or Edge, and click **Install**. There is nothing to
+download or build.
+
+Then join the `AquariumHQ` hotspot from a phone (the screen shows its password), choose your
+Wi-Fi and timezone, and open `http://aquarium.local`.
+
+**Updating:** download the `.bin` file from the
+[latest release](https://github.com/stevo2882/BettaVerse/releases/latest) and pick it under
+**Firmware update** on the phone page. Your readings stay.
+
+### Build it yourself
+Needed for a temperature probe, or to change the tank's or the fish's name: those settings are
+in `config.h`, and the ready-made firmware uses the defaults. On macOS, with
+[Homebrew](https://brew.sh):
 ```
 brew install arduino-cli node
 git clone https://github.com/stevo2882/BettaVerse.git
 cd BettaVerse
+cp firmware/aquarium_hq_screen/config.example.h firmware/aquarium_hq_screen/config.h
 firmware/tools/flash.sh --erase aquarium_hq_screen
 ```
-The first run downloads the toolchain (about 5 GB). `--erase` wipes the board, so use it only
-for the first install; leave it out later to keep your readings.
-
-Then join the `AquariumHQ` hotspot from a phone (the screen shows its password), choose your
-Wi-Fi and timezone, and open `http://aquarium.local`.
+Edit `config.h` before the last step. The first run downloads the toolchain (about 5 GB).
+`--erase` wipes the board, so use it only for the first install; leave it out later to keep
+your readings.
 
 [firmware/BRINGUP.md](firmware/BRINGUP.md) walks through a new board step by step, and
 [firmware/README.md](firmware/README.md) covers the Arduino IDE and settings.
@@ -52,7 +66,7 @@ and phone page on your computer.
 Aquarium HQ is for a home network: it uses plain HTTP, so never expose it to the internet.
 An optional device password stops others on the Wi-Fi from changing data; anyone on it can
 still view the readings. The setup hotspot's default password is public: change `AP_PASS` in
-`config.h` if that matters to you.
+`config.h` and build it yourself if that matters to you.
 
 ## Repository
 | Path | What |
