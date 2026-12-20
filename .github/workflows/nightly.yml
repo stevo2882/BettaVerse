@@ -19,9 +19,12 @@ permissions:
   actions: read   # to find the last successful nightly run
 env:
   FUZZ_SECONDS: ${{ github.event_name == 'pull_request' && '60' || '180' }}
+# Job timeouts: at least 3 times the slowest run so far, so a hang fails instead of holding a
+# runner for GitHub's default 6 hours.
 jobs:
   changes:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       run: ${{ steps.check.outputs.run }}
     steps:
@@ -50,6 +53,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -97,6 +101,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: Host tests with ThreadSanitizer, 5 times
@@ -110,6 +115,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - name: Host tests, 10 times (a test that fails sometimes is a bug)
@@ -123,6 +129,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - name: Install SDL2

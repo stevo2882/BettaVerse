@@ -4,8 +4,8 @@ on:
   push:
     branches: [main]
     paths: ["firmware/**", "docs/contract/**", ".github/workflows/firmware.yml"]
+  # Every PR, whatever it changes: main requires these jobs, and a PR they skip could never merge.
   pull_request:
-    paths: ["firmware/**", "docs/contract/**", ".github/workflows/firmware.yml"]
 # A new push to a PR cancels that PR's older run. Runs on main all finish.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
