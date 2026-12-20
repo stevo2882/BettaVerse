@@ -6,6 +6,10 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled]
     paths: ["firmware/aquarium_hq_screen/partitions.csv"]
+# The public repo's PRs (forks included) get a read-only token: CI only reads the code
+# and uploads artifacts.
+permissions:
+  contents: read
 jobs:
   partitions:
     runs-on: ubuntu-latest
