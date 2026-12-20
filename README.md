@@ -19,8 +19,8 @@ There is no cloud service, account or app to install.
 - **Trends:** charts over 7, 30 or 90 days.
 - **Fish buddy:** a betta whose face shows how the tank is doing, for kids.
 - **Kid mode:** the screen shows only the fish until a grown-up enters a PIN.
-- **Temperature probe (optional):** a waterproof DS18B20, logged automatically (needs your own
-  build for now).
+- **Temperature probe (optional):** a waterproof DS18B20, logged automatically. Pick its pin on
+  the phone page.
 - **Your data stays yours:** stored on the board or a microSD card, with CSV export and import.
 - **Works without Wi-Fi:** Wi-Fi adds the clock, the phone page and updates without a cable.
 
@@ -35,15 +35,18 @@ into a computer, open that page in Chrome or Edge, and click **Install**. There 
 download or build.
 
 Then join the `AquariumHQ` hotspot from a phone (the screen shows its password), choose your
-Wi-Fi and timezone, and open `http://aquarium.local`.
+Wi-Fi and timezone, and open `http://aquarium.local`. Under **Names and temperature probe**,
+name your tank and fish and, if you have a probe, pick the pin it's wired to.
 
 **Updating:** download the `.bin` file from the
 [latest release](https://github.com/stevo2882/BettaVerse/releases/latest) and pick it under
-**Firmware update** on the phone page. Your readings stay.
+**Firmware update** on the phone page. Your readings and settings stay. Coming from your own
+build with names or a probe pin in `config.h`? Press **Save** under **Names and temperature
+probe** once first, so they're kept on the board.
 
 ### Build it yourself
-Needed for a temperature probe, or to change the tank's or the fish's name: those settings are
-in `config.h`, and the ready-made firmware uses the defaults. On macOS, with
+Only needed to change the code, or settings the phone page doesn't have (such as the setup
+hotspot's password or the `aquarium.local` name): those are in `config.h`. On macOS, with
 [Homebrew](https://brew.sh):
 ```
 brew install arduino-cli node
