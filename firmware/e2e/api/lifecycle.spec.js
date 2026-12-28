@@ -33,3 +33,13 @@ test('16 saves at once are all stored, with unique ids', async ({ api }) => {
   expect(new Set(list.map((r) => r.id)).size).toBe(16);
   expect(list.map((r) => r.value).sort((a, b) => a - b)).toEqual([...Array(16).keys()]);
 });
+
+// The simulator queued 8 connections, so a burst on a busy machine had one refused now and then.
+test('regression: 100 requests at once: none is refused a connection', async ({ sim }) => {
+  const { hostname, port } = new URL(sim.baseURL);
+  const get = () => new Promise((ok) => {
+    require('http').get({ hostname, port, path: '/api/metrics', agent: false }, (r) => { r.resume(); r.on('end', () => ok(r.statusCode)); })
+      .on('error', (e) => ok(e.code));
+  });
+  expect(await Promise.all(Array.from({ length: 100 }, get))).toEqual(Array(100).fill(200));
+});

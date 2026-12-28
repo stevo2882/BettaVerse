@@ -23,7 +23,7 @@ bool sim_http_begin(int port) {
   a.sin_family = AF_INET;
   a.sin_port = htons((uint16_t)port);
   a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-  if (bind(g_listen, (sockaddr*)&a, sizeof a) < 0 || listen(g_listen, 8) < 0) {
+  if (bind(g_listen, (sockaddr*)&a, sizeof a) < 0 || listen(g_listen, SOMAXCONN) < 0) {
     close(g_listen);
     g_listen = -1;
     return false;
