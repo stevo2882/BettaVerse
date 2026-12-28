@@ -421,6 +421,9 @@ void net_begin() {
   WiFi.persistent(false);   // credentials live in our own settings, not the Wi-Fi driver's
   WiFi.onEvent(on_wifi_event);
   WiFi.setHostname(HOSTNAME);
+  // No modem sleep (the default): the radio naps between beacons, so each reply to a phone
+  // waits for its next wake-up. The board runs on USB power, so there's nothing to save.
+  WiFi.setSleep(false);
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
   g_start_ms = millis();
