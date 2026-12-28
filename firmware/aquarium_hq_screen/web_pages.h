@@ -102,7 +102,9 @@ function fmt(v,m){v=+v;for(let d=m.key=='ph'||m.key=='temperature_f'?1:0;d<6;d++
 // The chart's scale labels: fixed decimals (they're not readings).
 function axis(v,m){return m.key=='ph'||m.key=='temperature_f'?(+v).toFixed(1):String(+(+v).toFixed(2))}
 function level(m,v){if(v>=m.ok_min&&v<=m.ok_max)return'ok';if(v>=m.warn_min&&v<=m.warn_max)return'warning';return'alert'}
-async function getJSON(u){const r=await fetch(u,{cache:'no-store'});if(!r.ok)throw new Error(r.status);return r.json()}
+// ms: give up after that long (0: whenever the browser does, over a minute at a dead address).
+async function getJSON(u,ms){const c=new AbortController(),t=ms?setTimeout(()=>c.abort(),ms):0;
+ try{const r=await fetch(u,{cache:'no-store',signal:c.signal});if(!r.ok)throw new Error(r.status);return await r.json()}finally{clearTimeout(t)}}
 function ref(){return Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,8)}
 // The same save again within 2 s (a double tap; the device can answer between the taps)
 // reuses its client_ref, so the device stores it once and replies duplicate.
@@ -165,8 +167,8 @@ async function update(ev){ev.preventDefault();const f=$('ufile').files[0],h=$('u
   if(r.status!=200)throw new Error(r.j.error||('HTTP '+r.status));
   h.textContent='Installed. The device is restarting...';let away=false;const want=r.j.firmware_id||'';
   const back='The device came back with the old firmware: the new one didn\'t start properly, so it went back by itself.';
-  for(let i=0;i<45;i++){await new Promise(r=>setTimeout(r,2000));let s=null;
-   try{s=await getJSON('/api/status')}catch(e){away=true;continue}
+  for(const end=Date.now()+90000;Date.now()<end;){await new Promise(r=>setTimeout(r,2000));let s=null;
+   try{s=await getJSON('/api/status',5000)}catch(e){away=true;continue}
    const id=s.firmware_id||'';
    if(want&&id){   // the image ids decide: the label may be the same for a new build
     if(id==want&&(want!=oldId||away)){h.textContent=want==oldId?'Installed again: the same image ('+id.slice(0,8)+') is running.'
@@ -175,7 +177,7 @@ async function update(ev){ev.preventDefault();const f=$('ufile').files[0],h=$('u
     continue}
    if(s.firmware!=old){h.textContent='Updated: now running the build of '+s.firmware+'. It keeps it once it has run for a minute on Wi-Fi.';h.className='hint ok';fwStatus();b.disabled=false;return}
    if(away){h.textContent=back;h.className='hint alert';b.disabled=false;return}}
-  h.textContent='The device hasn\'t come back yet. Check the screen: it goes back to the old firmware by itself if the new one can\'t reach Wi-Fi.';h.className='hint warning'}
+  h.textContent='The device doesn\'t answer at this address. Its address may have changed: Home on its screen shows it, open that one. If the screen shows no Wi-Fi, give it 10 minutes: it goes back to the old firmware by itself if the new one can\'t connect.';h.className='hint warning'}
  catch(e){h.textContent='Not updated: '+e.message;h.className='hint alert'}b.disabled=false}
 async function setPassword(pw,done){const h=$('phint');h.textContent='Saving...';h.className='hint unknown';
  try{const j=await retry('/api/password',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:pw})});

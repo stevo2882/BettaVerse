@@ -46,6 +46,23 @@ test('the same file sent again: installed again, not a rollback', async ({ page 
   }
 });
 
+// A board that rejoins Wi-Fi with another address: nothing answers at the old one, and a
+// browser waits over a minute for each request there (here: forever).
+test('regression: the page waited nearly an hour for a device that came back at another address', async ({ page }) => {
+  await page.clock.install();
+  await page.goto('/');
+  await expect(page.locator('#unow')).toHaveText(/^Running the build/);
+  await page.route('**/api/**', (route) => (route.request().method() === 'GET' ? undefined : route.fallback()));
+  await page.locator('#ufile').setInputFiles(file(image()));
+  await page.locator('#uform').getByRole('button', { name: 'Update' }).click();
+  await expect(page.locator('#uhint')).toHaveText('Installed. The device is restarting...');
+  for (let s = 0; s < 100; s++) await page.clock.runFor(1000);
+  await expect(page.locator('#uhint')).toHaveText("The device doesn't answer at this address. Its address may have changed: "
+    + 'Home on its screen shows it, open that one. If the screen shows no Wi-Fi, give it 10 minutes: '
+    + "it goes back to the old firmware by itself if the new one can't connect.");
+  await expect(page.locator('#uform').getByRole('button', { name: 'Update' })).toBeEnabled();
+});
+
 test('a refused file says why, and nothing restarts', async ({ page }) => {
   await page.goto('/');
   await page.locator('#uform').getByRole('button', { name: 'Update' }).click();
